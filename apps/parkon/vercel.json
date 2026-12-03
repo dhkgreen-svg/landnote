@@ -3,6 +3,10 @@
     {
       "path": "/api/admin/course-auto-scan",
       "schedule": "0 19 * * *"
+    },
+    {
+      "path": "/api/board/live-feed",
+      "schedule": "0 21 * * *"
     }
   ]
 }

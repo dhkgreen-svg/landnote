@@ -26,6 +26,7 @@ import {
   FileText,
   ChevronRight,
   Globe,
+  RefreshCw,
 } from 'lucide-react';
 import { TournamentNotice, ParkGolfNewsItem, UserVoiceItem, FreeBoardPost } from '@/types/board';
 import { BoardStorage, calculateDistanceKm } from '@/lib/boardStorage';
@@ -60,6 +61,8 @@ export default function CommunityBoardPage() {
   const [news, setNews] = useState<ParkGolfNewsItem[]>([]);
   const [voices, setUserVoices] = useState<UserVoiceItem[]>([]);
   const [posts, setPosts] = useState<FreeBoardPost[]>([]);
+  const [liveUpdatedAt, setLiveUpdatedAt] = useState<string>('');
+  const [isLoadingLive, setIsLoadingLive] = useState<boolean>(false);
 
   // 3. 필터 및 검색 상태
   const [noticeSearchTerm, setNoticeSearchTerm] = useState('');
@@ -79,6 +82,44 @@ export default function CommunityBoardPage() {
 
   const [talkInput, setTalkInput] = useState('');
 
+  // 실시간 파크 뉴스 & 시합 공고 자동 동기화
+  const fetchLiveFeed = async (manual = false) => {
+    setIsLoadingLive(true);
+    try {
+      const res = await fetch('/api/board/live-feed', {
+        cache: manual ? 'no-store' : 'default',
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.success) {
+        if (Array.isArray(data.news) && data.news.length > 0) {
+          const userReports = BoardStorage.getNews().filter((n) => n.category === 'USER_REPORT');
+          setNews([...userReports, ...data.news]);
+        }
+        if (Array.isArray(data.notices) && data.notices.length > 0) {
+          setNotices(data.notices);
+        }
+        if (data.updatedAt) {
+          const d = new Date(data.updatedAt);
+          if (!Number.isNaN(d.getTime())) {
+            const hh = String(d.getHours()).padStart(2, '0');
+            const mm = String(d.getMinutes()).padStart(2, '0');
+            const mo = String(d.getMonth() + 1).padStart(2, '0');
+            const da = String(d.getDate()).padStart(2, '0');
+            setLiveUpdatedAt(`${mo}.${da} ${hh}:${mm}`);
+          }
+        }
+        if (manual) {
+          showToast('🔄 최신 파크골프 뉴스·시합 공고로 갱신되었습니다!');
+        }
+      }
+    } catch {
+      // keep fallback local notices/news silently
+    } finally {
+      setIsLoadingLive(false);
+    }
+  };
+
   // 초기 로딩
   useEffect(() => {
     setUserName(ParkOnStorage.getUserDisplayName());
@@ -95,6 +136,9 @@ export default function CommunityBoardPage() {
       // 기본 구미/대구 중심 세팅
       setGpsLocation({ lat: 36.10398, lng: 128.3756, regionName: '경북 구미시' });
     }
+
+    // 최신 실시간 뉴스·시합 공고 자동 수신
+    fetchLiveFeed(false);
   }, []);
 
   const showToast = (msg: string) => {
@@ -446,6 +490,35 @@ export default function CommunityBoardPage() {
             >
               <span className={`px-1 py-0.2 rounded text-[9px] font-black ${countryFilter === 'JP' ? 'bg-rose-900 text-rose-100 border border-rose-400' : 'bg-rose-100 text-rose-900 border border-rose-300'}`}>JP</span>
               <span>{isJapanese ? '日本 (NPGA)' : '일본 (NPGA)'}</span>
+            </button>
+          </div>
+        )}
+
+        {/* 실시간 자동 업데이트 상태 바 */}
+        {(activeTab === 'NOTICES' || activeTab === 'NEWS') && (
+          <div
+            data-testid="board-live-status-bar"
+            className="flex items-center justify-between px-3 py-1.5 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] font-bold text-emerald-900"
+          >
+            <div className="flex items-center gap-1.5 min-w-0 truncate">
+              <span className={`w-2 h-2 rounded-full shrink-0 ${isLoadingLive ? 'bg-amber-400 animate-pulse' : 'bg-emerald-500'}`} />
+              <span className="truncate">
+                {isLoadingLive
+                  ? (isJapanese ? '最新ニュースを取得中...' : '실시간 최신 뉴스·공고 수집 중...')
+                  : liveUpdatedAt
+                    ? (isJapanese ? `自動更新 (${liveUpdatedAt})` : `실시간 자동 업데이트 (${liveUpdatedAt} 갱신)`)
+                    : (isJapanese ? '自動更新待機中' : '실시간 자동 업데이트 연동')}
+              </span>
+            </div>
+            <button
+              type="button"
+              data-testid="btn-board-refresh-live"
+              disabled={isLoadingLive}
+              onClick={() => fetchLiveFeed(true)}
+              className="px-2 py-0.5 rounded-lg bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 font-black text-[10.5px] flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <RefreshCw className={`w-3 h-3 ${isLoadingLive ? 'animate-spin' : ''}`} />
+              <span>{isJapanese ? '更新' : '새로고침'}</span>
             </button>
           </div>
         )}
