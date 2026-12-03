@@ -4,6 +4,13 @@ import React, { useState, useEffect, useRef } from 'react';
 import { X, CheckCircle, ShieldCheck, Sparkles, LogOut, User, UserCheck, Edit3, Copy, Check, RefreshCw, KeyRound, Smartphone, Cloud, Search, HelpCircle, MessageSquare, Trash2, ChevronDown, ChevronUp, Plus, Rocket } from 'lucide-react';
 import { KakaoAuthUser, ParkOnStorage } from '@/lib/storage';
 import { loginWithKakao, logoutKakao } from '@/lib/kakaoAuth';
+import {
+  bindMemberCodeToSocialAccount,
+  getParkOnSocialUser,
+  signInParkOnWithGoogle,
+  signInParkOnWithKakao,
+  signOutParkOnSocial,
+} from '@/lib/supabaseAuth';
 import { syncSelfPlayerNameToActiveRound } from '@/lib/playerUtils';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { getOrGenerateMemberCode, getSavedMemberCode, fetchAndRestoreMemberData, syncMemberDataToCloud, normalizeMemberCode, findMemberCodeByNameAndPhone, isPlaceholderName, isMockOrCorruptedRound, maskPhoneNumber, MEMBER_CODE_STORAGE_KEY } from '@/lib/memberCodeUtils';
@@ -104,6 +111,12 @@ const [showAddNickname, setShowAddNickname] = useState(false);
   // 고유번호 분실 시 찾기 모달/상태
   const [sentToKakaoNotice, setSentToKakaoNotice] = useState(false);
 
+  // Google · 카카오톡 Supabase 소셜 로그인 상태
+  const [socialProvider, setSocialProvider] = useState<string>('');
+  const [socialEmail, setSocialEmail] = useState<string>('');
+  const [socialError, setSocialError] = useState<string>('');
+  const [socialLoading, setSocialLoading] = useState<boolean>(false);
+
   const savedCode = typeof window !== 'undefined' ? getSavedMemberCode() : '';
   const prof = typeof window !== 'undefined' ? ParkOnStorage.getUserProfile() : null;
   const hasValidProfileName = Boolean(prof?.userName && !isPlaceholderName(prof.userName));
@@ -122,6 +135,16 @@ const [showAddNickname, setShowAddNickname] = useState(false);
       setLookupResult(null);
       setLookupError('');
       setNewSignupError('');
+      setSocialError('');
+      getParkOnSocialUser().then((sbUser) => {
+        if (sbUser) {
+          setSocialProvider(String(sbUser.app_metadata?.provider || 'google'));
+          setSocialEmail(sbUser.email || '');
+        } else {
+          setSocialProvider('');
+          setSocialEmail('');
+        }
+      });
       const profNowForPhone = ParkOnStorage.getUserProfile();
       const existingPhone = profNowForPhone?.phoneNumber || (typeof window !== 'undefined' ? localStorage.getItem('parkon_user_phone') || '' : '');
       setInputPhone(existingPhone);
@@ -192,6 +215,62 @@ const [showAddNickname, setShowAddNickname] = useState(false);
 
   if (!isOpen) return null;
 
+  const handleSocialLogin = async (provider: 'google' | 'kakao') => {
+    setSocialError('');
+    setSocialLoading(true);
+    try {
+      const res =
+        provider === 'google'
+          ? await signInParkOnWithGoogle()
+          : await signInParkOnWithKakao();
+      if (!res.ok && res.error) {
+        setSocialError(res.error);
+      }
+    } finally {
+      setSocialLoading(false);
+    }
+  };
+
+  const renderSocialLoginBlock = (compact = false) => (
+    <div className={`bg-white border border-stone-200/90 rounded-2xl ${compact ? 'p-2.5 space-y-2' : 'p-3 space-y-2'} shadow-2xs`}>
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] font-black text-stone-800">
+          {isJapanese ? 'ワンタッチ簡単ログイン (PC・スマホ自動同期)' : '간편 소셜 로그인 (PC·휴대폰 자동 연동)'}
+        </span>
+        <span className="text-[9.5px] font-extrabold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+          가입·로그인 동시
+        </span>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          disabled={socialLoading}
+          onClick={() => handleSocialLogin('google')}
+          className="py-2.5 px-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs active:scale-[0.98] transition disabled:opacity-50 cursor-pointer"
+        >
+          <span className="w-4 h-4 rounded-full bg-white text-stone-900 text-[10px] font-black flex items-center justify-center shrink-0">
+            G
+          </span>
+          <span className="truncate">Google 로그인</span>
+        </button>
+        <button
+          type="button"
+          disabled={socialLoading}
+          onClick={() => handleSocialLogin('kakao')}
+          className="py-2.5 px-2.5 rounded-xl bg-[#FEE500] hover:bg-[#f5dc00] text-[#191919] text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs active:scale-[0.98] transition disabled:opacity-50 cursor-pointer"
+        >
+          <MessageSquare className="w-3.5 h-3.5 fill-[#191919] text-[#191919] shrink-0" />
+          <span className="truncate">카카오 로그인</span>
+        </button>
+      </div>
+      {socialError && (
+        <p className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 font-bold">
+          {socialError}
+        </p>
+      )}
+    </div>
+  );
+
   // 1. 7자리 회원번호로 1초 만에 복원 & 자동 로그인
   const handleRestoreByMemberCodeWith = async (codeToRestore: string) => {
     if (!codeToRestore.trim()) {
@@ -206,12 +285,26 @@ const [showAddNickname, setShowAddNickname] = useState(false);
     setIsRestoring(false);
 
     if (res.success) {
-      setSyncStatus({ success: true, message: res.message });
+      const restoredProf = ParkOnStorage.getUserProfile();
+      const restoredPhone = restoredProf?.phoneNumber || (typeof window !== 'undefined' ? localStorage.getItem('parkon_user_phone') || '' : '');
+      const boundToSocial = await bindMemberCodeToSocialAccount(res.memberCode, {
+        userName: res.userName || restoredProf?.userName,
+        phoneNumber: restoredPhone,
+      });
+      setSyncStatus({
+        success: true,
+        message: boundToSocial
+          ? `✅ 기존 고유번호 [${res.memberCode}]가 ${socialProvider === 'kakao' ? '카카오톡' : 'Google'} 계정에 영구 매칭되었습니다!`
+          : res.message,
+      });
       const u = ParkOnStorage.getKakaoUser();
       setCurrentUser(u);
       setMemberCode(res.memberCode);
       if (res.userName) {
         setRealName(res.userName);
+      }
+      if (restoredPhone && restoredPhone.replace(/\D/g, '') !== '01012345678') {
+        setPhoneNumber(restoredPhone);
       }
       setViewMode('PROFILE');
 
@@ -426,7 +519,12 @@ const handleAddNewNickname = () => {
 
       const curCode = getSavedMemberCode() || getOrGenerateMemberCode();
       setMemberCode(curCode);
+      setPhoneNumber(formattedPhone);
 
+      await bindMemberCodeToSocialAccount(curCode, {
+        userName: curName,
+        phoneNumber: formattedPhone,
+      });
       await syncMemberDataToCloud();
       setIsBackingUp(false);
       setSyncStatus({
@@ -499,7 +597,11 @@ const handleAddNewNickname = () => {
         onLoginSuccess(guestUser);
       }
 
-      // 클라우드 및 Supabase에 백그라운드 영구 백업
+      // 클라우드 및 Supabase 소셜 계정에 백그라운드 영구 매칭·백업
+      bindMemberCodeToSocialAccount(newCode, {
+        userName: effectiveName,
+        phoneNumber: formattedPhone,
+      }).catch(() => {});
       syncMemberDataToCloud().catch(() => {});
 
       setIsRegisteringNew(false);
@@ -996,37 +1098,58 @@ const handleAddNewNickname = () => {
                   </span>
                 </div>
 
-                {/* 1. 연결된 휴대폰 (대표님 지침: 번호 마스킹 없이 그대로 전체 노출 & 실명 검증 상태 연동) */}
-                <div className="flex items-center justify-between bg-white rounded-lg p-2 border border-amber-200 shadow-2xs">
-                  <div className="flex items-center gap-2">
-                    <Smartphone className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                    <div>
-                      <div className="text-[9px] text-stone-500 font-bold leading-none mb-0.5">
-                        {isJapanese ? '連携電話番号' : isEnglish ? 'Connected Phone' : '연결된 휴대폰'}
+                {/* 1. 연결된 휴대폰 (미등록 시 가짜번호 대신 미등록 표출 + 기존 번호·고유번호 1초 매칭 버튼) */}
+                {(() => {
+                  const rawPhoneVal = (phoneNumber || prof?.phoneNumber || '').trim();
+                  const hasRealPhone = Boolean(rawPhoneVal && rawPhoneVal.replace(/\D/g, '') !== '01012345678');
+                  return (
+                    <div className="flex items-center justify-between bg-white rounded-lg p-2 border border-amber-200 shadow-2xs gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Smartphone className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-[9px] text-stone-500 font-bold leading-none mb-0.5">
+                            {isJapanese ? '連携電話番号' : isEnglish ? 'Connected Phone' : '연결된 휴대폰'}
+                          </div>
+                          <span className={`text-xs sm:text-sm font-black tracking-wider font-mono ${hasRealPhone ? 'text-stone-900' : 'text-amber-700'}`}>
+                            {hasRealPhone ? formatFullPhone(rawPhoneVal) : (isJapanese ? '未登録' : '미등록')}
+                          </span>
+                        </div>
                       </div>
-                      <span className="text-xs sm:text-sm font-black text-stone-900 tracking-wider font-mono">
-                        {phoneNumber ? formatFullPhone(phoneNumber) : (prof?.phoneNumber ? formatFullPhone(prof.phoneNumber) : '010-1234-5678')}
-                      </span>
+                      {!hasRealPhone ? (
+                        <button
+                          type="button"
+                          data-testid="btn-match-phone-code"
+                          onClick={() => {
+                            setInputPhone('');
+                            setLookupResult(null);
+                            setLookupError('');
+                            setShowDirectCodeInput(true);
+                            setViewMode('LOOKUP');
+                          }}
+                          className="text-[10px] text-white font-black bg-emerald-700 hover:bg-emerald-800 px-2.5 py-1 rounded-full shadow-2xs shrink-0 cursor-pointer"
+                        >
+                          🔗 기존번호 매칭
+                        </button>
+                      ) : isValidKoreanRealName(realName) ? (
+                        <span className="text-[9.5px] text-emerald-800 font-black bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-300 shrink-0">
+                          실명 확인됨 ✓
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditRealNameInput(realName || '');
+                            setShowEditRealName(true);
+                          }}
+                          className="text-[9.5px] text-amber-900 font-black bg-amber-200 hover:bg-amber-300 px-2 py-0.5 rounded-full border border-amber-400 shrink-0 cursor-pointer animate-pulse"
+                          title="실제 성함을 등록해 주세요"
+                        >
+                          본명 등록 필요 ✏️
+                        </button>
+                      )}
                     </div>
-                  </div>
-                  {isValidKoreanRealName(realName) ? (
-                    <span className="text-[9.5px] text-emerald-800 font-black bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-300 shrink-0">
-                      실명 확인됨 ✓
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditRealNameInput(realName || '');
-                        setShowEditRealName(true);
-                      }}
-                      className="text-[9.5px] text-amber-900 font-black bg-amber-200 hover:bg-amber-300 px-2 py-0.5 rounded-full border border-amber-400 shrink-0 cursor-pointer animate-pulse"
-                      title="실제 성함을 등록해 주세요"
-                    >
-                      본명 등록 필요 ✏️
-                    </button>
-                  )}
-                </div>
+                  );
+                })()}
 
                 {/* 2. 8자리 평생 고유번호 표시 & 복사 (대표님 지침: 휴대폰 바로 밑에 배치) */}
                 <div className="flex items-center justify-between bg-white rounded-lg p-2 border border-amber-200 shadow-2xs">
@@ -1056,26 +1179,68 @@ const handleAddNewNickname = () => {
                 </div>
               </div>
 
+              {/* Google · 카카오 소셜 계정 연결 상태 / 원터치 연결 */}
+              {socialProvider ? (
+                <div className="bg-emerald-50/80 border border-emerald-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-black text-emerald-900 truncate">
+                      ✅ {socialProvider === 'kakao' ? '카카오톡' : 'Google'} 계정 연결됨
+                    </p>
+                    {socialEmail && (
+                      <p className="text-[10px] text-emerald-700 font-semibold truncate">{socialEmail}</p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await signOutParkOnSocial();
+                      setSocialProvider('');
+                      setSocialEmail('');
+                      setSyncStatus({ success: true, message: '소셜 계정 연결을 해제했습니다.' });
+                    }}
+                    className="shrink-0 px-2.5 py-1 rounded-lg bg-white border border-stone-200 text-[10px] font-extrabold text-stone-600 hover:bg-stone-100 cursor-pointer inline-flex items-center gap-1"
+                  >
+                    <LogOut className="w-3 h-3" />
+                    로그아웃
+                  </button>
+                </div>
+              ) : (
+                renderSocialLoginBlock(true)
+              )}
+
               {/* 하단 단일 액션 배치 (대표님 절대 원칙 지침: 로그아웃/전환/초기화 전면 제거, 오직 기록/번호 다시 찾기 버튼만 단정하게 유지) */}
               <div className="pt-1.5 border-t border-stone-200">
                 <button
                   type="button"
+                  data-testid="btn-profile-open-lookup"
                   onClick={() => {
                     setInputPhone('');
                     setLookupResult(null);
                     setLookupError('');
+                    if (socialProvider) setShowDirectCodeInput(true);
                     setViewMode('LOOKUP');
                   }}
                   className="w-full py-2.5 px-3 bg-stone-100 hover:bg-emerald-50 text-stone-700 hover:text-emerald-900 border border-stone-300 hover:border-emerald-400 font-black text-xs rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs active:scale-98"
                 >
                   <Smartphone className="w-3.5 h-3.5 text-emerald-700" />
-                  <span>{isJapanese ? '📱 携帯番号で既存記録・会員番号を再照会' : '📱 내 휴대폰 번호로 기존 기록/고유번호 다시 찾기'}</span>
+                  <span>
+                    {socialProvider
+                      ? (isJapanese
+                        ? '🔗 既存の携帯番号・8桁会員番号をこのアカウントに連携'
+                        : `🔗 ${socialProvider === 'kakao' ? '카카오' : 'Google'} 계정에 기존 전화번호 · 고유번호 매칭`)
+                      : (isJapanese
+                        ? '📱 携帯番号で既存記録・会員番号を再照会'
+                        : '📱 내 휴대폰 번호로 기존 기록/고유번호 다시 찾기')}
+                  </span>
                 </button>
               </div>
             </div>
           ) : viewMode === 'NEW_USER' ? (
             /* ================= [2. 미로그인/최초 접속자 전용 모달 (신규 가입 흐름)] ================= */
             <div className="space-y-3 text-xs text-stone-800">
+              {/* Google · 카카오톡 1초 가입·로그인 */}
+              {renderSocialLoginBlock()}
+
               {/* 안내문 */}
               <div className="bg-gradient-to-br from-emerald-50 via-emerald-100/50 to-amber-50 border border-emerald-300 rounded-2xl p-3 text-center space-y-1 shadow-2xs">
                 <div className="inline-flex items-center gap-1 text-xs font-black text-emerald-950">
@@ -1196,6 +1361,20 @@ const handleAddNewNickname = () => {
           ) : (
             /* ================= [3. 📱 휴대폰 번호 1초 내 기록 찾기 (LOOKUP)] ================= */
             <div className="space-y-2.5 text-xs text-stone-800">
+              {/* 소셜 로그인 중이면 중복 로그인 버튼 대신 영구 매칭 배너 표출 */}
+              {socialProvider ? (
+                <div className="bg-emerald-50 border-2 border-emerald-400 rounded-2xl p-2.5 text-center space-y-0.5">
+                  <p className="text-[11.5px] font-black text-emerald-950">
+                    🔗 {socialProvider === 'kakao' ? '카카오톡' : 'Google'} 계정({socialEmail || '연결됨'})에 기존 번호 영구 매칭
+                  </p>
+                  <p className="text-[10px] font-bold text-emerald-800">
+                    기존 휴대폰 번호 조회 또는 8자리 고유번호 입력 시 지금 로그인한 계정에 영구 연동됩니다.
+                  </p>
+                </div>
+              ) : (
+                renderSocialLoginBlock()
+              )}
+
               {/* 안내 문구 */}
               <div className="bg-emerald-50/80 border border-emerald-200 rounded-2xl p-2.5 text-center space-y-1">
                 <div className="inline-flex items-center gap-1 text-[11px] font-black text-emerald-900">

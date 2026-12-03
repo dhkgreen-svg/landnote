@@ -6,6 +6,8 @@ import { usePathname, useRouter } from 'next/navigation';
 import { HelpCircle, MapPin, AlertTriangle, Trophy, Newspaper, Globe, Sparkles, Check, Settings } from 'lucide-react';
 import { ParkOnStorage, KakaoAuthUser } from '@/lib/storage';
 import { getSavedMemberCode, isPlaceholderName } from '@/lib/memberCodeUtils';
+import { supabase } from '@/lib/supabase';
+import { hydrateParkOnFromSupabaseUser } from '@/lib/supabaseAuth';
 import { KakaoLoginModal } from './KakaoLoginModal';
 import { HelpRulesHubModal } from './HelpRulesHubModal';
 import { RoundSettingsModal } from './RoundSettingsModal';
@@ -96,7 +98,20 @@ export function Header() {
     window.addEventListener('parkon_round_player_sync', checkUser);
     window.addEventListener('parkon_member_synced', checkUser);
 
+    // Google · 카카오톡 Supabase OAuth 세션 자동 연동 및 PC↔휴대폰 기록 복원
+    supabase.auth.getSession().then(({ data }) => {
+      if (data?.session?.user) {
+        hydrateParkOnFromSupabaseUser(data.session.user).then(checkUser).catch(() => {});
+      }
+    });
+    const { data: authSub } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        hydrateParkOnFromSupabaseUser(session.user).then(checkUser).catch(() => {});
+      }
+    });
+
     return () => {
+      authSub.subscription.unsubscribe();
       window.removeEventListener('storage', checkUser);
       window.removeEventListener('parkon_profile_updated', checkUser);
       window.removeEventListener('parkon_round_player_sync', checkUser);
