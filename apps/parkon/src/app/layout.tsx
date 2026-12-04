@@ -239,29 +239,25 @@ export default function RootLayout({
                     localStorage.setItem('parkon_device_id_v1', devId);
                   }
 
-                  // 2. 제3자(타인) 기기에서 본인 인증(휴대폰번호/카카오) 없이 오염된 '김대희 / PKYA-7788' 데이터 100% 백지 초기화
+                  // 2. 제3자(타인) 기기에서 본인 인증 없이 오염된 고유번호('PKYA-7788' / 'PKY-7788')만 정밀 백지 초기화 (동명이인 일반 회원 보호)
                   var verifiedOwnerCode = localStorage.getItem('parkon_device_verified_code_v2') || '';
                   var profStrNow = localStorage.getItem('parkon_user_profile_v1') || localStorage.getItem('parkon_user_profile') || '';
                   var memberCodeNow = localStorage.getItem('parkon_member_code_v1') || localStorage.getItem('parkon_member_code') || '';
-                  var displayNow = localStorage.getItem('parkon_user_display_name') || localStorage.getItem('parkon_player_name') || '';
 
                   var isDaeheeContaminated = false;
                   if (memberCodeNow === 'PKYA-7788' || memberCodeNow === 'PKY-7788' || memberCodeNow === 'PKYA7788') {
                     isDaeheeContaminated = true;
                   }
-                  if (displayNow === '김대희') {
-                    isDaeheeContaminated = true;
-                  }
                   if (profStrNow) {
                     try {
                       var pNow = JSON.parse(profStrNow);
-                      if (pNow && (pNow.userName === '김대희' || pNow.memberCode === 'PKYA-7788' || pNow.memberCode === 'PKY-7788')) {
+                      if (pNow && (pNow.memberCode === 'PKYA-7788' || pNow.memberCode === 'PKY-7788' || pNow.memberCode === 'PKYA7788')) {
                         isDaeheeContaminated = true;
                       }
                     } catch(e) {}
                   }
 
-                  // 만약 이 휴대폰 기기에서 정식 휴대폰 번호(010-9999-3399) 또는 카카오 본인 확인 서명이 없는데 대표님 정보가 들어있다면 즉시 백지 상태로 초기화!
+                  // 인증 서명 없이 대표님 전용 고유번호(PKYA-7788)가 오염된 경우에만 초기화
                   if (isDaeheeContaminated && verifiedOwnerCode !== 'PKYA-7788') {
                     var keysToPurge = [
                       'parkon_member_code_v1',

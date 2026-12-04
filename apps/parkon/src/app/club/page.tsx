@@ -1863,7 +1863,7 @@ ${shareUrl}`;
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-lg shrink-0">⛳</span>
           <h1 className="text-xs sm:text-sm font-black text-amber-300 tracking-tight truncate">
-            {isJapanese ? 'PARKY (パキ) クラブ・大会・交流統合センター' : '파키 앱 (PARKY APP) 3대 소셜 & 대회 통합 관제 센터'}
+            {isJapanese ? 'PARKY (パキ) クラブ・大会・交流センター' : '파키 앱 클럽 · 정기전 · 번개 모임 센터'}
           </h1>
         </div>
         <button
@@ -1997,7 +1997,7 @@ ${shareUrl}`;
                 </span>
               )}
               <Building2 className={`w-4 h-4 ${clubSubTab === 'SHORTCUT' ? 'text-amber-300' : 'text-emerald-700'}`} />
-              <span className="whitespace-nowrap font-extrabold text-[11px]">{isJapanese ? '所属クラブ' : '내 소속 클럽 바로가기'}</span>
+              <span className="whitespace-nowrap font-extrabold text-[11px]">{isJapanese ? '所属クラブ' : '내 소속 클럽'}</span>
             </button>
 
             <button
@@ -2010,7 +2010,7 @@ ${shareUrl}`;
               }`}
             >
               <Plus className={`w-4 h-4 ${clubSubTab === 'CREATE' ? 'text-stone-950' : 'text-amber-600'}`} />
-              <span className="whitespace-nowrap font-extrabold text-[11px]">{isJapanese ? '新クラブ創設' : '새 클럽 창단하기'}</span>
+              <span className="whitespace-nowrap font-extrabold text-[11px]">{isJapanese ? '新クラブ創設' : '새 클럽 창단'}</span>
             </button>
 
             <button
@@ -2026,7 +2026,7 @@ ${shareUrl}`;
               }`}
             >
               <Search className={`w-4 h-4 ${clubSubTab === 'BROWSE' ? 'text-amber-300' : 'text-purple-700'}`} />
-              <span className="whitespace-nowrap font-extrabold text-[11px]">{isJapanese ? 'クラブ検索・加入' : '클럽 찾아보기 가입'}</span>
+              <span className="whitespace-nowrap font-extrabold text-[11px]">{isJapanese ? 'クラブ検索・加入' : '클럽 찾기·가입'}</span>
             </button>
           </div>
 

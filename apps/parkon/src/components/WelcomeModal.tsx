@@ -222,14 +222,14 @@ export function WelcomeModal({ onOpenKakaoLogin, onOpenInstallGuide }: WelcomeMo
           <div className="relative rounded-2xl overflow-hidden shadow-lg border-2 border-emerald-400/80 bg-stone-100 aspect-square max-w-[90px] sm:max-w-[100px] mx-auto">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src="/mascot/사진저장고_사진_20260913_28.jpg"
+              src="/mascot/parky_official_clean.jpg"
               alt="파키 앱 (PARKY APP) 공식 마스코트 파키 환영인사"
               className="w-full h-full object-cover"
             />
             <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-emerald-950/85 via-emerald-950/40 to-transparent p-1 text-white">
-              <span className="text-[9px] font-black bg-yellow-400 text-emerald-950 px-2 py-0.5 rounded-full shadow-xs inline-flex items-center gap-0.5 whitespace-nowrap">
+              <span className="text-[8.5px] font-black bg-yellow-400 text-emerald-950 px-1.5 py-0.5 rounded-full shadow-xs inline-flex items-center gap-0.5 whitespace-nowrap">
                 <Sparkles className="w-2.5 h-2.5 fill-emerald-950 shrink-0" />
-                <span>{isJapanese ? '公式マスコット パキ' : '공식 마스코트 파키'}</span>
+                <span>{isJapanese ? '公式 パキ' : '공식 파키'}</span>
               </span>
             </div>
           </div>
@@ -260,7 +260,7 @@ export function WelcomeModal({ onOpenKakaoLogin, onOpenInstallGuide }: WelcomeMo
             <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-1.5 flex flex-col items-center justify-center gap-0.5">
               <Lock className="w-3.5 h-3.5 text-emerald-700" />
               <span className="text-[10px] font-black text-emerald-950 leading-tight">
-                {isJapanese ? '登録・パス不要' : '가입·비번 없음'}
+                {isJapanese ? 'パスワード不要' : '비밀번호 없음'}
               </span>
             </div>
             <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-1.5 flex flex-col items-center justify-center gap-0.5">
@@ -291,7 +291,7 @@ export function WelcomeModal({ onOpenKakaoLogin, onOpenInstallGuide }: WelcomeMo
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleInstallAndStart();
                 }}
-                placeholder={isJapanese ? 'お名前を入力してください (例: 山田)' : '성함(또는 닉네임)을 입력해 주세요 (예: 김대희)'}
+                placeholder={isJapanese ? 'お名前を入力してください' : '성함 또는 별명을 입력해 주세요'}
                 maxLength={12}
                 className={`w-full px-3 py-2.5 bg-white border-2 rounded-xl text-sm font-bold text-stone-900 focus:border-emerald-600 focus:bg-white outline-hidden transition placeholder:text-stone-400 shadow-inner ${
                   validationError && !nameInput.trim() ? 'border-rose-500 bg-rose-50/40' : 'border-stone-200'
@@ -341,13 +341,13 @@ export function WelcomeModal({ onOpenKakaoLogin, onOpenInstallGuide }: WelcomeMo
             <button
               type="button"
               onClick={handleInstallAndStart}
-              className="w-full py-3.5 px-3 bg-gradient-to-r from-emerald-600 via-emerald-500 to-emerald-600 hover:from-emerald-500 hover:to-emerald-400 active:scale-98 text-white font-black text-sm sm:text-base rounded-2xl shadow-xl transition flex items-center justify-center gap-2 cursor-pointer border-2 border-emerald-300"
+              className="w-full py-3.5 px-3 bg-gradient-to-r from-emerald-600 via-emerald-500 to-emerald-600 hover:from-emerald-500 hover:to-emerald-400 active:scale-98 text-white font-black text-sm sm:text-base rounded-2xl shadow-xl transition flex items-center justify-center gap-1.5 cursor-pointer border-2 border-emerald-300"
             >
-              <Smartphone className="w-5 h-5 text-yellow-300 fill-yellow-300 shrink-0 animate-bounce" />
-              <span className="truncate">
+              <Smartphone className="w-4 h-4 text-yellow-300 shrink-0" />
+              <span className="whitespace-nowrap">
                 {isJapanese
-                  ? '📲 スマホにアプリ追加＆すぐスタート ⛳'
-                  : '📲 스마트폰에 앱 설치하고 바로 시작하기'}
+                  ? 'スマホにアプリ追加＆すぐスタート ⛳'
+                  : '앱 설치하고 바로 시작하기'}
               </span>
               <ArrowRight className="w-4 h-4 shrink-0" />
             </button>
@@ -358,7 +358,7 @@ export function WelcomeModal({ onOpenKakaoLogin, onOpenInstallGuide }: WelcomeMo
                 : '※ 터치 시 바탕화면에 1초 앱이 생성되며 즉시 시작됩니다.'}
             </p>
 
-            {/* 3. 기존 회원의 8자리 회원번호 로그인 안내 */}
+            {/* 3. 기존 회원의 구글·카카오·8자리 고유번호 로그인 안내 */}
             <div className="text-center pt-2">
               <button
                 type="button"
@@ -368,7 +368,7 @@ export function WelcomeModal({ onOpenKakaoLogin, onOpenInstallGuide }: WelcomeMo
                 }}
                 className="text-[11px] text-emerald-800 hover:text-emerald-950 font-black underline underline-offset-2 cursor-pointer transition flex items-center justify-center gap-1 mx-auto"
               >
-                <span>{isJapanese ? '📱 携帯番号で1秒簡単スタート・ログイン ▶' : '📱 8자리 고유번호 발급 및 1초 기록 찾기 ▶'}</span>
+                <span>{isJapanese ? '📱 Google・LINE・番号で記録復元 ▶' : '🔑 구글 · 카카오 · 고유번호로 기존 기록 찾기 ▶'}</span>
               </button>
             </div>
           </div>

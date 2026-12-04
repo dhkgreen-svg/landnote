@@ -1453,6 +1453,7 @@ export default function RoundPlayPage() {
     const updatedPlayers = session.players.map((p) => {
       if (p.id !== playerId || p.isOut) return p;
       const newScores = { ...p.scores, [actualHoleNumber]: resetScore };
+      const newObCount = { ...(p.obCount || {}), [actualHoleNumber]: 0 };
       const totalStrokes = curConfirmed.reduce(
         (acc, hNum) => acc + (newScores[hNum] || 0),
         0
@@ -1460,6 +1461,7 @@ export default function RoundPlayPage() {
       return {
         ...p,
         scores: newScores,
+        obCount: newObCount,
         totalStrokes,
       };
     });

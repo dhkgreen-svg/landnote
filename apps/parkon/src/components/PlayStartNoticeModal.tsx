@@ -62,7 +62,7 @@ export function PlayStartNoticeModal({
           <div className="relative rounded-2xl overflow-hidden shadow-md border-2 border-emerald-300 bg-stone-100 aspect-square max-w-[200px] mx-auto group">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src="/mascot/사진저장고_사진_20260913_28.jpg"
+              src="/mascot/parky_official_clean.jpg"
               alt="즐거운 라운드 되세요"
               className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
             />

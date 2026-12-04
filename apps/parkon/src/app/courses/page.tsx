@@ -1460,7 +1460,7 @@ export default function CoursesPage() {
               }
             }}
             onKeyDown={handleKeyDown}
-            placeholder={isJapanese ? "コース名で他のコースを検索 (例: 幕別、忠類、札幌)" : "구장명으로 다른 구장 검색하기 (예: 밀양, 선산, 양평, 지산)"}
+            placeholder={isJapanese ? "コース名または地域を検索" : "구장명 또는 지역 검색 (예: 해평, 동락)"}
             className="min-w-0 flex-1 pl-3.5 sm:pl-4 pr-1.5 py-3 sm:py-3.5 text-sm sm:text-base font-bold text-stone-900 outline-none placeholder:text-stone-400 bg-transparent"
           />
 

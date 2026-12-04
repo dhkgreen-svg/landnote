@@ -26,14 +26,18 @@ import {
 import { ParkGolfClub, ClubChronicleTournament } from '@/types/club';
 import { Course, HoleMetadata, RoundSession } from '@/types/parkon';
 import { CourseSpecVerifyModal } from '@/components/CourseSpecVerifyModal';
+import { CourseSearchModal } from '@/components/CourseSearchModal';
 import { resolveCourseSpecStatus } from '@/lib/courseSpecShared';
+import { matchesCourseAliases } from '@/lib/courseBigData';
 import { ClubStorage } from '@/lib/clubStorage';
 import { ParkOnStorage } from '@/lib/storage';
+import { Search } from 'lucide-react';
 import { useBackHandler } from '@/lib/backNavigation';
 import {
   OfficialGroupScoreboard,
   buildRoundSessionFromGroup,
   generateOfficialGroupScoreboardImage,
+  getStandardHolePar,
 } from '@/components/OfficialGroupScoreboard';
 
 export interface QuickScorePlayer {
@@ -86,6 +90,94 @@ interface ClubQuickScoringModalProps {
 }
 
 const COURSE_LETTERS = ['A', 'B', 'C', 'D'];
+const ALL_COURSE_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'];
+
+function stripFacilitySuffix(raw: string): string {
+  return (raw || '')
+    .replace(/파크골프장|파크골프|구장/g, '')
+    .replace(/\s+/g, '')
+    .trim()
+    .toLowerCase();
+}
+
+function findBestMatchedCourse(
+  queryName: string,
+  allCourses: Course[],
+  explicitCourseId?: string
+): Course | null {
+  if (!allCourses || allCourses.length === 0) return null;
+  if (explicitCourseId) {
+    const byId = allCourses.find((c) => c.id === explicitCourseId);
+    if (byId) return byId;
+  }
+  const cleanRaw = (queryName || '').trim();
+  if (!cleanRaw || cleanRaw === '파크골프장') return null;
+
+  const exact = allCourses.find((c) => c.name.trim() === cleanRaw);
+  if (exact) return exact;
+
+  const coreQuery = stripFacilitySuffix(cleanRaw);
+  if (!coreQuery) return null;
+
+  // 1) 핵심 구장명 완전 일치 (예: '해평파크골프장' -> '해평')
+  const coreExact = allCourses.find((c) => stripFacilitySuffix(c.name) === coreQuery);
+  if (coreExact) return coreExact;
+
+  // 2) 후보 점수제 정밀 매칭 (예: '구미 동락파크골프장'이 '구미파크골프장' 대신 정확히 '동락파크골프장'에 매칭되도록 보장)
+  let bestCandidate: Course | null = null;
+  let bestScore = 0;
+
+  for (const c of allCourses) {
+    const cCore = stripFacilitySuffix(c.name);
+    if (!cCore || cCore.length < 2) continue;
+    const regTokens = (c.region || '')
+      .replace(/특별자치시|특별자치도|광역시|특별시|[시군구도]/g, ' ')
+      .split(/\s+/)
+      .map((t) => t.trim().toLowerCase())
+      .filter((t) => t.length >= 2);
+
+    let score = 0;
+    // 지역명 + 핵심 구장명 결합 완전 일치 (예: '구미' + '동락' === '구미동락')
+    for (const rt of regTokens) {
+      if (coreQuery === `${rt}${cCore}`) {
+        score = Math.max(score, 1000 + cCore.length);
+      } else if (coreQuery.includes(rt) && coreQuery.includes(cCore) && rt !== cCore) {
+        score = Math.max(score, 800 + cCore.length * 10);
+      }
+    }
+
+    if (score === 0 && coreQuery.includes(cCore)) {
+      // 쿼리에서 cCore를 뺀 잔여 글자가 단순 지역명인지, 아니면 다른 구장명('동락' 등)이 남아있는지 판별
+      const leftover = coreQuery.replace(cCore, '').trim();
+      const leftoverIsOnlyRegion = !leftover || regTokens.some((rt) => rt.includes(leftover) || leftover.includes(rt));
+      score = leftoverIsOnlyRegion ? 500 + cCore.length * 10 : 150 + cCore.length;
+    } else if (score === 0 && coreQuery.length >= 2 && cCore.includes(coreQuery)) {
+      score = 200 - (cCore.length - coreQuery.length);
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestCandidate = c;
+    }
+  }
+
+  if (bestCandidate) return bestCandidate;
+
+  const aliasMatch = allCourses.find((c) => matchesCourseAliases((c as any).aliases, coreQuery));
+  return aliasMatch || null;
+}
+
+function getFacilityCourseLetters(course: Course | null): string[] {
+  if (!course) return COURSE_LETTERS;
+  const numCourses = Math.max(
+    1,
+    Math.min(
+      ALL_COURSE_LETTERS.length,
+      course.totalCourses || Math.round((course.totalHoles || 18) / 9) || 2
+    )
+  );
+  return ALL_COURSE_LETTERS.slice(0, numCourses);
+}
 
 function getPlayerCalcTotal(p: QuickScorePlayer, courses: string[]): number {
   const numCourses = Math.max(1, courses.length);
@@ -291,6 +383,9 @@ export function ClubQuickScoringModal({
   const [inputMode, setInputMode] = useState<'PHOTO' | 'MANUAL'>('PHOTO');
   const [eventTitle, setEventTitle] = useState<string>('');
   const [courseName, setCourseName] = useState<string>('');
+  const [selectedCourseId, setSelectedCourseId] = useState<string>('');
+  const [showCourseSearchPopup, setShowCourseSearchPopup] = useState<boolean>(false);
+  const [allCoursesList, setAllCoursesList] = useState<Course[]>([]);
   const [heldDate, setHeldDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
   const [selectedCourses, setSelectedCourses] = useState<string[]>(['A', 'B']);
   const [activeChronicleId, setActiveChronicleId] = useState<string>('');
@@ -347,8 +442,11 @@ export function ClubQuickScoringModal({
   // Reset cleanly when opened for a club or individual game (or hydrate from existing chronicle for edit/update!)
   useEffect(() => {
     if (isOpen && (isIndividual || club)) {
+      const loadedCourses = ParkOnStorage.getAllCourses();
+      setAllCoursesList(loadedCourses);
       isDeletedRef.current = false;
       setConfirmDeleteChronicle(false);
+      setShowCourseSearchPopup(false);
       setStagedPhotos([]);
       setOcrNotice('');
       setSavedArchiveMsg('');
@@ -360,13 +458,20 @@ export function ClubQuickScoringModal({
       if (initialChronicle) {
         setActiveChronicleId(initialChronicle.id);
         setEventTitle(initialChronicle.title || `${(club?.name || '나의 라운드')} 스트로크 채점`);
-        setCourseName(initialChronicle.courseName || club?.homeCourseName || '파크골프장');
+        const initCName = initialChronicle.courseName || club?.homeCourseName || '파크골프장';
+        setCourseName(initCName);
+        const matchedInit = findBestMatchedCourse(initCName, loadedCourses, initialChronicle.courseId);
+        setSelectedCourseId(matchedInit?.id || '');
         setHeldDate(initialChronicle.heldAt || new Date().toISOString().split('T')[0]);
+        const initFacilityLetters = getFacilityCourseLetters(matchedInit);
         const restoredCourses =
           initialChronicle.quickScoreSettings?.selectedCourses &&
           initialChronicle.quickScoreSettings.selectedCourses.length > 0
             ? initialChronicle.quickScoreSettings.selectedCourses
-            : COURSE_LETTERS.slice(0, Math.max(1, Math.min(4, Math.round((initialChronicle.totalHoles || 18) / 9))));
+            : initFacilityLetters.slice(
+                0,
+                Math.max(1, Math.min(initFacilityLetters.length, Math.round((initialChronicle.totalHoles || 18) / 9)))
+              );
         setSelectedCourses(restoredCourses);
         setDivisionMode(initialChronicle.quickScoreSettings?.divisionMode || 'ALL');
         setUseBackcount(initialChronicle.quickScoreSettings?.useBackcount ?? true);
@@ -401,7 +506,7 @@ export function ClubQuickScoringModal({
               return {
                 groupId: `grp_rebuilt_${gNum}_${Date.now()}`,
                 groupNumber: `${gNum}조`,
-                courseName: initialChronicle.courseName || club?.homeCourseName || '파크골프장',
+                courseName: initCName,
                 date: initialChronicle.heldAt || new Date().toISOString().split('T')[0],
                 courses: restoredCourses,
                 imageUrl: photoMatch?.imageUrl,
@@ -419,11 +524,24 @@ export function ClubQuickScoringModal({
         const m = new Date().getMonth() + 1;
         setActiveChronicleId(isIndividual ? `photo_round_${Date.now()}` : `quick_stroke_${Date.now()}`);
         setEventTitle(isIndividual ? `${m}월 사후 사진 라운드 기록` : `${club?.name || '클럽'} ${m}월 스트로크 채점`);
-        const defaultCourse = defaultCourseName || club?.homeCourseName || ParkOnStorage.getAllCourses()?.[0]?.name || '구미 동락파크골프장';
+        const savedHomeId = ParkOnStorage.getHomeCourseId();
+        const savedHomeCourse = savedHomeId ? loadedCourses.find((c) => c.id === savedHomeId) : null;
+        const defaultCourse =
+          defaultCourseName ||
+          club?.homeCourseName ||
+          (savedHomeCourse ? `${savedHomeCourse.name.replace(/파크골프장$/, '')}파크골프장` : '') ||
+          '구미 동락파크골프장';
         setCourseName(defaultCourse);
+        const matchedInit = findBestMatchedCourse(
+          defaultCourse,
+          loadedCourses,
+          club?.homeCourseId || savedHomeCourse?.id
+        );
+        setSelectedCourseId(matchedInit?.id || '');
+        const initFacilityLetters = getFacilityCourseLetters(matchedInit);
         setRankingSubView('GROUPS');
         setHeldDate(new Date().toISOString().split('T')[0]);
-        setSelectedCourses(['A', 'B']);
+        setSelectedCourses(initFacilityLetters.slice(0, Math.min(2, initFacilityLetters.length)));
         setStep('INPUT');
         setInputMode('PHOTO');
         setGroups([]);
@@ -443,6 +561,47 @@ export function ClubQuickScoringModal({
   useBackHandler(Boolean(isOpen && zoomedPhotoUrl), () => setZoomedPhotoUrl(null));
   useBackHandler(Boolean(isOpen && generatedCardUrl), () => setGeneratedCardUrl(null));
 
+  const matchedCourseObj = useMemo(
+    () => findBestMatchedCourse(courseName, allCoursesList, selectedCourseId),
+    [courseName, allCoursesList, selectedCourseId]
+  );
+
+  const availableCourseLetters = useMemo(
+    () => getFacilityCourseLetters(matchedCourseObj),
+    [matchedCourseObj]
+  );
+
+  // 구장 변경 시 해당 구장이 실제로 보유한 코스 범위로 선택 코스를 자동 정합화
+  useEffect(() => {
+    setSelectedCourses((prev) => {
+      const valid = prev.filter((c) => availableCourseLetters.includes(c));
+      if (valid.length === 0) {
+        return availableCourseLetters.slice(0, Math.min(2, availableCourseLetters.length));
+      }
+      if (valid.length === prev.length) return prev;
+      return valid;
+    });
+  }, [availableCourseLetters]);
+
+  const handleSelectFacilityCourse = (course: Course) => {
+    const formattedName = course.name.includes('파크골프') ? course.name : `${course.name}파크골프장`;
+    setSelectedCourseId(course.id);
+    setCourseName(formattedName);
+    const nextFacilityLetters = getFacilityCourseLetters(course);
+    const nextSelected = nextFacilityLetters.slice(0, Math.min(2, nextFacilityLetters.length));
+    setSelectedCourses(nextSelected);
+    setGroups((prev) =>
+      prev.map((g) => ({
+        ...g,
+        courseName: formattedName,
+        courses: g.courses.filter((c) => nextFacilityLetters.includes(c)).length > 0
+          ? g.courses.filter((c) => nextFacilityLetters.includes(c))
+          : nextSelected,
+      }))
+    );
+    setShowCourseSearchPopup(false);
+  };
+
   const clubMemberNames = useMemo(
     () => (club?.members || []).map((m) => m.name.trim()).filter(Boolean),
     [club]
@@ -450,14 +609,21 @@ export function ClubQuickScoringModal({
   const clubMemberNameSet = useMemo(() => new Set(clubMemberNames), [clubMemberNames]);
 
   const totalHolesCount = selectedCourses.length * 9;
-  const standardPar = selectedCourses.length * 33; // 9홀 표준 Par 33 (18홀 66타)
+  const standardPar = useMemo(() => {
+    const seq = Array.from({ length: totalHolesCount }, (_, i) => i + 1);
+    return seq.reduce((sum, seqH) => sum + getStandardHolePar(seqH, matchedCourseObj, selectedCourses), 0);
+  }, [totalHolesCount, matchedCourseObj, selectedCourses]);
 
   // Compute Traditional Stroke Rankings
   const computeRankings = (filterGender?: 'M' | 'F'): RankedStrokeRow[] => {
     const flat: RankedStrokeRow[] = [];
     groups.forEach((g) => {
       const gCourses = g.courses && g.courses.length > 0 ? g.courses : selectedCourses;
-      const gPar = gCourses.length * 33;
+      const gSeq = Array.from({ length: gCourses.length * 9 }, (_, i) => i + 1);
+      const gPar = gSeq.reduce(
+        (sum, seqH) => sum + getStandardHolePar(seqH, matchedCourseObj, gCourses, g.holePars),
+        0
+      );
       g.players.forEach((p) => {
         if (!p.name.trim()) return;
         if (filterGender && p.gender !== filterGender) return;
@@ -547,6 +713,7 @@ export function ClubQuickScoringModal({
   const allRankings = useMemo(() => computeRankings(), [
     groups,
     selectedCourses,
+    matchedCourseObj,
     useBackcount,
     excludeGuestsFromAwards,
     graceWinnerName,
@@ -554,6 +721,7 @@ export function ClubQuickScoringModal({
   const maleRankings = useMemo(() => computeRankings('M'), [
     groups,
     selectedCourses,
+    matchedCourseObj,
     useBackcount,
     excludeGuestsFromAwards,
     graceWinnerName,
@@ -561,6 +729,7 @@ export function ClubQuickScoringModal({
   const femaleRankings = useMemo(() => computeRankings('F'), [
     groups,
     selectedCourses,
+    matchedCourseObj,
     useBackcount,
     excludeGuestsFromAwards,
     graceWinnerName,
@@ -626,12 +795,9 @@ export function ClubQuickScoringModal({
       if (fp === lastAutoSavedHashRef.current) return;
       lastAutoSavedHashRef.current = fp;
 
-      const matchedCourse = ParkOnStorage.getAllCourses().find(
-        (c) => c.name === courseName || c.name.includes(courseName) || courseName.includes(c.name)
-      );
       const { session } = buildRoundSessionFromGroup(
         { ...targetGroup, courseName: courseName || targetGroup.courseName, date: heldDate, courses: selectedCourses },
-        { id: rid, course: matchedCourse || null, courseId: matchedCourse?.id || 'course_photo_round', isClubGroup: false }
+        { id: rid, course: matchedCourseObj, courseId: matchedCourseObj?.id || 'course_photo_round', isClubGroup: false }
       );
 
       // Upsert into ParkOnStorage completed rounds cleanly
@@ -827,7 +993,15 @@ export function ClubQuickScoringModal({
 
           const batchGroups: QuickScoreGroup[] = (data.groups || []).map((g: any, gi: number) => {
             const globalIdx = baseGroupIndex + offset + gi;
-            const gCourses = Array.isArray(g.courses) && g.courses.length > 0 ? g.courses : selectedCourses;
+            const rawOcrCourses = Array.isArray(g.courses)
+              ? g.courses.map((c: any) => String(c).trim().toUpperCase()).filter((c: string) => availableCourseLetters.includes(c))
+              : [];
+            const gCourses =
+              selectedCourses.length > 0
+                ? selectedCourses
+                : rawOcrCourses.length > 0
+                ? rawOcrCourses
+                : availableCourseLetters.slice(0, Math.min(2, availableCourseLetters.length));
             const gPlayers: QuickScorePlayer[] = (g.players || []).map((p: any, pi: number) => ({
               id: `qp_${Date.now()}_${globalIdx}_${pi}`,
               name: (p.name || '').trim() || `선수 ${pi + 1}`,
@@ -840,7 +1014,7 @@ export function ClubQuickScoringModal({
             return {
               groupId: g.groupId || `grp_${Date.now()}_${globalIdx}`,
               groupNumber: g.groupNumber || `${globalIdx + 1}조`,
-              courseName: g.courseName || courseName,
+              courseName: courseName && courseName !== '파크골프장' ? courseName : g.courseName || courseName,
               date: g.date || heldDate,
               courses: gCourses,
               holePars: g.holePars,
@@ -862,7 +1036,11 @@ export function ClubQuickScoringModal({
       }
 
       if (allParsedGroups.length > 0) {
-        if (allParsedGroups[0].courseName && allParsedGroups[0].courseName !== '파크골프장') {
+        if (
+          (!courseName || courseName === '파크골프장') &&
+          allParsedGroups[0].courseName &&
+          allParsedGroups[0].courseName !== '파크골프장'
+        ) {
           setCourseName(allParsedGroups[0].courseName);
         }
         setGroups((prev) => [...prev, ...allParsedGroups]);
@@ -1077,12 +1255,9 @@ export function ClubQuickScoringModal({
     if (!grp) return;
     setIsGeneratingCard(true);
     try {
-      const matchedCourse = ParkOnStorage.getAllCourses().find(
-        (c) => c.name === courseName || c.name.includes(courseName) || courseName.includes(c.name)
-      );
       const res = await generateOfficialGroupScoreboardImage(
         { ...grp, courseName: courseName || grp.courseName, date: heldDate, courses: grp.courses?.length ? grp.courses : selectedCourses },
-        { course: matchedCourse || null, isClubGroup: !isIndividual }
+        { course: matchedCourseObj, isClubGroup: !isIndividual }
       );
       if (res?.dataUrl) {
         setCardPreviewTitle(
@@ -1481,50 +1656,98 @@ export function ClubQuickScoringModal({
                     />
                   </div>
                   <div>
-                    <label className="text-[11px] font-black text-stone-700 block mb-1">구장명 · 일자</label>
+                    <div className="flex items-center justify-between mb-1 gap-1">
+                      <label className="text-[11px] font-black text-stone-700">구장 선택 · 일자</label>
+                      <button
+                        type="button"
+                        data-testid="btn-quick-scoring-select-course"
+                        onClick={() => setShowCourseSearchPopup(true)}
+                        className="px-2 py-0.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer transition active:scale-95 shrink-0"
+                      >
+                        <Search className="w-3 h-3 text-amber-300" />
+                        <span>전국 구장 선택</span>
+                      </button>
+                    </div>
                     <div className="flex gap-1.5">
                       <input
                         type="text"
+                        data-testid="input-quick-scoring-course-name"
                         value={courseName}
-                        onChange={(e) => setCourseName(e.target.value)}
-                        className="flex-1 px-2.5 py-2 bg-white border border-stone-300 rounded-xl text-xs font-bold text-stone-900"
+                        onChange={(e) => {
+                          setSelectedCourseId('');
+                          setCourseName(e.target.value);
+                        }}
+                        placeholder="구장명 입력 또는 우측 [구장 선택]"
+                        className="flex-1 min-w-0 px-2.5 py-2 bg-white border border-stone-300 rounded-xl text-xs font-bold text-stone-900"
                       />
                       <input
                         type="date"
                         value={heldDate}
                         onChange={(e) => setHeldDate(e.target.value)}
-                        className="w-[126px] px-2 py-2 bg-white border border-stone-300 rounded-xl text-[11px] font-bold text-stone-900"
+                        className="w-[124px] px-2 py-2 bg-white border border-stone-300 rounded-xl text-[11px] font-bold text-stone-900 shrink-0"
                       />
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-1 text-[10.5px] font-bold">
+                      {matchedCourseObj ? (
+                        <span
+                          data-testid="quick-scoring-matched-course-info"
+                          className="text-emerald-800 flex items-center gap-1 truncate"
+                        >
+                          <span>⛳</span>
+                          <span className="truncate">
+                            {matchedCourseObj.region ? `${matchedCourseObj.region} · ` : ''}
+                            {matchedCourseObj.name} ({(matchedCourseObj.totalCourses || availableCourseLetters.length) * 9}홀 ·{' '}
+                            {availableCourseLetters.length === 1
+                              ? 'A코스'
+                              : `${availableCourseLetters[0]}~${availableCourseLetters[availableCourseLetters.length - 1]}코스`})
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="text-stone-500">
+                          💡 [전국 구장 선택]을 누르면 구장별 실제 보유 코스가 자동 적용됩니다
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <span className="text-[11px] font-black text-stone-700">
-                    진행 코스 ({totalHolesCount}홀 · 전통 스트로크 기준)
+                <div className="flex items-center justify-between flex-wrap gap-2 pt-1 border-t border-stone-200/80">
+                  <span className="text-[11px] font-black text-stone-800">
+                    진행 코스: <span className="text-emerald-800">{selectedCourses.join('·')}코스</span> ({totalHolesCount}홀 · 기준 Par {standardPar})
                   </span>
-                  <div className="flex gap-1.5">
-                    {COURSE_LETTERS.map((letter) => {
+                  <div className="flex flex-wrap gap-1.5" data-testid="quick-scoring-course-letter-buttons">
+                    {availableCourseLetters.map((letter) => {
                       const active = selectedCourses.includes(letter);
                       return (
                         <button
                           key={letter}
                           type="button"
+                          data-testid={`btn-quick-course-${letter}`}
                           onClick={() => {
                             setSelectedCourses((prev) => {
-                              if (prev.includes(letter)) {
-                                return prev.length > 1 ? prev.filter((c) => c !== letter) : prev;
-                              }
-                              return [...prev, letter].sort();
+                              const next = prev.includes(letter)
+                                ? prev.length > 1
+                                  ? prev.filter((c) => c !== letter)
+                                  : prev
+                                : [...prev, letter].sort(
+                                    (a, b) => ALL_COURSE_LETTERS.indexOf(a) - ALL_COURSE_LETTERS.indexOf(b)
+                                  );
+                              setGroups((gPrev) =>
+                                gPrev.map((g) => ({
+                                  ...g,
+                                  courses: next,
+                                }))
+                              );
+                              return next;
                             });
                           }}
-                          className={`px-2.5 py-1 rounded-lg text-xs font-black border cursor-pointer transition ${
+                          className={`px-2.5 py-1 rounded-lg text-xs font-black border cursor-pointer transition whitespace-nowrap ${
                             active
-                              ? 'bg-emerald-700 text-white border-emerald-700'
-                              : 'bg-white text-stone-600 border-stone-300'
+                              ? 'bg-emerald-700 text-white border-emerald-700 shadow-2xs'
+                              : 'bg-white text-stone-600 border-stone-300 hover:border-emerald-400'
                           }`}
                         >
-                          {letter}코스
+                          {letter}코스{active ? ' ✓' : ''}
                         </button>
                       );
                     })}
@@ -1537,26 +1760,26 @@ export function ClubQuickScoringModal({
                 <button
                   type="button"
                   onClick={() => setInputMode('PHOTO')}
-                  className={`py-2.5 px-3 rounded-2xl text-xs font-black border-2 transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                  className={`py-2.5 px-2 rounded-2xl text-[11.5px] sm:text-xs font-black border-2 transition cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
                     inputMode === 'PHOTO'
                       ? 'bg-emerald-50 border-emerald-600 text-emerald-950'
                       : 'bg-white border-stone-200 text-stone-600'
                   }`}
                 >
-                  <Camera className="w-4 h-4 text-emerald-700" />
-                  <span>📸 종이 스코어카드 사진 판독</span>
+                  <Camera className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                  <span>📸 스코어카드 사진 판독</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setInputMode('MANUAL')}
-                  className={`py-2.5 px-3 rounded-2xl text-xs font-black border-2 transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                  className={`py-2.5 px-2 rounded-2xl text-[11.5px] sm:text-xs font-black border-2 transition cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
                     inputMode === 'MANUAL'
                       ? 'bg-emerald-50 border-emerald-600 text-emerald-950'
                       : 'bg-white border-stone-200 text-stone-600'
                   }`}
                 >
-                  <Edit3 className="w-4 h-4 text-emerald-700" />
-                  <span>⌨️ 사진 없이 빠른 타수 입력</span>
+                  <Edit3 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                  <span>⌨️ 사진 없이 타수 입력</span>
                 </button>
               </div>
 
@@ -1612,18 +1835,6 @@ export function ClubQuickScoringModal({
                     >
                       <ImageIcon className="w-4 h-4 text-amber-300 shrink-0" />
                       <span>갤러리에서 선택</span>
-                    </button>
-                  </div>
-
-                  <div className="flex justify-center">
-                    <button
-                      type="button"
-                      data-testid="btn-quick-scoring-load-sample"
-                      onClick={handleLoadSampleGroups}
-                      className="px-3.5 py-2 bg-amber-400 hover:bg-amber-300 text-stone-950 font-black text-xs rounded-xl shadow-xs border border-amber-500 flex items-center gap-1 cursor-pointer active:scale-95 transition"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>{isIndividual ? '✨ 4인 스코어카드 샘플 체험' : '✨ 2개 조 샘플 체험'}</span>
                     </button>
                   </div>
 
@@ -1874,9 +2085,7 @@ export function ClubQuickScoringModal({
 
                   {/* 💡 종이 스코어카드 파수 불일치 · 미점검 구장 1초 제원 제보 바 */}
                   {(() => {
-                    const matched = ParkOnStorage.getAllCourses().find(
-                      (c) => c.name === courseName || c.name.includes(courseName) || courseName.includes(c.name.replace('파크골프장', '').trim())
-                    );
+                    const matched = matchedCourseObj;
                     if (!matched) return null;
                     const st = resolveCourseSpecStatus(matched);
                     const extractedPars = activeGroup.holePars || {};
@@ -1928,11 +2137,7 @@ export function ClubQuickScoringModal({
                         courseName: courseName || activeGroup.courseName,
                         courses: activeGroup.courses?.length ? activeGroup.courses : selectedCourses,
                       }}
-                      course={
-                        ParkOnStorage.getAllCourses().find(
-                          (c) => c.name === courseName || c.name.includes(courseName)
-                        ) || null
-                      }
+                      course={matchedCourseObj}
                       showClubGroupHeader={!isIndividual}
                       onTapPlayer={(gId, pId, hNum) =>
                         setEditingPlayerCtx({ groupId: gId, playerId: pId, activeHole: hNum || 1 })
@@ -2067,11 +2272,7 @@ export function ClubQuickScoringModal({
                           courseName: courseName || grp.courseName,
                           courses: grp.courses?.length ? grp.courses : selectedCourses,
                         }}
-                        course={
-                          ParkOnStorage.getAllCourses().find(
-                            (c) => c.name === courseName || c.name.includes(courseName)
-                          ) || null
-                        }
+                        course={matchedCourseObj}
                         showClubGroupHeader={!isIndividual}
                         onTapPlayer={(gId, pId, hNum) =>
                           setEditingPlayerCtx({ groupId: gId, playerId: pId, activeHole: hNum || 1 })
@@ -2847,6 +3048,17 @@ export function ClubQuickScoringModal({
         </div>
       )}
 
+      {/* SUB-POPUP: 전국 400+ 파크골프장 검색·선택 (선택 시 구장별 보유 코스 자동 반영) */}
+      <CourseSearchModal
+        isOpen={showCourseSearchPopup}
+        onClose={() => setShowCourseSearchPopup(false)}
+        onSelectCourse={(c) => {
+          const updatedCourses = ParkOnStorage.getAllCourses();
+          setAllCoursesList(updatedCourses);
+          handleSelectFacilityCourse(c);
+        }}
+      />
+
       {/* SUB-POPUP: 종이 스코어카드 기반 구장 제원(코스수·파수) 제보 */}
       <CourseSpecVerifyModal
         isOpen={Boolean(specVerifyCtx)}
@@ -2856,7 +3068,11 @@ export function ClubQuickScoringModal({
         initialHolesMetadata={specVerifyCtx?.initialHoles}
         initialEvidencePhotoUrl={specVerifyCtx?.evidencePhotoUrl}
         onClose={() => setSpecVerifyCtx(null)}
-        onUpdated={(_, msg) => {
+        onUpdated={(updatedCourse, msg) => {
+          setAllCoursesList(ParkOnStorage.getAllCourses());
+          if (updatedCourse) {
+            setSelectedCourseId(updatedCourse.id);
+          }
           onShowToast?.(msg);
           setSpecVerifyCtx(null);
         }}

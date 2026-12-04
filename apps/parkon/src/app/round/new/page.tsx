@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Users, Flag, Play, Plus, Trash2, ArrowLeft, MapPin, Edit3, Settings, QrCode, Copy, Check, Sparkles, Share2, X } from 'lucide-react';
+import { Users, Flag, Play, Plus, Trash2, ArrowLeft, MapPin, Edit3, Settings, QrCode, Copy, Check, Sparkles, Share2, Search, X } from 'lucide-react';
+import { useBackHandler } from '@/lib/backNavigation';
 import Link from 'next/link';
 import { Course, RoundPlayer, RoundSession, formatCourseHolesText } from '@/types/parkon';
 import { ParkOnStorage } from '@/lib/storage';
@@ -186,8 +187,8 @@ const CompanionSlotRow = React.memo(function CompanionSlotRow({
           onBlur={handleBlur}
           placeholder={
             isSelf
-              ? (isJapanese ? 'お名前入力 (代表/本人)' : '성명 입력 (조장/본인)')
-              : (isJapanese ? 'お名前入力' : `성명 입력 (동반자 ${slotIndex + 1})`)
+              ? (isJapanese ? 'お名前入力 (代表/本人)' : '조장(본인) 성명 입력')
+              : (isJapanese ? 'お名前入力' : `동반자 ${slotIndex + 1} 성명 입력`)
           }
           className="w-full bg-white border border-stone-300 rounded-lg pl-3 pr-8 py-1.5 text-sm font-bold text-stone-900 focus:border-emerald-600 focus:ring-1 focus:ring-emerald-500 outline-none placeholder:text-stone-400"
         />
@@ -430,7 +431,12 @@ function NewRoundForm() {
     }
   }, [initialCourseId]);
 
-  const currentCourse = courses.find((c) => c.id === selectedCourseId) || courses[0];
+  const currentCourse =
+    courses.find((c) => c.id === selectedCourseId) ||
+    courses.find((c) => !c.name.includes('고로') && c.name.includes('동락')) ||
+    courses.find((c) => !c.name.includes('고로')) ||
+    courses[0];
+  useBackHandler(showQrModal, () => setShowQrModal(false));
   const numCourses = currentCourse
     ? currentCourse.totalCourses || Math.max(1, Math.round(currentCourse.totalHoles / 9))
     : 2;
@@ -1115,27 +1121,44 @@ function NewRoundForm() {
             const dual = getCourseDualName(currentCourse, isJapanese);
             return (
               <div className="bg-emerald-50/90 border border-emerald-300 rounded-xl px-3 py-2 flex items-center justify-between gap-2 shadow-2xs">
-                <div className="min-w-0 flex-1 pr-2">
+                <button
+                  type="button"
+                  onClick={() => setShowSearchModal(true)}
+                  className="min-w-0 flex-1 pr-1 text-left cursor-pointer"
+                  title="터치하여 다른 구장 검색·선택"
+                >
                   <div className="text-sm sm:text-base font-black text-emerald-950 flex items-center gap-1.5 truncate">
                     <span className="shrink-0">⛳</span>
                     {dual.flag && <span className="shrink-0">{dual.flag}</span>}
                     <span className="truncate">{dual.primary}</span>
+                    <span className="text-[10px] font-bold text-emerald-700 bg-white/90 border border-emerald-200 px-1.5 py-0.2 rounded shrink-0">
+                      총 {currentCourse.totalHoles || numCourses * 9}홀
+                    </span>
                   </div>
                   {dual.showSecondary && dual.secondary && (
                     <div className="text-xs text-emerald-700 font-bold truncate pl-5">
                       {dual.secondary}
                     </div>
                   )}
-                </div>
+                </button>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="change-course-search-btn"
+                    onClick={() => setShowSearchModal(true)}
+                    className="bg-emerald-700 hover:bg-emerald-800 text-white font-black py-1.5 px-2.5 rounded-lg flex items-center gap-1 shadow-2xs transition active:scale-95 text-[11px] cursor-pointer whitespace-nowrap"
+                  >
+                    <Search className="w-3 h-3 text-amber-300 shrink-0" />
+                    <span>{isJapanese ? '球場変更' : '구장 변경'}</span>
+                  </button>
                   <button
                     type="button"
                     data-testid="edit-course-spec-btn"
                     onClick={openEditModal}
-                    className="bg-emerald-700 hover:bg-emerald-600 text-white font-black py-1 px-2.5 rounded-lg flex items-center gap-1 shadow-2xs transition active:scale-95 text-[11px] cursor-pointer"
+                    className="bg-white hover:bg-stone-100 text-emerald-900 border border-emerald-300 font-black py-1.5 px-2 rounded-lg flex items-center gap-0.5 shadow-2xs transition active:scale-95 text-[10.5px] cursor-pointer whitespace-nowrap"
                   >
-                    <span>✏️ {isJapanese ? 'コース名訂正' : '구장명 수정'}</span>
+                    <span>✏️ {isJapanese ? '訂正' : '제원'}</span>
                   </button>
                 </div>
               </div>
@@ -1160,15 +1183,15 @@ function NewRoundForm() {
             </span>
           </div>
 
-          <div className="flex items-center justify-between bg-stone-50 p-2 rounded-xl border border-stone-200/80">
-            <span className="text-xs font-bold text-stone-700">{isEnglish ? 'Players:' : isJapanese ? 'プレー人数:' : '플레이어 수:'}</span>
-            <div className="flex items-center gap-1">
+          <div className="flex items-center justify-between gap-2 bg-stone-50 p-2 rounded-xl border border-stone-200/80">
+            <span className="text-xs font-black text-stone-700 whitespace-nowrap shrink-0">{isEnglish ? 'Players' : isJapanese ? '人数' : '인원'}</span>
+            <div className="grid grid-cols-6 gap-1 flex-1 max-w-[270px]">
               {[1, 2, 3, 4, 5, 6].map((num) => (
                 <button
                   key={num}
                   type="button"
                   onClick={() => handlePlayerCountChange(num)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-black transition active:scale-95 cursor-pointer ${
+                  className={`py-1 px-1 rounded-lg text-xs font-black transition active:scale-95 cursor-pointer whitespace-nowrap text-center ${
                     playerCount === num
                       ? 'bg-emerald-600 text-white shadow-xs'
                       : 'bg-white text-stone-600 border border-stone-200 hover:bg-stone-100 hover:text-stone-900'

@@ -639,19 +639,27 @@ export default function CommunityBoardPage() {
 
               {filteredNotices.length === 0 && (
                 <div className="bg-white rounded-2xl p-8 text-center border border-stone-200 text-stone-500 space-y-2">
-                  <p className="text-xs font-bold">
-                    {isJapanese ? '該当する大会公示がありません。' : '조건에 맞는 시합 공고가 없습니다.'}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCountryFilter('ALL');
-                      setNoticeSearchTerm('');
-                    }}
-                    className="text-xs text-purple-700 font-black underline cursor-pointer"
-                  >
-                    {isJapanese ? '全体表示' : '전체 보기로 돌아가기'}
-                  </button>
+                  {notices.length === 0 && !noticeSearchTerm ? (
+                    <p className="text-xs font-bold text-emerald-800">
+                      {isJapanese ? '📡 最新の大会公示を読み込み中です...' : '📡 최신 파크골프 시합 공고를 불러오는 중입니다...'}
+                    </p>
+                  ) : (
+                    <>
+                      <p className="text-xs font-bold">
+                        {isJapanese ? '該当する大会公示がありません。' : '조건에 맞는 시합 공고가 없습니다.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCountryFilter('ALL');
+                          setNoticeSearchTerm('');
+                        }}
+                        className="text-xs text-purple-700 font-black underline cursor-pointer"
+                      >
+                        {isJapanese ? '全体表示' : '전체 보기로 돌아가기'}
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
             </div>

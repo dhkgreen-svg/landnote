@@ -22,16 +22,39 @@ export interface ScoreboardGroupInput {
   courseName: string;
   date: string;
   courses: string[];
+  holePars?: Record<number, number>;
   imageUrl?: string;
   players: ScoreboardPlayerInput[];
 }
 
+const ALL_COURSE_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'];
 const STANDARD_9_PARS = [3, 4, 3, 4, 3, 4, 4, 3, 5]; // 합계 Par 33
 
-export function getStandardHolePar(holeNum: number, course?: Course | null): number {
-  const base = ((holeNum - 1) % 36) + 1;
-  const meta = course?.holesMetadata?.find((m) => m.hole === base);
-  if (meta?.par) return meta.par;
+/**
+ * 순차 홀 번호(1..totalHoles)를 선택된 코스 알파벳(예: ['B', 'C'] -> 10..27번 실제 홀)으로 변환하여
+ * 구장 공식 제원(holesMetadata) 및 종이카드 판독 파수(holePars)를 정확히 매칭합니다.
+ */
+export function resolveRealCourseHoleNumber(seqHoleNum: number, courses?: string[]): number {
+  const cIdx = Math.max(0, Math.floor((seqHoleNum - 1) / 9));
+  const holeInCourse = ((seqHoleNum - 1) % 9) + 1;
+  const letter = courses?.[cIdx] || ALL_COURSE_LETTERS[cIdx] || 'A';
+  const letterOffset = Math.max(0, ALL_COURSE_LETTERS.indexOf(letter.toUpperCase()));
+  return letterOffset * 9 + holeInCourse;
+}
+
+export function getStandardHolePar(
+  holeNum: number,
+  course?: Course | null,
+  courses?: string[],
+  holePars?: Record<number, number>
+): number {
+  const explicitPar = Number(holePars?.[holeNum]);
+  if (explicitPar >= 3 && explicitPar <= 6) {
+    return explicitPar;
+  }
+  const realHole = resolveRealCourseHoleNumber(holeNum, courses);
+  const meta = course?.holesMetadata?.find((m) => Number(m.hole) === realHole);
+  if (meta?.par && meta.par >= 3 && meta.par <= 6) return meta.par;
   return STANDARD_9_PARS[(holeNum - 1) % 9] || 3;
 }
 
@@ -66,7 +89,13 @@ export function buildRoundSessionFromGroup(
 ): { session: RoundSession; course: Course } {
   const courses = group.courses && group.courses.length > 0 ? group.courses : ['A', 'B'];
   const totalHoles = courses.length * 9;
-  const allHoles = Array.from({ length: totalHoles }, (_, i) => i + 1);
+  const seqHoles = Array.from({ length: totalHoles }, (_, i) => i + 1);
+  const realHoles = seqHoles.map((seqH) => resolveRealCourseHoleNumber(seqH, courses));
+  const maxCourseLetterOffset = courses.reduce(
+    (mx, c) => Math.max(mx, Math.max(0, ALL_COURSE_LETTERS.indexOf(c.toUpperCase()))),
+    Math.max(0, courses.length - 1)
+  );
+  const fallbackTotalCourses = Math.max(courses.length, maxCourseLetterOffset + 1);
 
   const effectiveCourse: Course = options?.course || {
     id: options?.courseId || 'course_official_quick',
@@ -76,44 +105,64 @@ export function buildRoundSessionFromGroup(
       ? `${group.courseName} · ${group.groupNumber}`
       : group.courseName || '파크골프장',
     region: '',
-    totalHoles,
-    totalCourses: courses.length,
-    isVerified: true,
-    holesMetadata: allHoles.map((h) => ({
-      hole: h,
-      par: getStandardHolePar(h),
-      distanceMeter: getStandardHolePar(h) === 5 ? 110 : getStandardHolePar(h) === 4 ? 75 : 50,
-    })),
+    totalHoles: fallbackTotalCourses * 9,
+    totalCourses: fallbackTotalCourses,
+    isVerified: false,
+    holesMetadata: Array.from({ length: fallbackTotalCourses * 9 }, (_, idx) => {
+      const realH = idx + 1;
+      const seqIdx = realHoles.indexOf(realH);
+      const parVal =
+        seqIdx !== -1
+          ? getStandardHolePar(seqIdx + 1, null, courses, group.holePars)
+          : STANDARD_9_PARS[idx % 9] || 3;
+      return {
+        hole: realH,
+        par: parVal,
+        distanceMeter: 0,
+      };
+    }),
   };
 
   const courseDisplayName = options?.isClubGroup
     ? `${group.courseName || '파크골프장'} · ${group.groupNumber}`
     : group.courseName || '파크골프장';
 
-  const totalPar = allHoles.reduce((s, h) => s + getStandardHolePar(h, options?.course), 0);
+  const totalPar = seqHoles.reduce(
+    (s, seqH) => s + getStandardHolePar(seqH, options?.course, courses, group.holePars),
+    0
+  );
 
   const players = (group.players || [])
     .filter((p) => p.name.trim())
     .map((p, idx) => {
-      // If user entered only total without hole scores, distribute cleanly so official grid still renders nicely
-      let scoresMap: Record<number, number> = { ...(p.scores || {}) };
-      const existingHoleCount = Object.values(scoresMap).filter((v) => v > 0).length;
+      // Map sequential group scores (1..totalHoles) to real course hole numbers (e.g., B=10..18, C=19..27)
+      const rawSeqScores: Record<number, number> = { ...(p.scores || {}) };
+      const validSeqEntries = seqHoles
+        .map((seqH) => ({ seqH, val: Number(rawSeqScores[seqH]) || 0 }))
+        .filter((e) => e.val > 0);
       const tot = getScoreboardPlayerTotal(p, courses);
 
-      if (existingHoleCount === 0 && tot > 0) {
+      const scoresMap: Record<number, number> = {};
+      if (validSeqEntries.length > 0) {
+        seqHoles.forEach((seqH, i) => {
+          const v = Number(rawSeqScores[seqH]) || 0;
+          if (v > 0) {
+            scoresMap[realHoles[i]] = v;
+          }
+        });
+      } else if (tot > 0) {
         const avg = Math.max(1, Math.floor(tot / totalHoles));
         let rem = tot - avg * totalHoles;
-        scoresMap = {};
-        allHoles.forEach((h) => {
+        realHoles.forEach((realH) => {
           const add = rem > 0 ? 1 : 0;
           if (rem > 0) rem -= 1;
-          scoresMap[h] = avg + add;
+          scoresMap[realH] = avg + add;
         });
       }
 
       const finalTotal =
-        existingHoleCount > 0
-          ? Object.values(scoresMap).reduce((a, b) => a + (Number(b) || 0), 0)
+        validSeqEntries.length > 0
+          ? validSeqEntries.reduce((a, b) => a + b.val, 0)
           : tot;
 
       return {
@@ -143,8 +192,8 @@ export function buildRoundSessionFromGroup(
     currentHole: totalHoles,
     totalHoles,
     selectedCourseLetters: courses,
-    selectedHoleNumbers: allHoles,
-    confirmedHoles: allHoles,
+    selectedHoleNumbers: realHoles,
+    confirmedHoles: realHoles,
     players,
     status: 'COMPLETED',
     isOfficial: true,
@@ -306,7 +355,10 @@ export function OfficialGroupScoreboard({
       {courses.map((courseLetter, cIdx) => {
         const startHole = cIdx * 9 + 1;
         const holeNums = Array.from({ length: 9 }, (_, i) => startHole + i);
-        const coursePar = holeNums.reduce((s, h) => s + getStandardHolePar(h, course), 0);
+        const coursePar = holeNums.reduce(
+          (s, h) => s + getStandardHolePar(h, course, courses, group.holePars),
+          0
+        );
 
         return (
           <div
@@ -338,7 +390,7 @@ export function OfficialGroupScoreboard({
                       <th key={h} className="py-1 px-0.5 font-black text-stone-700">
                         <div>{i + 1}H</div>
                         <div className="text-[9px] font-bold text-stone-400">
-                          P{getStandardHolePar(h, course)}
+                          P{getStandardHolePar(h, course, courses, group.holePars)}
                         </div>
                       </th>
                     ))}
@@ -394,7 +446,7 @@ export function OfficialGroupScoreboard({
 
                         {/* Tappable 9 Hole Cells -> Opens Popup Editor Focused on That Hole */}
                         {holeNums.map((h) => {
-                          const par = getStandardHolePar(h, course);
+                          const par = getStandardHolePar(h, course, courses, group.holePars);
                           const st = p.scores?.[h];
                           return (
                             <td

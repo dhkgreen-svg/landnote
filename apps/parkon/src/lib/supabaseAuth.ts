@@ -96,6 +96,7 @@ export async function bindMemberCodeToSocialAccount(
     const { error } = await supabase.auth.updateUser({ data: patch });
     if (!error && typeof window !== 'undefined') {
       sessionStorage.setItem(SOCIAL_HYDRATED_KEY, user.id);
+      localStorage.setItem('parkon_device_verified_code_v2', cleanCode);
     }
     return !error;
   } catch {
@@ -129,6 +130,7 @@ export async function hydrateParkOnFromSupabaseUser(user: User): Promise<void> {
       verifiedByPhoneOrKakao: true,
     });
     if (res.success) {
+      localStorage.setItem('parkon_device_verified_code_v2', cloudMemberCode.trim().toUpperCase());
       window.dispatchEvent(new Event('parkon_profile_updated'));
       window.dispatchEvent(new Event('parkon_member_synced'));
       return;

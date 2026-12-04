@@ -181,7 +181,10 @@ export const CourseSearchModal: React.FC<CourseSearchModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-fadeIn">
+    <div
+      data-testid="course-search-modal"
+      className="fixed inset-0 z-[120] bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-fadeIn"
+    >
       <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl border border-stone-200 overflow-hidden flex flex-col max-h-[85vh]">
         {/* Header */}
         <div className="bg-gradient-to-r from-emerald-800 to-emerald-950 text-white p-4 flex items-center justify-between shrink-0">
@@ -257,6 +260,7 @@ export const CourseSearchModal: React.FC<CourseSearchModalProps> = ({
               return (
                 <div
                   key={sc.id}
+                  data-testid={`course-search-item-${sc.name}`}
                   onClick={() => {
                     onSelectCourse(sc);
                     setQuery('');

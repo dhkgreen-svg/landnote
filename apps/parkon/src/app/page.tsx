@@ -1535,10 +1535,16 @@ export default function HomePage() {
 
               {/* 오른쪽: 개별 스코어보드 시작 (① 실시간 입력하기 vs ② 이미지 입력하기 2트랙 구분) */}
               {(() => {
-                const targetCourse = mounted ? (homeCourse || getCurrentActiveCourse() || courses[0]) : courses[0];
+                const fallbackCourse =
+                  courses.find((c) => !c.name.includes('고로') && c.name.includes('동락')) ||
+                  courses.find((c) => !c.name.includes('고로')) ||
+                  courses[0];
+                const targetCourse = mounted ? (homeCourse || getCurrentActiveCourse() || fallbackCourse) : fallbackCourse;
                 const courseId = targetCourse?.id || 'course_1';
                 const courseName = targetCourse?.name || '구미 동락파크골프장';
-                const courseShortName = courseName.replace('파크골프장', '').replace('파크골프', '').trim();
+                const homeShortName = homeCourse
+                  ? homeCourse.name.replace('파크골프장', '').replace('파크골프', '').trim()
+                  : '';
                 return (
                   <button
                     type="button"
@@ -1546,12 +1552,18 @@ export default function HomePage() {
                     onClick={() => setIndividualScoreboardTarget({ courseId, courseName })}
                     className="bg-gradient-to-br from-emerald-400 to-emerald-500 hover:from-emerald-300 hover:to-emerald-400 text-emerald-950 font-black p-3 sm:p-4 rounded-2xl shadow-lg flex flex-col items-center justify-center gap-1 transition active:scale-[0.97] border-2 border-emerald-300 group cursor-pointer"
                   >
-                    <div className="flex items-center gap-1 text-sm sm:text-base font-black leading-tight">
-                      <Play className="w-4 h-4 sm:w-4.5 sm:h-4.5 fill-current text-emerald-950" />
-                      <span className="truncate">{isJapanese ? 'スコア記録スタート' : isEnglish ? 'Start Score Record' : '스코어 기록 시작하기'}</span>
+                    <div className="flex items-center gap-1 text-[13px] sm:text-base font-black leading-tight whitespace-nowrap">
+                      <Play className="w-3.5 h-3.5 sm:w-4.5 sm:h-4.5 fill-current text-emerald-950 shrink-0" />
+                      <span>{isJapanese ? 'スコア記録スタート' : isEnglish ? 'Start Score Record' : '스코어 기록 시작하기'}</span>
                     </div>
-                    <span className="text-[10px] sm:text-[10.5px] font-extrabold text-emerald-950 bg-white/40 px-2 py-0.5 rounded-full whitespace-nowrap">
-                      {isJapanese ? 'リアルタイム・画像で入力' : isEnglish ? 'Live / Photo Entry' : (homeCourse ? '실시간 · 이미지로 입력' : `${courseShortName} 바로 시작`)}
+                    <span className="text-[10px] sm:text-[10.5px] font-extrabold text-emerald-950 bg-white/45 px-2 py-0.5 rounded-full whitespace-nowrap">
+                      {isJapanese
+                        ? 'リアルタイム・画像で入力'
+                        : isEnglish
+                        ? 'Live / Photo Entry'
+                        : homeShortName
+                        ? `${homeShortName} 바로 시작`
+                        : '실시간 · 사진 판독 입력'}
                     </span>
                   </button>
                 );
@@ -1643,7 +1655,7 @@ export default function HomePage() {
                 {isJapanese ? 'クラブ管理＆大会開設' : isEnglish ? 'Clubs & Tournaments' : '클럽 관리 & 대회 개설'}
               </div>
               <div className="text-[9.5px] text-stone-500 font-medium truncate">
-                {isJapanese ? '新ペリア・ショットガン' : isEnglish ? 'Peoria & Shotgun' : '신페리오 · 샷건 전광판'}
+                {isJapanese ? '伝統ストローク・月例会' : isEnglish ? 'Stroke & Monthly Match' : '전통 스트로크 · 월례회 채점'}
               </div>
             </div>
           </div>
@@ -2018,30 +2030,23 @@ export default function HomePage() {
                     if (displayedRounds.length === 0) {
                       return (
                         <div className="bg-stone-50 rounded-2xl p-6 text-center border border-stone-200 space-y-2">
-                          <div className="text-3xl">⛳</div>
+                          <div className="text-3xl">{timelineScope === 'REFERENCE' ? '📝' : '⛳'}</div>
                           <div className="font-black text-sm text-stone-800">
-                            {completedRounds.length > 0
+                            {timelineCourseFilter !== 'ALL'
                               ? (isJapanese ? '該当するコースの記録がありません' : '해당 구장의 경기 타임라인이 없습니다')
-                              : (isJapanese ? 'まだ完了した競技記録がありません' : '아직 기록된 경기 타임라인이 없습니다')}
+                              : timelineScope === 'REFERENCE'
+                              ? (isJapanese ? '保管された参考・練習記録がありません' : '보관된 참고 · 연습 기록이 없습니다')
+                              : (isJapanese ? 'まだ完了した競技記録がありません' : '아직 기록된 정식 경기 타임라인이 없습니다')}
                           </div>
                           <p className="text-xs text-stone-500 leading-relaxed">
-                            {isJapanese
-                              ? 'ラウンドを完了すると、あなたの全競技記録がタイムライン順に1行ずつ自動保存されます。'
-                              : '라운드를 완료하시면 내가 플레이한 경기 기록이 시간 순서대로 한 줄씩 타임라인에 안전하게 보관됩니다.'}
+                            {timelineScope === 'REFERENCE'
+                              ? (isJapanese
+                                  ? '練習やテスト入力した記録はここに分離保管され、公式平均打数には反映されません。'
+                                  : '연습 라운드나 가상 입력 기록은 이곳에 따로 보관되며, 필요 시 [정식 전환] 버튼으로 공식 실적에 반영할 수 있습니다.')
+                              : (isJapanese
+                                  ? 'ラウンドを完了するかスコアカード写真を登録すると、競技記録が時間順に自動保存されます。'
+                                  : '라운드를 완료하시거나 위 [외부 스코어보드 · 과거 경기 등록]으로 사진을 찍으시면 타임라인에 안전하게 보관됩니다.')}
                           </p>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const restored = ParkOnStorage.restoreHaepyeongRound();
-                              const all = ParkOnStorage.getCompletedRounds();
-                              setCompletedRounds([...all]);
-                              setSelectedRoundForPopup(restored);
-                            }}
-                            className="mt-3 px-4 py-2.5 bg-gradient-to-r from-emerald-700 to-teal-800 hover:from-emerald-800 hover:to-teal-900 text-white font-black text-xs rounded-xl shadow-md flex items-center justify-center gap-1.5 mx-auto transition active:scale-95 cursor-pointer"
-                          >
-                            <span>⛳</span>
-                            <span>오늘 해평 공식 기록 1초 복원 & 스코어보드 보기</span>
-                          </button>
                         </div>
                       );
                     }

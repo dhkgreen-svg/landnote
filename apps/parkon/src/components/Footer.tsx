@@ -105,7 +105,7 @@ export function Footer() {
               • <strong>{isJapanese ? 'Google AdSense 広告及びCookieポリシー:' : 'Google AdSense 광고 및 쿠키 정책:'}</strong>{' '}
               {isJapanese
                 ? '当サイトは持続可能な無料サービス提供のためGoogle AdSense広告を掲載しており、第三者配信事業者はCookieを使用して適切な広告を配信します。'
-                : '파키 앱 (PARKY APP)은 지속 가능한 무료 서비스 제공을 위해 Google AdSense를 이용하며, Google 및 제3자 제공업체는 쿠키를 통해 맞춤형 광고를 제공합니다. 사용자는いつでも '}
+                : '파키 앱 (PARKY APP)은 지속 가능한 무료 서비스 제공을 위해 Google AdSense를 이용하며, Google 및 제3자 제공업체는 쿠키를 통해 맞춤형 광고를 제공합니다. 사용자는 언제든지 '}
               <a
                 href="https://adssettings.google.com"
                 target="_blank"

@@ -31,30 +31,7 @@ const LanguageContext = createContext<LanguageContextProps>({
 });
 
 export function LanguageProvider({ children }: { children: React.ReactNode }) {
-  const [language, setLanguageState] = useState<Language>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const urlParams = new URLSearchParams(window.location.search);
-        const queryLang = urlParams.get('lang');
-        if (queryLang === 'ja' || queryLang === 'en' || queryLang === 'ko') {
-          return queryLang as Language;
-        }
-        const savedLang = (localStorage.getItem('parky_lang') || localStorage.getItem('parkon_language')) as Language;
-        if (savedLang === 'ko' || savedLang === 'ja' || savedLang === 'en') {
-          return savedLang;
-        }
-        const savedCountry = localStorage.getItem('parkon_country');
-        if (savedCountry === 'JP') return 'ja';
-        const browserLang = (navigator.language || '').toLowerCase();
-        if (browserLang.startsWith('ja')) return 'ja';
-        if (browserLang.startsWith('ko')) return 'ko';
-        return 'en';
-      } catch {
-        return 'ko';
-      }
-    }
-    return 'ko';
-  });
+  const [language, setLanguageState] = useState<Language>('ko');
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -78,15 +55,19 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      // 3. Browser language auto-detect (ko -> ko, ja -> ja, all others -> en)
+      const savedCountry = localStorage.getItem('parkon_country');
+      if (savedCountry === 'JP') {
+        setLanguageState('ja');
+        setMounted(true);
+        return;
+      }
+
+      // 3. Browser language auto-detect (ja -> ja, default ko to prevent half-English mismatch for Korean users)
       const browserLang = (navigator.language || '').toLowerCase();
-      if (browserLang.startsWith('ko')) {
-        setLanguageState('ko');
-      } else if (browserLang.startsWith('ja')) {
+      if (browserLang.startsWith('ja')) {
         setLanguageState('ja');
       } else {
-        // 글로벌 사용자 (미국, 유럽, 동남아 등) 기본 언어: 영어(EN)
-        setLanguageState('en');
+        setLanguageState('ko');
       }
     } catch {
       setLanguageState('ko');
