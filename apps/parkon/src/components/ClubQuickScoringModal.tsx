@@ -45,8 +45,11 @@ export interface QuickScorePlayer {
   name: string;
   gender: 'M' | 'F';
   isGuest: boolean;
-  scores: Record<number, number>; // 1..36 hole scores (optional if manual total mode)
-  courseTotals?: Record<string, number>; // e.g., { A: 29, B: 31 }
+  scores: Record<number, number>; // 1..(courses.length*9) projected hole scores for active target courses
+  courseTotals?: Record<string, number>; // projected subtotals for active target courses
+  allCourseScores?: Record<string, Record<number, number>>; // full raw scores per course code (e.g., F, G, A, B, C)
+  allCourseTotals?: Record<string, number>; // full raw subtotals per course code
+  rawPaperReportedTotal?: number; // original total written on paper across all played courses
   reportedTotal: number;
   useDirectTotal?: boolean;
 }
@@ -56,9 +59,12 @@ export interface QuickScoreGroup {
   groupNumber: string;
   courseName: string;
   date: string;
-  courses: string[]; // ['A', 'B'] or ['A', 'B', 'C', 'D']
+  courses: string[]; // active target courses used for scoring, e.g. ['F', 'G']
+  detectedCourses?: string[]; // ALL courses detected across uploaded card(s), e.g. ['F', 'G', 'A', 'B', 'C']
   holePars?: Record<number, number>;
+  allCourseHolePars?: Record<string, Record<number, number>>;
   imageUrl?: string;
+  imageUrls?: string[]; // ALL original scorecard photos merged for this group
   players: QuickScorePlayer[];
 }
 
@@ -177,6 +183,275 @@ function getFacilityCourseLetters(course: Course | null): string[] {
     )
   );
   return ALL_COURSE_LETTERS.slice(0, numCourses);
+}
+
+/**
+ * 판독된 전체 다중 코스 데이터(예: F·G·A·B·C 5개 코스) 중에서
+ * 시합 지정 코스(예: ['F', 'G'])만 핀셋 추출하여 1..(N*9) 스코어보드로 즉시 투영합니다.
+ * 종이에 코스 알파벳이 안 적힌 경우(ROW1..ROW5 등)에는 순서대로 1·2번째 줄을 자동 매핑합니다.
+ */
+export function projectGroupToTargetCourses(
+  group: QuickScoreGroup,
+  targetCourses: string[]
+): QuickScoreGroup {
+  const effectiveTargets =
+    Array.isArray(targetCourses) && targetCourses.length > 0 ? targetCourses : ['A', 'B'];
+  const detected = group.detectedCourses || [];
+  const hasMultiSource = group.players.some(
+    (p) =>
+      (p.allCourseScores && Object.keys(p.allCourseScores).length > 0) ||
+      (p.allCourseTotals && Object.keys(p.allCourseTotals).length > 0)
+  );
+  if (!hasMultiSource || detected.length === 0) {
+    return { ...group, courses: effectiveTargets };
+  }
+
+  const anyExactMatch = effectiveTargets.some((tc) => detected.includes(tc));
+  const resolvedSourceKeys = effectiveTargets.map((tc, idx) => {
+    if (detected.includes(tc)) return tc;
+    if (!anyExactMatch) return detected[idx] || tc;
+    return tc;
+  });
+
+  const isExactSameCourseSet =
+    detected.length === effectiveTargets.length &&
+    effectiveTargets.every((tc, idx) => resolvedSourceKeys[idx] === detected[idx]);
+
+  const nextHolePars: Record<number, number> = {};
+  if (group.allCourseHolePars) {
+    resolvedSourceKeys.forEach((srcKey, ci) => {
+      const chp = group.allCourseHolePars?.[srcKey] || {};
+      for (let h = 1; h <= 9; h++) {
+        if (chp[h]) nextHolePars[ci * 9 + h] = chp[h];
+      }
+    });
+  }
+
+  const nextPlayers: QuickScorePlayer[] = group.players.map((p) => {
+    const nextScores: Record<number, number> = {};
+    const nextCourseTotals: Record<string, number> = {};
+
+    resolvedSourceKeys.forEach((srcKey, ci) => {
+      const targetCode = effectiveTargets[ci];
+      const cHoles = p.allCourseScores?.[srcKey] || {};
+      let holeSum = 0;
+      let holeCnt = 0;
+      for (let h = 1; h <= 9; h++) {
+        const v = Number(cHoles[h]) || 0;
+        if (v > 0) {
+          nextScores[ci * 9 + h] = v;
+          holeSum += v;
+          holeCnt += 1;
+        }
+      }
+      const subTot = holeCnt > 0 ? holeSum : Number(p.allCourseTotals?.[srcKey]) || 0;
+      if (subTot > 0) {
+        nextCourseTotals[targetCode] = subTot;
+      }
+    });
+
+    const hasProjectedHoles = Object.keys(nextScores).length > 0;
+    const projectedSum = hasProjectedHoles
+      ? Object.values(nextScores).reduce((a, b) => a + b, 0)
+      : Object.values(nextCourseTotals).reduce((a, b) => a + b, 0);
+
+    const nextReportedTotal = isExactSameCourseSet
+      ? Number(p.rawPaperReportedTotal) || projectedSum || p.reportedTotal
+      : projectedSum > 0
+      ? projectedSum
+      : p.reportedTotal;
+
+    return {
+      ...p,
+      scores: nextScores,
+      courseTotals: Object.keys(nextCourseTotals).length > 0 ? nextCourseTotals : undefined,
+      useDirectTotal: !hasProjectedHoles,
+      reportedTotal: nextReportedTotal,
+    };
+  });
+
+  return {
+    ...group,
+    courses: effectiveTargets,
+    holePars: Object.keys(nextHolePars).length > 0 ? nextHolePars : group.holePars,
+    players: nextPlayers,
+  };
+}
+
+function normalizeRosterPlayerName(raw: string): string {
+  return String(raw || '')
+    .replace(/\(게스트\)|\[게스트\]/g, '')
+    .replace(/\s+/g, '')
+    .trim();
+}
+
+/**
+ * 한 조가 5개 코스(예: F·G·A·B + C)를 종이 2~5장에 나눠 찍어 올렸을 때,
+ * 동반자 명단이 동일한 사진들을 별개의 조로 쪼개지 않고 1개 조로 자동 병합합니다.
+ */
+export function mergeSameRosterOcrGroups(
+  existingGroups: QuickScoreGroup[],
+  incomingGroups: QuickScoreGroup[],
+  targetCourses: string[]
+): { groups: QuickScoreGroup[]; mergedSheetCount: number } {
+  const combined: QuickScoreGroup[] = existingGroups.map((g) => ({
+    ...g,
+    detectedCourses: g.detectedCourses ? [...g.detectedCourses] : [...g.courses],
+    imageUrls: g.imageUrls ? [...g.imageUrls] : g.imageUrl ? [g.imageUrl] : [],
+    players: g.players.map((p) => ({
+      ...p,
+      allCourseScores: p.allCourseScores ? { ...p.allCourseScores } : undefined,
+      allCourseTotals: p.allCourseTotals ? { ...p.allCourseTotals } : undefined,
+    })),
+  }));
+
+  let mergedSheetCount = 0;
+
+  for (const inc of incomingGroups) {
+    const incNames = inc.players.map((p) => normalizeRosterPlayerName(p.name)).filter(Boolean);
+    if (incNames.length === 0) {
+      combined.push(inc);
+      continue;
+    }
+
+    // Find matching group with >= 75% same player roster
+    const matchIdx = combined.findIndex((acc) => {
+      const accNames = acc.players.map((p) => normalizeRosterPlayerName(p.name)).filter(Boolean);
+      if (accNames.length === 0) return false;
+      if (Math.abs(accNames.length - incNames.length) > 1) return false;
+
+      let matchedCnt = 0;
+      for (const iname of incNames) {
+        if (accNames.includes(iname) || findSimilarClubMember(iname, accNames)) {
+          matchedCnt += 1;
+        }
+      }
+      const minLen = Math.min(accNames.length, incNames.length);
+      return matchedCnt / minLen >= 0.75;
+    });
+
+    if (matchIdx === -1) {
+      combined.push({
+        ...inc,
+        imageUrls: inc.imageUrls && inc.imageUrls.length > 0 ? inc.imageUrls : inc.imageUrl ? [inc.imageUrl] : [],
+      });
+      continue;
+    }
+
+    // Merge inc into combined[matchIdx]!
+    mergedSheetCount += 1;
+    const acc = combined[matchIdx];
+    const accDetected = [...(acc.detectedCourses || acc.courses || [])];
+    const incDetected = [...(inc.detectedCourses || inc.courses || [])];
+
+    // Map incoming course keys (if unlabeled ROW1 collides with existing ROW1, re-key to next ROW index)
+    const incKeyRemap: Record<string, string> = {};
+    incDetected.forEach((rawKey) => {
+      if (rawKey.startsWith('ROW') && accDetected.includes(rawKey)) {
+        const nextRowKey = `ROW${accDetected.length + 1}`;
+        incKeyRemap[rawKey] = nextRowKey;
+        accDetected.push(nextRowKey);
+      } else {
+        incKeyRemap[rawKey] = rawKey;
+        if (!accDetected.includes(rawKey)) {
+          accDetected.push(rawKey);
+        }
+      }
+    });
+
+    const accNames = acc.players.map((p) => normalizeRosterPlayerName(p.name));
+    const mergedPlayers = acc.players.map((ap, pIdx) => {
+      const apNorm = normalizeRosterPlayerName(ap.name);
+      const matchedIncPlayer =
+        inc.players.find((ip) => normalizeRosterPlayerName(ip.name) === apNorm) ||
+        inc.players.find((ip) => {
+          const sim = findSimilarClubMember(normalizeRosterPlayerName(ip.name), [apNorm]);
+          return Boolean(sim);
+        }) ||
+        inc.players[pIdx];
+
+      if (!matchedIncPlayer) return ap;
+
+      const nextAllScores: Record<string, Record<number, number>> = { ...(ap.allCourseScores || {}) };
+      if (matchedIncPlayer.allCourseScores) {
+        Object.entries(matchedIncPlayer.allCourseScores).forEach(([k, v]) => {
+          const mappedK = incKeyRemap[k] || k;
+          nextAllScores[mappedK] = { ...(nextAllScores[mappedK] || {}), ...v };
+        });
+      }
+
+      const nextAllTotals: Record<string, number> = { ...(ap.allCourseTotals || {}) };
+      if (matchedIncPlayer.allCourseTotals) {
+        Object.entries(matchedIncPlayer.allCourseTotals).forEach(([k, v]) => {
+          const mappedK = incKeyRemap[k] || k;
+          if (v > 0) nextAllTotals[mappedK] = v;
+        });
+      }
+
+      const nextRawPaperTotal =
+        (Number(ap.rawPaperReportedTotal) || Number(ap.reportedTotal) || 0) +
+        (Number(matchedIncPlayer.rawPaperReportedTotal) || Number(matchedIncPlayer.reportedTotal) || 0);
+
+      return {
+        ...ap,
+        allCourseScores: nextAllScores,
+        allCourseTotals: nextAllTotals,
+        rawPaperReportedTotal: nextRawPaperTotal,
+      };
+    });
+
+    // If inc had an extra 4th player that wasn't on acc yet, append them
+    inc.players.forEach((ip) => {
+      const ipNorm = normalizeRosterPlayerName(ip.name);
+      if (ipNorm && !accNames.includes(ipNorm) && !findSimilarClubMember(ipNorm, accNames) && mergedPlayers.length < 6) {
+        const remappedScores: Record<string, Record<number, number>> = {};
+        Object.entries(ip.allCourseScores || {}).forEach(([k, v]) => {
+          remappedScores[incKeyRemap[k] || k] = v;
+        });
+        const remappedTotals: Record<string, number> = {};
+        Object.entries(ip.allCourseTotals || {}).forEach(([k, v]) => {
+          remappedTotals[incKeyRemap[k] || k] = v;
+        });
+        mergedPlayers.push({
+          ...ip,
+          allCourseScores: remappedScores,
+          allCourseTotals: remappedTotals,
+        });
+      }
+    });
+
+    const nextAllHolePars: Record<string, Record<number, number>> = { ...(acc.allCourseHolePars || {}) };
+    if (inc.allCourseHolePars) {
+      Object.entries(inc.allCourseHolePars).forEach(([k, v]) => {
+        nextAllHolePars[incKeyRemap[k] || k] = v;
+      });
+    }
+
+    const mergedImages = Array.from(
+      new Set([
+        ...(acc.imageUrls || (acc.imageUrl ? [acc.imageUrl] : [])),
+        ...(inc.imageUrls || (inc.imageUrl ? [inc.imageUrl] : [])),
+      ])
+    );
+
+    combined[matchIdx] = {
+      ...acc,
+      detectedCourses: accDetected,
+      allCourseHolePars: Object.keys(nextAllHolePars).length > 0 ? nextAllHolePars : undefined,
+      imageUrl: mergedImages[0] || acc.imageUrl,
+      imageUrls: mergedImages,
+      players: mergedPlayers,
+    };
+  }
+
+  // Renumber default group labels cleanly (1조, 2조, ..., N조) and project onto targetCourses
+  const projected = combined.map((g, idx) => {
+    const trimmed = g.groupNumber.trim();
+    const cleanGroupNum = !trimmed || /\d+\s*조/.test(trimmed) ? `${idx + 1}조` : trimmed;
+    return projectGroupToTargetCourses({ ...g, groupNumber: cleanGroupNum }, targetCourses);
+  });
+
+  return { groups: projected, mergedSheetCount };
 }
 
 function getPlayerCalcTotal(p: QuickScorePlayer, courses: string[]): number {
@@ -403,6 +678,7 @@ export function ClubQuickScoringModal({
   // Parsed or manually entered groups
   const [groups, setGroups] = useState<QuickScoreGroup[]>([]);
   const [activeGroupIdx, setActiveGroupIdx] = useState<number>(0);
+  const [activePhotoIndex, setActivePhotoIndex] = useState<number>(0);
   const [showOriginalPhotoPanel, setShowOriginalPhotoPanel] = useState<boolean>(true);
 
   // Manual quick entry draft
@@ -438,6 +714,13 @@ export function ClubQuickScoringModal({
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const bodyScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (bodyScrollRef.current) {
+      bodyScrollRef.current.scrollTop = 0;
+    }
+  }, [step]);
 
   // Reset cleanly when opened for a club or individual game (or hydrate from existing chronicle for edit/update!)
   useEffect(() => {
@@ -962,7 +1245,7 @@ export function ClubQuickScoringModal({
     setIsParsingOcr(true);
     setOcrNotice('');
     setOcrProgress({ done: 0, total: stagedPhotos.length });
-    const BATCH_SIZE = 2; // Vercel 4.5MB 요청 제한 및 60초 타임아웃 원천 방지 (15~50개 조 안정 처리)
+    const BATCH_SIZE = 4; // 병렬 Vision 판독(배치당 ~10초) + Vercel 4.5MB 페이로드 제한(4장 약 700KB) 안전 여유 확보
     const allParsedGroups: QuickScoreGroup[] = [];
     const warnings: string[] = [];
     const baseGroupIndex = groups.length;
@@ -978,10 +1261,12 @@ export function ClubQuickScoringModal({
               images: batchPhotos,
               clubMemberNames,
               strictMode: true,
+              targetCourses: selectedCourses,
+              courseNameHint: courseName,
             }),
           });
           if (!res.ok) {
-            warnings.push(`${offset + 1}~${offset + batchPhotos.length}조 응답 오류 (HTTP ${res.status})`);
+            warnings.push(`${offset + 1}~${offset + batchPhotos.length}번째 사진 응답 오류 (HTTP ${res.status})`);
             continue;
           }
           const data = await res.json();
@@ -993,46 +1278,93 @@ export function ClubQuickScoringModal({
 
           const batchGroups: QuickScoreGroup[] = (data.groups || []).map((g: any, gi: number) => {
             const globalIdx = baseGroupIndex + offset + gi;
-            const rawOcrCourses = Array.isArray(g.courses)
-              ? g.courses.map((c: any) => String(c).trim().toUpperCase()).filter((c: string) => availableCourseLetters.includes(c))
-              : [];
-            const gCourses =
-              selectedCourses.length > 0
-                ? selectedCourses
-                : rawOcrCourses.length > 0
-                ? rawOcrCourses
-                : availableCourseLetters.slice(0, Math.min(2, availableCourseLetters.length));
-            const gPlayers: QuickScorePlayer[] = (g.players || []).map((p: any, pi: number) => ({
-              id: `qp_${Date.now()}_${globalIdx}_${pi}`,
-              name: (p.name || '').trim() || `선수 ${pi + 1}`,
-              gender: p.gender === 'F' ? 'F' : 'M',
-              isGuest: false,
-              scores: p.scores || {},
-              reportedTotal: Number(p.reportedTotal) || Number(p.calculatedTotal) || 0,
-              useDirectTotal: Object.keys(p.scores || {}).length === 0,
-            }));
+            const detectedList: string[] = Array.isArray(g.courses) && g.courses.length > 0
+              ? g.courses.map((c: any) => String(c).trim().toUpperCase()).filter(Boolean)
+              : selectedCourses;
+
+            const thumbUrl = batchThumbnails[gi] || g.imageUrl || batchPhotos[gi];
+            const gPlayers: QuickScorePlayer[] = (g.players || []).map((p: any, pi: number) => {
+              // Ensure allCourseScores & allCourseTotals are always populated from OCR response
+              const allCScores: Record<string, Record<number, number>> = {};
+              const allCTotals: Record<string, number> = {};
+
+              if (p.courseScores && typeof p.courseScores === 'object') {
+                Object.entries(p.courseScores).forEach(([ck, hmap]: [string, any]) => {
+                  const code = String(ck).trim().toUpperCase();
+                  const cleanHoles: Record<number, number> = {};
+                  if (hmap && typeof hmap === 'object') {
+                    Object.entries(hmap).forEach(([hk, hv]) => {
+                      const hn = Number(hk);
+                      const sv = Number(hv);
+                      if (hn >= 1 && hn <= 9 && sv > 0) cleanHoles[hn] = sv;
+                    });
+                  }
+                  if (Object.keys(cleanHoles).length > 0) {
+                    allCScores[code] = cleanHoles;
+                    allCTotals[code] = Object.values(cleanHoles).reduce((a, b) => a + b, 0);
+                  }
+                });
+              } else if (p.scores && typeof p.scores === 'object') {
+                detectedList.forEach((code, ci) => {
+                  const cleanHoles: Record<number, number> = {};
+                  for (let h = 1; h <= 9; h++) {
+                    const sv = Number(p.scores[ci * 9 + h]) || 0;
+                    if (sv > 0) cleanHoles[h] = sv;
+                  }
+                  if (Object.keys(cleanHoles).length > 0) {
+                    allCScores[code] = cleanHoles;
+                    allCTotals[code] = Object.values(cleanHoles).reduce((a, b) => a + b, 0);
+                  }
+                });
+              }
+
+              if (p.courseTotals && typeof p.courseTotals === 'object') {
+                Object.entries(p.courseTotals).forEach(([ck, tv]) => {
+                  const code = String(ck).trim().toUpperCase();
+                  const numT = Number(tv) || 0;
+                  if (numT > 0 && !allCTotals[code]) {
+                    allCTotals[code] = numT;
+                  }
+                });
+              }
+
+              const rawPaperTotal = Number(p.reportedTotal) || Number(p.calculatedTotal) || 0;
+              return {
+                id: `qp_${Date.now()}_${globalIdx}_${pi}`,
+                name: (p.name || '').trim() || `선수 ${pi + 1}`,
+                gender: p.gender === 'F' ? 'F' : 'M',
+                isGuest: false,
+                scores: p.scores || {},
+                courseTotals: Object.keys(allCTotals).length > 0 ? allCTotals : undefined,
+                allCourseScores: Object.keys(allCScores).length > 0 ? allCScores : undefined,
+                allCourseTotals: Object.keys(allCTotals).length > 0 ? allCTotals : undefined,
+                rawPaperReportedTotal: rawPaperTotal,
+                reportedTotal: rawPaperTotal,
+                useDirectTotal: Object.keys(p.scores || {}).length === 0 && Object.keys(allCScores).length === 0,
+              };
+            });
+
             return {
               groupId: g.groupId || `grp_${Date.now()}_${globalIdx}`,
               groupNumber: g.groupNumber || `${globalIdx + 1}조`,
               courseName: courseName && courseName !== '파크골프장' ? courseName : g.courseName || courseName,
               date: g.date || heldDate,
-              courses: gCourses,
+              courses: selectedCourses,
+              detectedCourses: detectedList,
               holePars: g.holePars,
-              imageUrl: batchThumbnails[gi] || g.imageUrl || batchPhotos[gi],
+              allCourseHolePars: g.courseHolePars,
+              imageUrl: thumbUrl,
+              imageUrls: thumbUrl ? [thumbUrl] : [],
               players: gPlayers,
             };
           });
           allParsedGroups.push(...batchGroups);
         } catch (batchErr) {
           console.error('Batch OCR error:', batchErr);
-          warnings.push(`${offset + 1}~${offset + batchPhotos.length}조 통신 오류`);
+          warnings.push(`${offset + 1}~${offset + batchPhotos.length}번째 사진 통신 오류`);
         } finally {
           setOcrProgress({ done: Math.min(stagedPhotos.length, offset + batchPhotos.length), total: stagedPhotos.length });
         }
-      }
-
-      if (warnings.length > 0) {
-        setOcrNotice(warnings.slice(0, 2).join(' · '));
       }
 
       if (allParsedGroups.length > 0) {
@@ -1043,9 +1375,29 @@ export function ClubQuickScoringModal({
         ) {
           setCourseName(allParsedGroups[0].courseName);
         }
-        setGroups((prev) => [...prev, ...allParsedGroups]);
-        setActiveGroupIdx(baseGroupIndex);
+
+        const mergeResult = mergeSameRosterOcrGroups(groups, allParsedGroups, selectedCourses);
+        setGroups(mergeResult.groups);
+        setActiveGroupIdx(Math.min(baseGroupIndex, Math.max(0, mergeResult.groups.length - 1)));
+        setActivePhotoIndex(0);
         setStagedPhotos([]);
+
+        const extraCourseGroups = mergeResult.groups.filter(
+          (mg) => (mg.detectedCourses?.length || 0) > selectedCourses.length
+        );
+        const infoMessages: string[] = [...warnings.slice(0, 2)];
+        if (mergeResult.mergedSheetCount > 0) {
+          infoMessages.push(
+            `✨ 동일 선수 명단 사진 ${mergeResult.mergedSheetCount + 1}장을 같은 조로 자동 합체했습니다`
+          );
+        }
+        if (extraCourseGroups.length > 0) {
+          const sampleDet = extraCourseGroups[0].detectedCourses?.join('·') || '';
+          infoMessages.push(
+            `🎯 전체 판독 코스(${sampleDet}) 중 시합 지정 [${selectedCourses.join('·')}코스]만 자동 발췌·채점되었습니다`
+          );
+        }
+        setOcrNotice(infoMessages.join(' · '));
         setStep('REVIEW');
       } else {
         setOcrNotice('판독 결과가 없습니다. 사진을 다시 촬영하거나 직접 입력해 주세요.');
@@ -1637,7 +1989,7 @@ export function ClubQuickScoringModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-3.5 overscroll-contain">
+        <div ref={bodyScrollRef} className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-3.5 overscroll-contain">
           {/* ================================================================= */}
           {/* STEP 1: 촬영 / 빠른 입력                                            */}
           {/* ================================================================= */}
@@ -1712,12 +2064,30 @@ export function ClubQuickScoringModal({
                 </div>
 
                 <div className="flex items-center justify-between flex-wrap gap-2 pt-1 border-t border-stone-200/80">
-                  <span className="text-[11px] font-black text-stone-800">
-                    진행 코스: <span className="text-emerald-800">{selectedCourses.join('·')}코스</span> ({totalHolesCount}홀 · 기준 Par {standardPar})
-                  </span>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[11px] font-black text-stone-800">
+                      시합 적용 코스: <span className="text-emerald-800">{selectedCourses.join('·')}코스</span> ({totalHolesCount}홀 · 기준 Par {standardPar})
+                    </span>
+                    {availableCourseLetters.length >= 3 && selectedCourses.length > 1 && (
+                      <button
+                        type="button"
+                        data-testid="btn-quick-course-reset-single"
+                        onClick={() => {
+                          const first = [selectedCourses[selectedCourses.length - 1] || availableCourseLetters[0]];
+                          setSelectedCourses(first);
+                          setGroups((gPrev) => gPrev.map((g) => projectGroupToTargetCourses(g, first)));
+                        }}
+                        className="px-1.5 py-0.5 rounded bg-stone-200/80 hover:bg-stone-300 text-[10px] font-bold text-stone-700 cursor-pointer"
+                        title="선택 초기화 후 원하는 순서(예: F ➔ G)로 터치"
+                      >
+                        다시 선택
+                      </button>
+                    )}
+                  </div>
                   <div className="flex flex-wrap gap-1.5" data-testid="quick-scoring-course-letter-buttons">
                     {availableCourseLetters.map((letter) => {
-                      const active = selectedCourses.includes(letter);
+                      const orderIdx = selectedCourses.indexOf(letter);
+                      const active = orderIdx !== -1;
                       return (
                         <button
                           key={letter}
@@ -1729,14 +2099,9 @@ export function ClubQuickScoringModal({
                                 ? prev.length > 1
                                   ? prev.filter((c) => c !== letter)
                                   : prev
-                                : [...prev, letter].sort(
-                                    (a, b) => ALL_COURSE_LETTERS.indexOf(a) - ALL_COURSE_LETTERS.indexOf(b)
-                                  );
+                                : [...prev, letter];
                               setGroups((gPrev) =>
-                                gPrev.map((g) => ({
-                                  ...g,
-                                  courses: next,
-                                }))
+                                gPrev.map((g) => projectGroupToTargetCourses(g, next))
                               );
                               return next;
                             });
@@ -1747,7 +2112,7 @@ export function ClubQuickScoringModal({
                               : 'bg-white text-stone-600 border-stone-300 hover:border-emerald-400'
                           }`}
                         >
-                          {letter}코스{active ? ' ✓' : ''}
+                          {letter}코스{active ? (selectedCourses.length > 1 ? ` ${orderIdx + 1}` : ' ✓') : ''}
                         </button>
                       );
                     })}
@@ -2017,7 +2382,10 @@ export function ClubQuickScoringModal({
                     <button
                       key={g.groupId}
                       type="button"
-                      onClick={() => setActiveGroupIdx(idx)}
+                      onClick={() => {
+                        setActiveGroupIdx(idx);
+                        setActivePhotoIndex(0);
+                      }}
                       className={`px-3 py-1.5 rounded-xl text-xs font-black shrink-0 border cursor-pointer flex items-center gap-1 ${
                         activeGroupIdx === idx
                           ? 'bg-emerald-800 text-white border-emerald-800'
@@ -2040,48 +2408,153 @@ export function ClubQuickScoringModal({
 
               {activeGroup && (
                 <div className="space-y-3">
-                  {/* Collapsible Original Scorecard Photo */}
-                  {activeGroup.imageUrl && (
-                    <div className="border-2 border-emerald-200 rounded-2xl overflow-hidden bg-stone-50">
-                      <div className="px-3 py-2 bg-emerald-50 flex items-center justify-between">
-                        <span className="text-xs font-black text-emerald-950 flex items-center gap-1.5">
-                          <ImageIcon className="w-3.5 h-3.5 text-emerald-700" />
-                          <span>{activeGroup.groupNumber} 원본 스코어카드 사진 (비교 확인용)</span>
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setZoomedPhotoUrl(activeGroup.imageUrl!)}
-                            className="px-2 py-1 bg-white border border-emerald-300 rounded-lg text-[10px] font-black text-emerald-800 flex items-center gap-0.5 cursor-pointer"
-                          >
-                            <ZoomIn className="w-3 h-3" />
-                            <span>크게 보기</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setShowOriginalPhotoPanel((v) => !v)}
-                            className="px-2 py-1 bg-white border border-stone-300 rounded-lg text-[10px] font-bold text-stone-700 flex items-center gap-0.5 cursor-pointer"
-                          >
-                            {showOriginalPhotoPanel ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                            <span>{showOriginalPhotoPanel ? '접기' : '펼치기'}</span>
-                          </button>
+                  {/* 🎯 다중 코스(예: F·G·A·B·C 5개) 판독 시 시합 지정 코스(F·G) 핀셋 발췌 & 무재촬영 즉시 전환 바 */}
+                  {(() => {
+                    const detected = activeGroup.detectedCourses || [];
+                    if (detected.length <= 1) return null;
+                    const hasExtraCourses =
+                      detected.length > selectedCourses.length ||
+                      detected.some((c, i) => c !== selectedCourses[i]);
+                    if (!hasExtraCourses) return null;
+
+                    return (
+                      <div
+                        data-testid="multi-course-pinpoint-banner"
+                        className="bg-emerald-50/95 border-2 border-emerald-400 rounded-2xl p-3 space-y-2 shadow-2xs"
+                      >
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-xs font-black text-emerald-950">
+                            🎯 카드 내 {detected.length}개 코스({detected.join('·')}) 중 시합 지정{' '}
+                            <span className="text-emerald-700 underline">
+                              [{selectedCourses.join('·')}코스 ({selectedCourses.length * 9}홀)]
+                            </span>
+                            만 발췌됨
+                          </span>
+                          {detected.length > selectedCourses.length && (
+                            <button
+                              type="button"
+                              data-testid="btn-apply-all-detected-courses"
+                              onClick={() => {
+                                const allDet = [...detected];
+                                setSelectedCourses(allDet);
+                                setGroups((gPrev) =>
+                                  gPrev.map((g) => projectGroupToTargetCourses(g, allDet))
+                                );
+                              }}
+                              className="px-2 py-0.5 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-300 text-[10.5px] font-black text-emerald-900 cursor-pointer shrink-0"
+                            >
+                              전체 {detected.length}개({detected.length * 9}홀) 모두 적용
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[10.5px] font-bold text-stone-600">판독된 코스 선택 전환:</span>
+                          {detected.map((code, idx) => {
+                            const orderIdx = selectedCourses.indexOf(code);
+                            const isSelected = orderIdx !== -1;
+                            const label = code.startsWith('ROW') ? `${idx + 1}번째 줄` : `${code}코스`;
+                            return (
+                              <button
+                                key={code}
+                                type="button"
+                                data-testid={`btn-detected-course-chip-${code}`}
+                                onClick={() => {
+                                  setSelectedCourses((prev) => {
+                                    const next = prev.includes(code)
+                                      ? prev.length > 1
+                                        ? prev.filter((c) => c !== code)
+                                        : prev
+                                      : [...prev, code];
+                                    setGroups((gPrev) =>
+                                      gPrev.map((g) => projectGroupToTargetCourses(g, next))
+                                    );
+                                    return next;
+                                  });
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                                  isSelected
+                                    ? 'bg-emerald-700 text-white border-emerald-700 shadow-2xs'
+                                    : 'bg-white text-stone-600 border-stone-300 hover:border-emerald-400'
+                                }`}
+                              >
+                                {label}{isSelected ? ` ✓` : ''}
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
-                      {showOriginalPhotoPanel && (
-                        <div
-                          onClick={() => setZoomedPhotoUrl(activeGroup.imageUrl!)}
-                          className="p-2 flex justify-center cursor-zoom-in bg-stone-100"
-                        >
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={activeGroup.imageUrl}
-                            alt={`${activeGroup.groupNumber} 원본`}
-                            className="max-h-44 rounded-xl object-contain shadow-xs border border-stone-300"
-                          />
+                    );
+                  })()}
+
+                  {/* Collapsible Original Scorecard Photo (supports multiple merged sheets!) */}
+                  {activeGroup.imageUrl && (() => {
+                    const groupPhotos =
+                      activeGroup.imageUrls && activeGroup.imageUrls.length > 0
+                        ? activeGroup.imageUrls
+                        : [activeGroup.imageUrl];
+                    const safePhotoIdx = Math.min(activePhotoIndex, groupPhotos.length - 1);
+                    const currentPhotoSrc = groupPhotos[safePhotoIdx] || activeGroup.imageUrl;
+                    return (
+                      <div className="border-2 border-emerald-200 rounded-2xl overflow-hidden bg-stone-50">
+                        <div className="px-3 py-2 bg-emerald-50 flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-xs font-black text-emerald-950 flex items-center gap-1.5">
+                            <ImageIcon className="w-3.5 h-3.5 text-emerald-700" />
+                            <span>
+                              {activeGroup.groupNumber} 원본 스코어카드
+                              {groupPhotos.length > 1 ? ` (${groupPhotos.length}장 자동 병합됨)` : ' (비교 확인용)'}
+                            </span>
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {groupPhotos.length > 1 &&
+                              groupPhotos.map((_, pIdx) => (
+                                <button
+                                  key={pIdx}
+                                  type="button"
+                                  data-testid={`btn-switch-merged-photo-${pIdx + 1}`}
+                                  onClick={() => setActivePhotoIndex(pIdx)}
+                                  className={`px-2 py-1 rounded-lg text-[10px] font-black border cursor-pointer ${
+                                    safePhotoIdx === pIdx
+                                      ? 'bg-emerald-700 text-white border-emerald-700'
+                                      : 'bg-white text-stone-700 border-stone-300'
+                                  }`}
+                                >
+                                  사진 {pIdx + 1}
+                                </button>
+                              ))}
+                            <button
+                              type="button"
+                              onClick={() => setZoomedPhotoUrl(currentPhotoSrc)}
+                              className="px-2 py-1 bg-white border border-emerald-300 rounded-lg text-[10px] font-black text-emerald-800 flex items-center gap-0.5 cursor-pointer"
+                            >
+                              <ZoomIn className="w-3 h-3" />
+                              <span>크게 보기</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setShowOriginalPhotoPanel((v) => !v)}
+                              className="px-2 py-1 bg-white border border-stone-300 rounded-lg text-[10px] font-bold text-stone-700 flex items-center gap-0.5 cursor-pointer"
+                            >
+                              {showOriginalPhotoPanel ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                              <span>{showOriginalPhotoPanel ? '접기' : '펼치기'}</span>
+                            </button>
+                          </div>
                         </div>
-                      )}
-                    </div>
-                  )}
+                        {showOriginalPhotoPanel && (
+                          <div
+                            onClick={() => setZoomedPhotoUrl(currentPhotoSrc)}
+                            className="p-2 flex justify-center cursor-zoom-in bg-stone-100"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={currentPhotoSrc}
+                              alt={`${activeGroup.groupNumber} 원본`}
+                              className="max-h-44 rounded-xl object-contain shadow-xs border border-stone-300"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {/* 💡 종이 스코어카드 파수 불일치 · 미점검 구장 1초 제원 제보 바 */}
                   {(() => {
@@ -2677,10 +3150,20 @@ export function ClubQuickScoringModal({
                     const nextVal = Math.max(1, Math.min(12, prevVal + delta));
                     const nextScores = { ...(p.scores || {}), [selectedHole]: nextVal };
                     const nextSum = Object.values(nextScores).reduce((a, b) => a + (Number(b) || 0), 0);
+                    const nextAllCourseScores = p.allCourseScores
+                      ? {
+                          ...p.allCourseScores,
+                          [courseLetter]: {
+                            ...(p.allCourseScores[courseLetter] || {}),
+                            [holeInCourse]: nextVal,
+                          },
+                        }
+                      : undefined;
                     return {
                       ...p,
                       useDirectTotal: false,
                       scores: nextScores,
+                      allCourseScores: nextAllCourseScores,
                       // 기준 총타수(reportedTotal)는 유지하여 홀별 합계와 실시간 비교 가능!
                       reportedTotal: Number(p.reportedTotal) > 0 ? Number(p.reportedTotal) : nextSum,
                     };

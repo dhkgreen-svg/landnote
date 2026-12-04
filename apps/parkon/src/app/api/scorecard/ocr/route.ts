@@ -1,10 +1,15 @@
 import { NextResponse } from 'next/server';
 
+export const maxDuration = 60;
+
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 
 export interface ParsedScorecardPlayer {
   name: string;
+  gender?: 'M' | 'F';
   scores: Record<number, number>;
+  courseScores?: Record<string, Record<number, number>>; // e.g., { F: {1:3..9:4}, G: {1:3..9:3}, A: {...} }
+  courseTotals?: Record<string, number>; // e.g., { F: 29, G: 31, A: 30, B: 32, C: 33 }
   reportedTotal: number;
   calculatedTotal: number;
   isMathValid: boolean;
@@ -16,48 +21,175 @@ export interface ParsedScorecardGroup {
   groupNumber: string;
   courseName: string;
   date: string;
-  courses: string[];
+  courses: string[]; // All courses written on this sheet in order, e.g. ["F", "G", "A", "B", "C"]
   holePars?: Record<number, number>;
+  courseHolePars?: Record<string, Record<number, number>>;
   imageUrl?: string;
   players: ParsedScorecardPlayer[];
+}
+
+const PHONETIC_COURSE_MAP: Record<string, string> = {
+  에이: 'A',
+  비: 'B',
+  씨: 'C',
+  디: 'D',
+  이: 'E',
+  에프: 'F',
+  지: 'G',
+  쥐: 'G',
+  에이치: 'H',
+  아이: 'I',
+};
+
+function normalizeCourseCode(raw: string, fallbackIdx: number): string {
+  const cleaned = String(raw || '')
+    .replace(/코스|홀|course|구간|블록/gi, '')
+    .replace(/[()[\]\s.-]/g, '')
+    .trim();
+  if (!cleaned) return `ROW${fallbackIdx + 1}`;
+  const upper = cleaned.toUpperCase();
+  if (/^[A-L]$/.test(upper)) return upper;
+  if (/^ROW\d+$/.test(upper)) return upper;
+  if (/^\d+$/.test(upper)) return `ROW${upper}`;
+  if (PHONETIC_COURSE_MAP[cleaned]) return PHONETIC_COURSE_MAP[cleaned];
+  const letterMatch = upper.match(/[A-L]/);
+  if (letterMatch) return letterMatch[0];
+  return `ROW${fallbackIdx + 1}`;
 }
 
 const OCR_SYSTEM_PROMPT = `당신은 대한민국 (사)대한파크골프협회 및 전국 파크골프장의 종이 스코어카드(성적표) 전문 Vision OCR 판독 AI입니다.
 업로드된 종이 스코어카드 이미지를 정밀 분석하여 아래 규격의 JSON 객체로 파싱하세요.
 
-[규칙]:
-1. groupNumber: 조 번호 (예: "1조", "2조", "A조" 등. 없으면 "1조")
-2. courseName: 구장 이름 (예: "수성파크골프장", "낙동강파크골프장" 등)
+[핵심 판독 규칙]:
+1. groupNumber: 조 번호 (예: "1조", "2조" 등 깔끔하게 숫자+조 형태. 안 보이면 "1조")
+2. courseName: 구장 이름 (예: "구미파크골프장", "해평파크골프장", "동락파크골프장" 등. 안 보이면 "파크골프장")
 3. date: 날짜 (YYYY-MM-DD 형식 권장)
-4. courses: 진행된 코스 목록 (예: ["A", "B", "C", "D"] 또는 ["A", "B"])
-4-1. holePars: 종이 스코어카드 상단에 인쇄된 홀별 기준 파(PAR 3/4/5)가 보이면 { "1": 4, "2": 3, ... } 형태로 함께 추출 (안 보이면 빈 객체)
-5. players: 선수별 데이터 목록 (최대 4인)
-   - name: 선수 이름
-   - scores: 홀 번호(1~36 또는 1~18, 1~9)를 키로 하고 타수(정수)를 값으로 갖는 객체
-   - reportedTotal: 종이 카드 하단에 적힌 총 타수(기재 타수)
-   - calculatedTotal: 각 홀 타수의 산술적 합계
-   - isMathValid: reportedTotal === calculatedTotal 여부
+4. courses: 이 종이 카드에 실제로 기록된 모든 9홀 코스의 기호 배열 (위에서 아래 또는 왼쪽에서 오른쪽 순서대로).
+   - 각 9홀 표의 좌측·상단·제목 칸에 인쇄되거나 손글씨/동그라미 표시된 코스 알파벳("A", "B", "C", "D", "E", "F", "G", "H", "I", 또는 한글 "에프"->"F", "지"->"G")을 정확히 읽으세요.
+   - 예: 종이 한 장에 F, G, A, B, C 5개 코스를 쳤다면 ["F", "G", "A", "B", "C"]로 반환!
+   - 예: 종이 한 장에 C코스 1개만 적혀 있다면 ["C"]로 반환!
+   - 만약 종이에 코스 알파벳 표시가 전혀 없고 숫자 줄만 여러 줄 적혀 있다면 순서대로 ["ROW1", "ROW2", ...]로 반환하세요.
+5. courseHolePars: 종이 카드 상단에 코스별 홀 기준 파(PAR 3/4/5)가 인쇄되어 보이면 { "F": [4,3,3,4,5,3,4,3,4], "G": [...] } 형태로 추출 (안 보이면 생략)
+6. players: 선수별 데이터 목록 (최대 4~6인, 빈 줄 제외)
+   - name: 선수 성명
+   - courseScores: 코스 기호별 1~9번 홀 타수 배열(길이 9 숫자 배열 권장, 또는 {"1":3,...} 객체).
+     예: { "F": [3, 4, 3, 3, 4, 3, 4, 3, 3], "G": [4, 3, 4, 3, 3, 4, 3, 3, 4], "A": [...] }
+   - courseTotals: 코스 기호별 9홀 소계 타수. 예: { "F": 30, "G": 31, "A": 30, "B": 32, "C": 31 }
+   - reportedTotal: 종이 카드에 적힌 총합계 타수 (없으면 전체 홀 합계)
 
 반드시 아래 JSON 스키마로만 응답하세요:
 {
   "groupNumber": "1조",
-  "courseName": "파크골프장",
-  "date": "2026-10-28",
-  "courses": ["A", "B", "C", "D"],
+  "courseName": "구미파크골프장",
+  "date": "2026-12-04",
+  "courses": ["F", "G", "A", "B", "C"],
   "players": [
     {
       "name": "선수명",
-      "scores": { "1": 3, "2": 4, "3": 3, "4": 3, "5": 4, "6": 3, "7": 4, "8": 3, "9": 3 },
-      "reportedTotal": 30,
-      "calculatedTotal": 30,
-      "isMathValid": true
+      "courseScores": {
+        "F": [3, 4, 3, 3, 4, 3, 4, 3, 3],
+        "G": [4, 3, 4, 3, 3, 4, 3, 3, 4]
+      },
+      "courseTotals": { "F": 30, "G": 31 },
+      "reportedTotal": 61
     }
   ]
 }`;
 
+const OCR_MODEL_CHAIN: Array<{ model: string; minimalThinking: boolean }> = [
+  { model: 'gemini-3-flash-preview', minimalThinking: true },
+  { model: 'gemini-3.5-flash', minimalThinking: true },
+  { model: 'gemini-flash-latest', minimalThinking: false },
+];
+
+async function callGeminiVisionWithFallback(
+  mimeType: string,
+  base64Content: string,
+  promptText: string
+): Promise<any | null> {
+  for (const candidate of OCR_MODEL_CHAIN) {
+    try {
+      const generationConfig: Record<string, any> = {
+        responseMimeType: 'application/json',
+        temperature: 0.1,
+      };
+      if (candidate.minimalThinking) {
+        generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+      }
+
+      const requestBody = {
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { text: promptText },
+              {
+                inlineData: {
+                  mimeType,
+                  data: base64Content,
+                },
+              },
+            ],
+          },
+        ],
+        systemInstruction: {
+          parts: [{ text: OCR_SYSTEM_PROMPT }],
+        },
+        generationConfig,
+      };
+
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${candidate.model}:generateContent?key=${GEMINI_API_KEY}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(requestBody),
+        }
+      );
+
+      if (!response.ok) {
+        continue;
+      }
+
+      const data = await response.json();
+      const textContent = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (textContent) {
+        return JSON.parse(textContent);
+      }
+    } catch (err) {
+      console.warn(`OCR model ${candidate.model} attempt failed:`, err);
+    }
+  }
+  return null;
+}
+
+function parseHoleCollection(rawMapOrArr: any): Record<number, number> {
+  const cleanHoles: Record<number, number> = {};
+  if (Array.isArray(rawMapOrArr)) {
+    rawMapOrArr.forEach((hv, idx) => {
+      const sVal = Number(hv);
+      if (idx < 9 && sVal > 0) {
+        cleanHoles[idx + 1] = sVal;
+      }
+    });
+  } else if (rawMapOrArr && typeof rawMapOrArr === 'object') {
+    Object.entries(rawMapOrArr).forEach(([hk, hv]) => {
+      const hNum = Number(hk);
+      const sVal = Number(hv);
+      if (hNum >= 1 && hNum <= 9 && sVal > 0) {
+        cleanHoles[hNum] = sVal;
+      } else if (hNum > 9 && sVal > 0) {
+        const modH = ((hNum - 1) % 9) + 1;
+        cleanHoles[modH] = sVal;
+      }
+    });
+  }
+  return cleanHoles;
+}
+
 export async function POST(req: Request) {
   try {
-    const { images, clubMemberNames, strictMode } = await req.json();
+    const { images, clubMemberNames, strictMode, targetCourses, courseNameHint } = await req.json();
 
     if (!images || !Array.isArray(images) || images.length === 0) {
       return NextResponse.json({ error: '최소 1장 이상의 종이 스코어카드 이미지가 필요합니다.' }, { status: 400 });
@@ -65,179 +197,222 @@ export async function POST(req: Request) {
 
     const memberHintText =
       Array.isArray(clubMemberNames) && clubMemberNames.length > 0
-        ? `\n\n[참고 - 우리 클럽 등록 회원 명단 (손글씨 판독 시 유사한 이름이 있으면 우선 참고하되, 명단에 없는 새 이름·게스트는 적힌 그대로 판독)]: ${clubMemberNames.slice(0, 80).join(', ')}`
+        ? `\n[참고 - 클럽 회원 명단 (유사한 손글씨 판독 시 참고하되, 명단에 없는 이름은 적힌 그대로 판독)]: ${clubMemberNames.slice(0, 80).join(', ')}`
         : '';
 
-    const results: ParsedScorecardGroup[] = [];
-    const failedIndexes: number[] = [];
+    const courseHintText =
+      Array.isArray(targetCourses) && targetCourses.length > 0
+        ? `\n[참고 - 구장: ${courseNameHint || '미지정'}, 시합 채점 대상 코스: ${targetCourses.join(', ')}코스. 단, 카드에 적힌 다른 추가 코스(예: A, B, C 등)도 누락하지 말고 기록된 모든 코스를 각각 분리해서 전부 추출하세요!]`
+        : '';
 
-    for (let index = 0; index < images.length; index++) {
-      const imgData = images[index];
-      const defaultGroupNum = `${index + 1}조`;
+    const promptText = `이 종이 스코어카드를 판독하여 조 번호, 구장명, 기록된 모든 코스 기호(A~I), 선수별 각 코스의 1~9홀 타수(courseScores)와 코스별 소계(courseTotals), 총타수를 정확히 추출해 주세요.${memberHintText}${courseHintText}`;
 
-      // 1. Check if Gemini API key exists
-      if (GEMINI_API_KEY) {
-        try {
-          // Extract base64 and mime type
-          let mimeType = 'image/jpeg';
-          let base64Content = imgData;
+    // Process all images in the batch concurrently via Promise.all for 3~4x faster multi-sheet response!
+    const perImageOutcomes = await Promise.all(
+      images.map(async (imgData: string, index: number): Promise<{ group: ParsedScorecardGroup; failed: boolean }> => {
+        const defaultGroupNum = `${index + 1}조`;
 
-          if (imgData.startsWith('data:')) {
-            const matches = imgData.match(/^data:([a-zA-Z0-9]+\/[a-zA-Z0-9-.+]+);base64,(.+)$/);
-            if (matches) {
-              mimeType = matches[1];
-              base64Content = matches[2];
+        if (GEMINI_API_KEY) {
+          try {
+            let mimeType = 'image/jpeg';
+            let base64Content = imgData;
+
+            if (imgData.startsWith('data:')) {
+              const matches = imgData.match(/^data:([a-zA-Z0-9]+\/[a-zA-Z0-9-.+]+);base64,(.+)$/);
+              if (matches) {
+                mimeType = matches[1];
+                base64Content = matches[2];
+              }
             }
-          }
 
-          const requestBody = {
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  { text: `이 종이 스코어카드를 판독하여 조 번호, 구장명, 선수별 이름, 각 홀 타수, 총타수 합계를 정확히 추출하고 검산해 주세요.${memberHintText}` },
-                  {
-                    inlineData: {
-                      mimeType,
-                      data: base64Content,
-                    },
-                  },
-                ],
-              },
-            ],
-            systemInstruction: {
-              parts: [{ text: OCR_SYSTEM_PROMPT }],
-            },
-            generationConfig: {
-              responseMimeType: 'application/json',
-              temperature: 0.1,
-            },
-          };
-
-          const response = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${GEMINI_API_KEY}`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(requestBody),
-            }
-          );
-
-          if (response.ok) {
-            const data = await response.json();
-            const textContent = data.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (textContent) {
-              const parsed = JSON.parse(textContent);
-              const players: ParsedScorecardPlayer[] = (parsed.players || []).map((p: any) => {
-                const rawScores = p.scores || {};
-                const scores: Record<number, number> = {};
-                Object.entries(rawScores).forEach(([k, v]) => {
-                  const h = Number(k);
-                  const s = Number(v);
-                  if (!Number.isNaN(h) && !Number.isNaN(s) && s > 0) {
-                    scores[h] = s;
-                  }
-                });
-                const calcTotal = Object.values(scores).reduce((sum: number, s: number) => sum + s, 0);
-                const repTotal = Number(p.reportedTotal) || calcTotal;
-                return {
-                  name: (p.name || '골퍼').trim(),
-                  scores,
-                  reportedTotal: repTotal,
-                  calculatedTotal: calcTotal,
-                  isMathValid: calcTotal === repTotal,
-                  mathDiff: calcTotal - repTotal,
-                };
-              });
-
-              const rawHolePars = parsed.holePars || {};
-              const holePars: Record<number, number> = {};
-              Object.entries(rawHolePars).forEach(([k, v]) => {
-                const h = Number(k);
-                const pVal = Number(v);
-                if (!Number.isNaN(h) && (pVal === 3 || pVal === 4 || pVal === 5)) {
-                  holePars[h] = pVal;
+            const parsed = await callGeminiVisionWithFallback(mimeType, base64Content, promptText);
+            if (parsed) {
+              const rawCourses: string[] =
+                Array.isArray(parsed.courses) && parsed.courses.length > 0 ? parsed.courses : ['A', 'B'];
+              const normalizedCourses: string[] = [];
+              rawCourses.forEach((rc, ci) => {
+                const code = normalizeCourseCode(rc, ci);
+                if (!normalizedCourses.includes(code)) {
+                  normalizedCourses.push(code);
+                } else {
+                  normalizedCourses.push(`ROW${ci + 1}`);
                 }
               });
 
-              results.push({
-                groupId: `group_${Date.now()}_${index}`,
-                groupNumber: parsed.groupNumber || defaultGroupNum,
-                courseName: parsed.courseName || '파크골프장',
-                date: parsed.date || new Date().toISOString().split('T')[0],
-                courses: parsed.courses || ['A', 'B'],
-                holePars: Object.keys(holePars).length > 0 ? holePars : undefined,
-                imageUrl: imgData,
-                players,
-              });
-              continue;
+              const players: ParsedScorecardPlayer[] = (parsed.players || [])
+                .filter((p: any) => p && String(p.name || '').trim())
+                .map((p: any) => {
+                  const courseScores: Record<string, Record<number, number>> = {};
+                  const courseTotals: Record<string, number> = {};
+
+                  // 1) Parse structured courseScores (supports 9-int array OR {1..9} map)
+                  if (p.courseScores && typeof p.courseScores === 'object') {
+                    Object.entries(p.courseScores).forEach(([rawKey, holeMapOrArr]: [string, any], ci) => {
+                      const code = normalizeCourseCode(rawKey, ci);
+                      if (!normalizedCourses.includes(code)) {
+                        normalizedCourses.push(code);
+                      }
+                      const cleanHoles = parseHoleCollection(holeMapOrArr);
+                      if (Object.keys(cleanHoles).length > 0) {
+                        courseScores[code] = cleanHoles;
+                        courseTotals[code] = Object.values(cleanHoles).reduce((a, b) => a + b, 0);
+                      }
+                    });
+                  }
+
+                  // 2) Fallback: if flat sequential scores {1..45} were returned, slice into normalizedCourses!
+                  if (Object.keys(courseScores).length === 0 && p.scores && typeof p.scores === 'object') {
+                    const flatScores: Record<number, number> = {};
+                    let maxH = 0;
+                    Object.entries(p.scores).forEach(([k, v]) => {
+                      const h = Number(k);
+                      const s = Number(v);
+                      if (!Number.isNaN(h) && !Number.isNaN(s) && h > 0 && s > 0) {
+                        flatScores[h] = s;
+                        if (h > maxH) maxH = h;
+                      }
+                    });
+                    const neededCourses = Math.max(normalizedCourses.length, Math.ceil(maxH / 9));
+                    while (normalizedCourses.length < neededCourses) {
+                      normalizedCourses.push(`ROW${normalizedCourses.length + 1}`);
+                    }
+                    normalizedCourses.forEach((code, ci) => {
+                      const cleanHoles: Record<number, number> = {};
+                      for (let h = 1; h <= 9; h++) {
+                        const v = flatScores[ci * 9 + h];
+                        if (v > 0) cleanHoles[h] = v;
+                      }
+                      if (Object.keys(cleanHoles).length > 0) {
+                        courseScores[code] = cleanHoles;
+                        courseTotals[code] = Object.values(cleanHoles).reduce((a, b) => a + b, 0);
+                      }
+                    });
+                  }
+
+                  // 3) Merge explicit courseTotals
+                  if (p.courseTotals && typeof p.courseTotals === 'object') {
+                    Object.entries(p.courseTotals).forEach(([rawKey, totVal], ci) => {
+                      const code = normalizeCourseCode(rawKey, ci);
+                      const numTot = Number(totVal) || 0;
+                      if (numTot > 0) {
+                        if (!normalizedCourses.includes(code)) {
+                          normalizedCourses.push(code);
+                        }
+                        if (!courseTotals[code]) {
+                          courseTotals[code] = numTot;
+                        }
+                      }
+                    });
+                  }
+
+                  // 4) Build sequential scores (1 .. normalizedCourses.length * 9)
+                  const seqScores: Record<number, number> = {};
+                  normalizedCourses.forEach((code, ci) => {
+                    const cMap = courseScores[code] || {};
+                    for (let h = 1; h <= 9; h++) {
+                      if (cMap[h] > 0) {
+                        seqScores[ci * 9 + h] = cMap[h];
+                      }
+                    }
+                  });
+
+                  const calcTotal =
+                    Object.keys(seqScores).length > 0
+                      ? Object.values(seqScores).reduce((sum, s) => sum + s, 0)
+                      : Object.values(courseTotals).reduce((sum, s) => sum + s, 0);
+                  const repTotal = Number(p.reportedTotal) || calcTotal;
+
+                  return {
+                    name: String(p.name || '골퍼').trim(),
+                    gender: p.gender === 'F' ? 'F' : undefined,
+                    scores: seqScores,
+                    courseScores: Object.keys(courseScores).length > 0 ? courseScores : undefined,
+                    courseTotals: Object.keys(courseTotals).length > 0 ? courseTotals : undefined,
+                    reportedTotal: repTotal,
+                    calculatedTotal: calcTotal,
+                    isMathValid: calcTotal === repTotal,
+                    mathDiff: calcTotal - repTotal,
+                  };
+                });
+
+              // Parse courseHolePars or holePars
+              const courseHolePars: Record<string, Record<number, number>> = {};
+              if (parsed.courseHolePars && typeof parsed.courseHolePars === 'object') {
+                Object.entries(parsed.courseHolePars).forEach(([rk, hmOrArr]: [string, any], ci) => {
+                  const code = normalizeCourseCode(rk, ci);
+                  const rawH = parseHoleCollection(hmOrArr);
+                  const cleanHm: Record<number, number> = {};
+                  Object.entries(rawH).forEach(([hk, pv]) => {
+                    const hn = Number(hk);
+                    if (hn >= 1 && hn <= 9 && (pv === 3 || pv === 4 || pv === 5)) {
+                      cleanHm[hn] = pv;
+                    }
+                  });
+                  if (Object.keys(cleanHm).length > 0) courseHolePars[code] = cleanHm;
+                });
+              }
+
+              const holePars: Record<number, number> = {};
+              if (Object.keys(courseHolePars).length > 0) {
+                normalizedCourses.forEach((code, ci) => {
+                  const chm = courseHolePars[code] || {};
+                  for (let h = 1; h <= 9; h++) {
+                    if (chm[h]) holePars[ci * 9 + h] = chm[h];
+                  }
+                });
+              } else if (parsed.holePars && typeof parsed.holePars === 'object') {
+                Object.entries(parsed.holePars).forEach(([k, v]) => {
+                  const h = Number(k);
+                  const pVal = Number(v);
+                  if (!Number.isNaN(h) && (pVal === 3 || pVal === 4 || pVal === 5)) {
+                    holePars[h] = pVal;
+                  }
+                });
+              }
+
+              const rawGroupLabel = String(parsed.groupNumber || defaultGroupNum).trim();
+              const numGroupMatch = rawGroupLabel.match(/(\d+)\s*조/);
+              const cleanGroupLabel = numGroupMatch ? `${numGroupMatch[1]}조` : rawGroupLabel || defaultGroupNum;
+
+              return {
+                failed: false,
+                group: {
+                  groupId: `group_${Date.now()}_${index}`,
+                  groupNumber: cleanGroupLabel,
+                  courseName: parsed.courseName || '파크골프장',
+                  date: parsed.date || new Date().toISOString().split('T')[0],
+                  courses: normalizedCourses,
+                  holePars: Object.keys(holePars).length > 0 ? holePars : undefined,
+                  courseHolePars: Object.keys(courseHolePars).length > 0 ? courseHolePars : undefined,
+                  imageUrl: imgData,
+                  players,
+                },
+              };
             }
+          } catch (e) {
+            console.warn(`Gemini Vision OCR failed for group ${index + 1}:`, e);
           }
-        } catch (e) {
-          console.warn(`Gemini Vision OCR failed for group ${index + 1}:`, e);
         }
-      }
 
-      if (strictMode) {
-        failedIndexes.push(index + 1);
-        results.push({
-          groupId: `group_manual_${Date.now()}_${index}`,
-          groupNumber: defaultGroupNum,
-          courseName: '파크골프장',
-          date: new Date().toISOString().split('T')[0],
-          courses: ['A', 'B'],
-          imageUrl: imgData,
-          players: [],
-        });
-        continue;
-      }
+        return {
+          failed: Boolean(strictMode),
+          group: {
+            groupId: `group_${strictMode ? 'manual' : 'fallback'}_${Date.now()}_${index}`,
+            groupNumber: defaultGroupNum,
+            courseName: courseNameHint || '파크골프장',
+            date: new Date().toISOString().split('T')[0],
+            courses: Array.isArray(targetCourses) && targetCourses.length > 0 ? targetCourses : ['A', 'B'],
+            imageUrl: imgData,
+            players: [],
+          },
+        };
+      })
+    );
 
-      // Fallback parser (Robust mock for simulation or when offline)
-      const mockPlayers: ParsedScorecardPlayer[] = [
-        {
-          name: index === 0 ? '김대희' : `골퍼 ${index * 4 + 1}`,
-          scores: { 1: 3, 2: 4, 3: 3, 4: 4, 5: 3, 6: 4, 7: 3, 8: 3, 9: 4, 10: 3, 11: 4, 12: 3, 13: 4, 14: 3, 15: 3, 16: 4, 17: 3, 18: 3 },
-          reportedTotal: 59,
-          calculatedTotal: 59,
-          isMathValid: true,
-          mathDiff: 0,
-        },
-        {
-          name: index === 0 ? '오송' : `골퍼 ${index * 4 + 2}`,
-          scores: { 1: 4, 2: 4, 3: 3, 4: 5, 5: 3, 6: 4, 7: 4, 8: 3, 9: 4, 10: 4, 11: 4, 12: 3, 13: 5, 14: 3, 15: 4, 16: 4, 17: 3, 18: 4 },
-          reportedTotal: 68,
-          calculatedTotal: 68,
-          isMathValid: true,
-          mathDiff: 0,
-        },
-        {
-          name: `골퍼 ${index * 4 + 3}`,
-          scores: { 1: 3, 2: 5, 3: 4, 4: 4, 5: 4, 6: 4, 7: 3, 8: 4, 9: 4, 10: 3, 11: 5, 12: 4, 13: 4, 14: 4, 15: 4, 16: 3, 17: 4, 18: 4 },
-          reportedTotal: 70,
-          calculatedTotal: 70,
-          isMathValid: true,
-          mathDiff: 0,
-        },
-        {
-          name: `골퍼 ${index * 4 + 4}`,
-          scores: { 1: 4, 2: 5, 3: 4, 4: 4, 5: 5, 6: 5, 7: 4, 8: 4, 9: 4, 10: 4, 11: 5, 12: 4, 13: 4, 14: 5, 15: 5, 16: 4, 17: 4, 18: 4 },
-          reportedTotal: 78,
-          calculatedTotal: 78,
-          isMathValid: true,
-          mathDiff: 0,
-        },
-      ];
-
-      results.push({
-        groupId: `group_${Date.now()}_${index}`,
-        groupNumber: defaultGroupNum,
-        courseName: '수성파크골프장',
-        date: new Date().toISOString().split('T')[0],
-        courses: ['A', 'B'],
-        imageUrl: imgData,
-        players: mockPlayers,
-      });
-    }
+    const results: ParsedScorecardGroup[] = perImageOutcomes.map((o) => o.group);
+    const failedIndexes: number[] = perImageOutcomes
+      .map((o, idx) => (o.failed ? idx + 1 : -1))
+      .filter((n) => n > 0);
 
     return NextResponse.json({
       success: failedIndexes.length === 0,
@@ -245,7 +420,7 @@ export async function POST(req: Request) {
       failedGroups: failedIndexes,
       ocrWarning:
         failedIndexes.length > 0
-          ? `${failedIndexes.join(', ')}조 사진의 AI 판독에 실패했습니다. 선명하게 재촬영하거나 원본 사진을 보며 직접 입력해 주세요.`
+          ? `${failedIndexes.join(', ')}번째 사진의 AI 판독에 실패했습니다. 선명하게 재촬영하거나 원본 사진을 보며 직접 입력해 주세요.`
           : undefined,
       groups: results,
     });
