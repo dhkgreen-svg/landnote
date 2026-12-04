@@ -27,6 +27,7 @@ export interface MemberSyncRecord {
   clubEvents?: any[];
   flashGatherings?: any[];
   deletedClubIds?: string[];
+  leftClubIds?: string[];
   deletedClubEventIds?: string[];
   updatedAt: string;
 }
@@ -702,6 +703,7 @@ export async function GET(req: NextRequest) {
   // 📱↔💻 [폰↔PC 클럽 및 대회 전광판 통합 집계]:
   // 동일 성함(예: 김대희) 또는 전체 클라우드 레코드에 등록된 실존 클럽·대회·번개를 무손실 병합하여 반환
   const deletedClubSet = new Set<string>(Array.isArray(record.deletedClubIds) ? record.deletedClubIds : []);
+  const leftClubSet = new Set<string>(Array.isArray(record.leftClubIds) ? record.leftClubIds : []);
   const deletedEventSet = new Set<string>(Array.isArray(record.deletedClubEventIds) ? record.deletedClubEventIds : []);
   const clubMap = new Map<string, any>();
   const myClubIdSet = new Set<string>(Array.isArray(record.myClubIds) ? record.myClubIds : []);
@@ -774,10 +776,22 @@ export async function GET(req: NextRequest) {
     }
   });
 
-  const allMergedClubs = Array.from(clubMap.values());
+  const rawAllMergedClubs = Array.from(clubMap.values()).filter((c: any) => c && c.id && !deletedClubSet.has(c.id));
+  const dedupGetMap = new Map<string, any>();
+  for (const c of rawAllMergedClubs) {
+    const key = String(c.name || '').replace(/\s+/g, '').trim() || c.id;
+    const prev = dedupGetMap.get(key);
+    if (!prev || (c.members?.length || 0) > (prev.members?.length || 0)) {
+      dedupGetMap.set(key, c);
+    }
+  }
+  const allMergedClubs = Array.from(dedupGetMap.values());
   const hasRealClub = allMergedClubs.some((c: any) => c && c.id && c.id !== 'club-default-1');
   record.clubs = hasRealClub ? allMergedClubs.filter((c: any) => c.id !== 'club-default-1') : allMergedClubs;
-  record.myClubIds = Array.from(myClubIdSet).filter((id) => !deletedClubSet.has(id) && (!hasRealClub || id !== 'club-default-1'));
+  const validGetIds = new Set(record.clubs.map((c: any) => c.id));
+  record.myClubIds = Array.from(myClubIdSet).filter(
+    (id) => validGetIds.has(id) && !deletedClubSet.has(id) && !leftClubSet.has(id) && (!hasRealClub || id !== 'club-default-1')
+  );
   record.clubEvents = Array.from(eventMap.values());
   record.flashGatherings = Array.from(flashMap.values());
 
@@ -881,6 +895,13 @@ export async function POST(req: NextRequest) {
         ...(Array.isArray(body.deletedClubIds) ? body.deletedClubIds : []),
       ])
     );
+    const mergedLeftClubIds = Array.from(
+      new Set([
+        ...(Array.isArray(existing?.leftClubIds) ? existing!.leftClubIds! : []),
+        ...(Array.isArray(body.leftClubIds) ? body.leftClubIds : []),
+      ])
+    );
+    const leftClubSet = new Set(mergedLeftClubIds);
     const mergedDeletedEventIds = Array.from(
       new Set([
         ...(Array.isArray(existing?.deletedClubEventIds) ? existing!.deletedClubEventIds! : []),
@@ -921,7 +942,16 @@ export async function POST(req: NextRequest) {
         }
       });
     }
-    const mergedClubs = Array.from(clubMap.values());
+    const dedupPostMap = new Map<string, any>();
+    for (const c of Array.from(clubMap.values())) {
+      const key = String(c.name || '').replace(/\s+/g, '').trim() || c.id;
+      const prev = dedupPostMap.get(key);
+      if (!prev || (c.members?.length || 0) > (prev.members?.length || 0)) {
+        dedupPostMap.set(key, c);
+      }
+    }
+    const mergedClubs = Array.from(dedupPostMap.values());
+    const validPostIds = new Set(mergedClubs.map((c: any) => c.id));
 
     const mergedMyClubIds = Array.from(
       new Set([
@@ -930,6 +960,8 @@ export async function POST(req: NextRequest) {
         ...mergedClubs
           .filter(
             (c: any) =>
+              !leftClubSet.has(c.id) &&
+              !deletedClubSet.has(c.id) &&
               incomingUserName &&
               (c.presidentName?.includes(incomingUserName) ||
                 c.managerName?.includes(incomingUserName) ||
@@ -937,7 +969,7 @@ export async function POST(req: NextRequest) {
           )
           .map((c: any) => c.id),
       ])
-    ).filter((id) => !deletedClubSet.has(id));
+    ).filter((id) => validPostIds.has(id) && !deletedClubSet.has(id) && !leftClubSet.has(id));
 
     const eventMap = new Map<string, any>();
     if (Array.isArray(existing?.clubEvents)) {
@@ -1026,6 +1058,7 @@ export async function POST(req: NextRequest) {
       clubEvents: mergedClubEvents,
       flashGatherings: mergedFlashGatherings,
       deletedClubIds: mergedDeletedClubIds,
+      leftClubIds: mergedLeftClubIds,
       deletedClubEventIds: mergedDeletedEventIds,
       memberCode: formattedCode,
       phoneNumber: finalPhone,

@@ -151,6 +151,73 @@ export interface CrowdSpecSaveResult {
   message: string;
 }
 
+/**
+ * 🛡️ 동일 라운드 중복 제거 헬퍼
+ * 같은 날짜 + 같은 구장 + 같은 홀수 + 동일한 플레이어별 총타수를 가진 중복 레코드는
+ * 사진(photos)을 무손실 합집합 보존하며 1개로 자동 정리합니다.
+ * (같은 날 2회 라운드라도 타수나 동반자가 1건이라도 다르면 별도 라운드로 100% 보존)
+ */
+export function deduplicateCompletedRounds(rounds: RoundSession[]): RoundSession[] {
+  if (!Array.isArray(rounds) || rounds.length <= 1) return rounds || [];
+
+  const getSelfInfo = (r: RoundSession) => {
+    const me =
+      (Array.isArray(r.players) && (r.players.find((p) => p.isSelf) || r.players[0])) ||
+      ({ name: '', totalStrokes: 0, scores: {} } as any);
+    const holeEntries = Object.entries(me.scores || {})
+      .filter(([, v]) => Number(v) > 0)
+      .sort((a, b) => Number(a[0]) - Number(b[0]));
+    const holeSig = holeEntries.length >= 9 ? holeEntries.map(([k, v]) => `${k}:${v}`).join(',') : 'PARTIAL';
+    const richness =
+      holeEntries.length * 100 +
+      (r.photos?.length || 0) * 50 +
+      (r.players?.length || 0) * 10;
+    return {
+      selfTotal: Number(me.totalStrokes) || 0,
+      holeCount: holeEntries.length,
+      holeSig,
+      richness,
+    };
+  };
+
+  // 1차: 완전 동일 지문 병합 + 2차: 같은 날·같은 구장·같은 홀수·같은 본인 총타수의 미완성(PARTIAL) 중복 본을 완성본에 흡수
+  const result: RoundSession[] = [];
+  for (const r of rounds) {
+    if (!r || !r.id) continue;
+    const dateKey = String(r.completedAt || r.startedAt || '').slice(0, 10);
+    const courseKey = String(r.courseName || '').replace(/\s+/g, '').trim();
+    const holesKey = String(r.totalHoles || 0);
+    const info = getSelfInfo(r);
+
+    const matchIdx = result.findIndex((existing) => {
+      const eDate = String(existing.completedAt || existing.startedAt || '').slice(0, 10);
+      const eCourse = String(existing.courseName || '').replace(/\s+/g, '').trim();
+      const eHoles = String(existing.totalHoles || 0);
+      if (eDate !== dateKey || eCourse !== courseKey || eHoles !== holesKey) return false;
+      const eInfo = getSelfInfo(existing);
+      if (eInfo.selfTotal !== info.selfTotal || info.selfTotal <= 0) return false;
+      // 둘 다 9홀 이상 온전한 홀별 기록이 있고 홀별 패턴이 다르면(오전/오후 실제 2회 라운드) 별도 보존!
+      if (eInfo.holeSig !== 'PARTIAL' && info.holeSig !== 'PARTIAL' && eInfo.holeSig !== info.holeSig) {
+        return false;
+      }
+      return true;
+    });
+
+    if (matchIdx === -1) {
+      result.push(r);
+    } else {
+      const prev = result[matchIdx];
+      const prevInfo = getSelfInfo(prev);
+      const mergedPhotos = Array.from(new Set([...(prev.photos || []), ...(r.photos || [])]));
+      const winner = info.richness > prevInfo.richness ? { ...prev, ...r } : { ...r, ...prev };
+      if (mergedPhotos.length > 0) winner.photos = mergedPhotos;
+      result[matchIdx] = winner;
+    }
+  }
+
+  return result;
+}
+
 export const ParkOnStorage = {
   // 0. User Profile
   getUserProfile(): UserGolfProfile {
@@ -736,7 +803,13 @@ export const ParkOnStorage = {
               }
             } catch {}
           }
-          return valid;
+          const deduped = deduplicateCompletedRounds(valid);
+          if (deduped.length !== parsed.length) {
+            try {
+              localStorage.setItem(STORAGE_KEYS.COMPLETED_ROUNDS, JSON.stringify(deduped));
+            } catch {}
+          }
+          return deduped;
         }
       }
 
@@ -829,6 +902,7 @@ export const ParkOnStorage = {
 
   saveCompletedRounds(rounds: RoundSession[], skipSync = false): void {
     if (typeof window === 'undefined') return;
+    rounds = deduplicateCompletedRounds(rounds);
     try {
       const deletedIds = new Set(this.getDeletedRoundIds());
       let clean = rounds.filter((r) => {

@@ -87,6 +87,70 @@ export default function HomePage() {
   const [showLeaderboard100Popup, setShowLeaderboard100Popup] = useState<boolean>(false);
   const [showRankingDetailPopup, setShowRankingDetailPopup] = useState<'SKILL' | 'ACTIVITY' | null>(null);
   const [timelineSort, setTimelineSort] = useState<'LATEST' | 'BEST_SCORE'>('LATEST');
+  const [timelineScope, setTimelineScope] = useState<'OFFICIAL' | 'REFERENCE'>('OFFICIAL');
+  const [lockedRoundIds, setLockedRoundIds] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const saved = JSON.parse(localStorage.getItem('parkon_locked_round_ids_v1') || '[]');
+      return Array.isArray(saved) ? saved : [];
+    } catch {
+      return [];
+    }
+  });
+  const [roundDeleteConfirmTarget, setRoundDeleteConfirmTarget] = useState<RoundSession | null>(null);
+  const [roundUnlockConfirmTarget, setRoundUnlockConfirmTarget] = useState<RoundSession | null>(null);
+  const [roundPromoteConfirmTarget, setRoundPromoteConfirmTarget] = useState<RoundSession | null>(null);
+
+  useBackHandler(Boolean(roundDeleteConfirmTarget), () => setRoundDeleteConfirmTarget(null));
+  useBackHandler(Boolean(roundUnlockConfirmTarget), () => setRoundUnlockConfirmTarget(null));
+  useBackHandler(Boolean(roundPromoteConfirmTarget), () => setRoundPromoteConfirmTarget(null));
+
+  const saveLockedRoundIds = (nextIds: string[]) => {
+    setLockedRoundIds(nextIds);
+    try {
+      localStorage.setItem('parkon_locked_round_ids_v1', JSON.stringify(nextIds));
+    } catch {}
+  };
+
+  const handleToggleRoundLock = (round: RoundSession) => {
+    if (lockedRoundIds.includes(round.id)) {
+      // 잠금 해제는 반드시 확인 팝업을 거쳐 해제
+      setRoundUnlockConfirmTarget(round);
+    } else {
+      saveLockedRoundIds(Array.from(new Set([...lockedRoundIds, round.id])));
+    }
+  };
+
+  const handleExecuteUnlockRound = () => {
+    if (!roundUnlockConfirmTarget) return;
+    saveLockedRoundIds(lockedRoundIds.filter((id) => id !== roundUnlockConfirmTarget.id));
+    setRoundUnlockConfirmTarget(null);
+  };
+
+  const handleExecuteDeleteRound = () => {
+    if (!roundDeleteConfirmTarget) return;
+    if (lockedRoundIds.includes(roundDeleteConfirmTarget.id)) {
+      setRoundDeleteConfirmTarget(null);
+      return;
+    }
+    ParkOnStorage.deleteCompletedRound(roundDeleteConfirmTarget.id);
+    setCompletedRounds([...ParkOnStorage.getCompletedRounds()]);
+    setRoundDeleteConfirmTarget(null);
+  };
+
+  const handleExecutePromoteToOfficial = () => {
+    if (!roundPromoteConfirmTarget) return;
+    const all = ParkOnStorage.getCompletedRounds();
+    const updated = all.map((item) =>
+      item.id === roundPromoteConfirmTarget.id
+        ? { ...item, isOfficial: true, isFieldVerified: true, isVirtual: false }
+        : item
+    );
+    ParkOnStorage.saveCompletedRounds(updated);
+    setCompletedRounds([...ParkOnStorage.getCompletedRounds()]);
+    setRoundPromoteConfirmTarget(null);
+    setTimelineScope('OFFICIAL');
+  };
   const [timelineCourseFilter, setTimelineCourseFilter] = useState<string>('ALL');
   const [selectedHistogramScore, setSelectedHistogramScore] = useState<number | string | null>(null);
   const [statsCourseId, setStatsCourseId] = useState<string>('');
@@ -789,13 +853,24 @@ export default function HomePage() {
     }
   };
 
-  // 실력 및 등급 계산: 공식 정규 라운드(isOfficial !== false)만 100% 실측 집계 (가상 데이터 0)
+  // 🛡️ 정식 경기(GPS 현장 인증 · 공식 대회/심판 인증 · 스코어카드/현장 사진 증빙) 판별
+  // 집에서 휴대폰으로 가상·연습 입력한 기록은 공식 실적/등급에서 제외하고 '참고·연습' 탭으로 분리
+  const isVerifiedOfficialRound = (r: RoundSession): boolean => {
+    if (!r || r.isVirtual === true || r.isOfficial === false) return false;
+    const hasPhotoProof =
+      (Array.isArray(r.photos) && r.photos.length > 0) ||
+      chroniclePhotos.some((cp) => cp.sessionId === r.id) ||
+      String(r.id || '').startsWith('round_ocr_');
+    return Boolean(r.isGpsVerified === true || r.isFieldVerified === true || hasPhotoProof);
+  };
+
+  // 실력 및 등급 계산: 실제 현장 정식 경기(GPS/현장/사진 증빙)만 100% 실측 집계 (가상·연습 입력 제외)
   const calculateExpStats = () => {
     const now = Date.now();
     const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
-    // 공식 전적 라운드만 필터링
-    const officialRounds = completedRounds.filter((r) => r.isOfficial !== false && !r.isVirtual);
+    // 정식 경기(GPS/현장/사진 증빙)만 공식 전적 집계
+    const officialRounds = completedRounds.filter((r) => isVerifiedOfficialRound(r));
 
     // 기록이 한 번도 없는 경우: 별 0개 & '미반영'
     if (officialRounds.length === 0) {
@@ -815,15 +890,39 @@ export default function HomePage() {
       };
     }
 
-    // 각 라운드별 18홀 환산 타수 산출 (9홀 라운드는 18홀 기준으로 정확 환산)
+    // 각 라운드별 18홀 환산 타수 산출 (본인 슬롯 정확 매칭 + 9/18/27/36홀 정규화 + 부분홀 뻥튀기 방지)
+    const selfDisplayName = (userProfile?.userName || '').trim();
     const validScores: number[] = [];
     officialRounds.forEach((r) => {
-      const me = (r.players && r.players[0]) || { totalStrokes: (r as any).totalScore || 0, scores: {} };
+      const me =
+        (Array.isArray(r.players) &&
+          (r.players.find((p) => p.isSelf) ||
+            (selfDisplayName ? r.players.find((p) => p.name?.trim() === selfDisplayName) : undefined) ||
+            r.players[0])) ||
+        ({ totalStrokes: (r as any).totalScore || 0, scores: {} } as any);
       if (!me || !me.totalStrokes || me.totalStrokes <= 0) return;
-      const holesCount = Object.keys(me.scores || {}).length || r.totalHoles || 9;
-      if (holesCount > 0) {
-        const score18 = (me.totalStrokes / holesCount) * 18;
-        validScores.push(score18);
+
+      const scoreVals = Object.values(me.scores || {}).map((v) => Number(v) || 0).filter((v) => v > 0);
+      const sumFromHoles = scoreVals.reduce((a, b) => a + b, 0);
+      let effectiveHoles = Number(r.totalHoles) || 0;
+
+      // 홀별 점수가 온전히 채워져 합계가 일치하는 경우 실제 홀 수 우선 사용
+      if (scoreVals.length >= 9 && scoreVals.length % 9 === 0 && Math.abs(sumFromHoles - me.totalStrokes) <= 2) {
+        effectiveHoles = scoreVals.length;
+      } else if (!effectiveHoles || effectiveHoles < 9) {
+        // totalHoles 누락 시 총타수 구간으로 표준 홀수(9/18/27/36) 추론
+        if (me.totalStrokes >= 108) effectiveHoles = 36;
+        else if (me.totalStrokes >= 78) effectiveHoles = 27;
+        else if (me.totalStrokes >= 44) effectiveHoles = 18;
+        else effectiveHoles = 9;
+      }
+
+      if (effectiveHoles >= 9) {
+        const score18 = (me.totalStrokes / effectiveHoles) * 18;
+        // 물리적으로 가능한 18홀 타수 범위(27타 ~ 144타)만 유효 집계
+        if (score18 >= 27 && score18 <= 144) {
+          validScores.push(score18);
+        }
       }
     });
 
@@ -1800,6 +1899,42 @@ export default function HomePage() {
                     </span>
                   </button>
 
+                  {/* 2-1. 🏆 정식 경기(공식 실적) vs 📝 참고·연습(가상 입력) 분리 탭 */}
+                  {(() => {
+                    const officialCnt = completedRounds.filter((r) => isVerifiedOfficialRound(r)).length;
+                    const referenceCnt = completedRounds.length - officialCnt;
+                    return (
+                      <div className="grid grid-cols-2 gap-1.5 p-1 bg-stone-100 rounded-2xl border border-stone-200 text-xs font-black">
+                        <button
+                          type="button"
+                          data-testid="tab-timeline-official"
+                          onClick={() => setTimelineScope('OFFICIAL')}
+                          className={`py-2 px-2 rounded-xl transition cursor-pointer flex items-center justify-center gap-1 ${
+                            timelineScope === 'OFFICIAL'
+                              ? 'bg-emerald-700 text-white shadow-xs'
+                              : 'text-stone-600 hover:text-stone-900'
+                          }`}
+                        >
+                          <span>🏆</span>
+                          <span>{isJapanese ? `公式競技 (${officialCnt})` : `정식 경기 (${officialCnt})`}</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="tab-timeline-reference"
+                          onClick={() => setTimelineScope('REFERENCE')}
+                          className={`py-2 px-2 rounded-xl transition cursor-pointer flex items-center justify-center gap-1 ${
+                            timelineScope === 'REFERENCE'
+                              ? 'bg-stone-800 text-white shadow-xs'
+                              : 'text-stone-600 hover:text-stone-900'
+                          }`}
+                        >
+                          <span>📝</span>
+                          <span>{isJapanese ? `参考・練習 (${referenceCnt})` : `참고 · 연습 (${referenceCnt})`}</span>
+                        </button>
+                      </div>
+                    );
+                  })()}
+
                   {/* 3. 타임라인 정렬 칩 [최신순 vs 라베순] & 구장 필터 드롭다운 */}
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex bg-stone-100 p-0.5 rounded-xl border border-stone-200 text-xs">
@@ -1862,7 +1997,9 @@ export default function HomePage() {
                         : ({ id: 'me', name: '나', totalStrokes: (r as any).totalScore || 54, totalParDiff: 0, scores: {}, obCount: {} } as any);
                     };
 
-                    let displayedRounds = [...completedRounds];
+                    let displayedRounds = completedRounds.filter((r) =>
+                      timelineScope === 'OFFICIAL' ? isVerifiedOfficialRound(r) : !isVerifiedOfficialRound(r)
+                    );
                     if (timelineCourseFilter !== 'ALL') {
                       displayedRounds = displayedRounds.filter((r) => r.courseName === timelineCourseFilter);
                     }
@@ -1918,7 +2055,7 @@ export default function HomePage() {
                           const sortedPlayers = [...(r.players || [])].sort((a, b) => (a.totalStrokes || 0) - (b.totalStrokes || 0));
                           const myRank = sortedPlayers.findIndex((p) => p.id === me?.id || p.name === me?.name) + 1 || 1;
                           const is18Holes = (r.totalHoles && r.totalHoles >= 18) || Object.keys(me?.scores || {}).length >= 18 || (r as any).holes >= 18;
-                          const isOfficial = r.isOfficial !== false;
+                          const isOfficial = isVerifiedOfficialRound(r);
                           const sessionPhotos = chroniclePhotos.filter((p) => p.sessionId === r.id);
                           const combinedPhotosCount = Math.max(sessionPhotos.length, r.photos?.length || 0);
                           const hasPhotos = combinedPhotosCount > 0;
@@ -2150,13 +2287,71 @@ export default function HomePage() {
                                     <span>{isJapanese ? '+ 写真を登録' : '+ 사진 등록'}</span>
                                   </button>
                                 )}
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedRoundForPopup(r)}
-                                  className="text-[10px] text-stone-500 hover:text-emerald-700 font-bold shrink-0 cursor-pointer"
-                                >
-                                  {isJapanese ? 'スコア詳細 ➔' : '상세 스코어 ➔'}
-                                </button>
+                                <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                                  {timelineScope === 'REFERENCE' && (
+                                    <button
+                                      type="button"
+                                      data-testid={`btn-promote-round-${r.id}`}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setRoundPromoteConfirmTarget(r);
+                                      }}
+                                      className="px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white border border-emerald-300 text-[10px] font-black transition cursor-pointer"
+                                    >
+                                      🏆 {isJapanese ? '公式へ移行' : '정식 전환'}
+                                    </button>
+                                  )}
+                                  {(() => {
+                                    const isLocked = lockedRoundIds.includes(r.id);
+                                    return (
+                                      <>
+                                        <button
+                                          type="button"
+                                          data-testid={`btn-lock-round-${r.id}`}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleToggleRoundLock(r);
+                                          }}
+                                          className={`px-2 py-0.5 rounded-lg border text-[10px] font-black transition cursor-pointer ${
+                                            isLocked
+                                              ? 'bg-amber-400 border-amber-500 text-stone-950 shadow-2xs'
+                                              : 'bg-stone-100 hover:bg-amber-100 border-stone-300 text-stone-600'
+                                          }`}
+                                          title={isLocked ? '보호 잠금 해제' : '실수 삭제 방지 보호 잠금'}
+                                        >
+                                          {isLocked
+                                            ? (isJapanese ? '🔒 保護中' : '🔒 보호중')
+                                            : (isJapanese ? '🔓 保護' : '🔓 보호')}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          data-testid={`btn-delete-round-${r.id}`}
+                                          disabled={isLocked}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (isLocked) return;
+                                            setRoundDeleteConfirmTarget(r);
+                                          }}
+                                          className={`px-2 py-0.5 rounded-lg border text-[10px] font-black transition ${
+                                            isLocked
+                                              ? 'bg-stone-100 border-stone-200 text-stone-400 cursor-not-allowed opacity-60'
+                                              : 'bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border-rose-200 cursor-pointer'
+                                          }`}
+                                          title={isLocked ? '보호 잠금을 먼저 해제해야 삭제할 수 있습니다' : '기록 삭제'}
+                                        >
+                                          🗑️ {isJapanese ? '削除' : '삭제'}
+                                        </button>
+                                      </>
+                                    );
+                                  })()}
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedRoundForPopup(r)}
+                                    className="text-[10px] text-stone-500 hover:text-emerald-700 font-bold shrink-0 cursor-pointer"
+                                  >
+                                    {isJapanese ? 'スコア詳細 ➔' : '상세 스코어 ➔'}
+                                  </button>
+                                </div>
                               </div>
                             </div>
                           );
@@ -4535,6 +4730,144 @@ export default function HomePage() {
         activeStatsCourse={activeStatsCourse}
         activeLeaderboard100={activeLeaderboard100}
       />
+
+      {/* 🔒 타임라인 기록 보호 잠금 해제 확인 팝업 */}
+      {roundUnlockConfirmTarget && (
+        <div
+          data-testid="modal-round-unlock-confirm"
+          onClick={() => setRoundUnlockConfirmTarget(null)}
+          className="fixed inset-0 z-[130] bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl w-full max-w-sm shadow-2xl border-2 border-amber-400 p-5 text-center space-y-4"
+          >
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center text-2xl">
+              🔓
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="font-black text-base text-stone-900">
+                {isJapanese ? '保護ロック解除の確認' : '보호 잠금 해제 확인'}
+              </h3>
+              <p className="text-xs text-stone-700 font-bold leading-relaxed">
+                &lsquo;<span className="text-emerald-800 font-black">{roundUnlockConfirmTarget.courseName}</span>&rsquo; 기록의 보호 잠금을 해제하시겠습니까?
+              </p>
+              <p className="text-[11px] text-stone-500 font-medium">
+                잠금을 해제해야 삭제 버튼을 누를 수 있습니다.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setRoundUnlockConfirmTarget(null)}
+                className="py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-black text-xs rounded-xl cursor-pointer"
+              >
+                {isJapanese ? 'キャンセル' : '취소'}
+              </button>
+              <button
+                type="button"
+                data-testid="btn-confirm-round-unlock"
+                onClick={handleExecuteUnlockRound}
+                className="py-2.5 bg-amber-400 hover:bg-amber-500 text-stone-950 font-black text-xs rounded-xl cursor-pointer shadow-xs"
+              >
+                🔓 {isJapanese ? 'ロック解除' : '잠금 해제'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 🗑️ 타임라인 기록 삭제 2중 확인 팝업 */}
+      {roundDeleteConfirmTarget && (
+        <div
+          data-testid="modal-round-delete-confirm"
+          onClick={() => setRoundDeleteConfirmTarget(null)}
+          className="fixed inset-0 z-[130] bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl w-full max-w-sm shadow-2xl border-2 border-rose-500 p-5 text-center space-y-4"
+          >
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center text-2xl">
+              🗑️
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="font-black text-base text-stone-900">
+                {isJapanese ? '競技記録の削除確認' : '경기 기록 삭제 확인'}
+              </h3>
+              <p className="text-xs text-stone-700 font-bold leading-relaxed">
+                &lsquo;<span className="text-rose-600 font-black">{roundDeleteConfirmTarget.courseName}</span>&rsquo; 기록을 타임라인에서 영구 삭제하시겠습니까?
+              </p>
+              <p className="text-[11px] text-stone-500 font-medium">
+                삭제된 기록은 되돌릴 수 없습니다.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setRoundDeleteConfirmTarget(null)}
+                className="py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-black text-xs rounded-xl cursor-pointer"
+              >
+                {isJapanese ? 'キャンセル' : '취소'}
+              </button>
+              <button
+                type="button"
+                data-testid="btn-confirm-round-delete"
+                onClick={handleExecuteDeleteRound}
+                className="py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-black text-xs rounded-xl cursor-pointer shadow-xs"
+              >
+                🗑️ {isJapanese ? '完全削除' : '영구 삭제'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 🏆 참고·연습 기록 -> 정식 경기로 전환 확인 팝업 */}
+      {roundPromoteConfirmTarget && (
+        <div
+          data-testid="modal-round-promote-confirm"
+          onClick={() => setRoundPromoteConfirmTarget(null)}
+          className="fixed inset-0 z-[130] bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl w-full max-w-sm shadow-2xl border-2 border-emerald-600 p-5 text-center space-y-4"
+          >
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-2xl">
+              🏆
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="font-black text-base text-stone-900">
+                {isJapanese ? '公式競技へ移行確認' : '정식 경기로 전환 확인'}
+              </h3>
+              <p className="text-xs text-stone-700 font-bold leading-relaxed">
+                &lsquo;<span className="text-emerald-800 font-black">{roundPromoteConfirmTarget.courseName}</span>&rsquo; 참고·연습 기록을 <strong>정식 경기</strong>로 넘기시겠습니까?
+              </p>
+              <p className="text-[11px] text-stone-500 font-medium">
+                전환 즉시 정식 경기 타임라인 및 공식 평균 타수에 반영됩니다.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setRoundPromoteConfirmTarget(null)}
+                className="py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-black text-xs rounded-xl cursor-pointer"
+              >
+                {isJapanese ? 'キャンセル' : '취소'}
+              </button>
+              <button
+                type="button"
+                data-testid="btn-confirm-round-promote"
+                onClick={handleExecutePromoteToOfficial}
+                className="py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-black text-xs rounded-xl cursor-pointer shadow-xs"
+              >
+                🏆 {isJapanese ? '公式競技へ移行' : '정식 경기로 넘기기'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 파키 앱 (PARKY APP) 소개 URL 복사 완료 토스트 */}
       {showShareToast && (

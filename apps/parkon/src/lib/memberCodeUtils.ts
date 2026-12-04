@@ -362,6 +362,7 @@ export async function syncMemberDataToCloud(forceImmediate = false): Promise<{ s
     const clubEvents = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('parkon_club_rooms_v1') || localStorage.getItem('parkon_club_events_v2') || '[]') : [];
     const flashGatherings = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('parkon_flash_gatherings_v1') || '[]') : [];
     const deletedClubIds = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('parkon_deleted_club_ids_v1') || '[]') : [];
+    const leftClubIds = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('parkon_left_club_ids_v1') || '[]') : [];
     const deletedClubEventIds = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('parkon_deleted_club_event_ids_v1') || '[]') : [];
     const userPhone = profile?.phoneNumber || (typeof window !== 'undefined' ? localStorage.getItem('parkon_user_phone') || '' : '');
 
@@ -387,6 +388,7 @@ export async function syncMemberDataToCloud(forceImmediate = false): Promise<{ s
       clubEvents,
       flashGatherings,
       deletedClubIds,
+      leftClubIds,
       deletedClubEventIds,
       updatedAt: new Date().toISOString(),
     };
@@ -692,7 +694,22 @@ export async function fetchAndRestoreMemberData(
       const localMyClubIdsRaw = JSON.parse(localStorage.getItem('parkon_my_club_ids_v1') || '[]');
       const localEventsRaw = JSON.parse(localStorage.getItem('parkon_club_rooms_v1') || localStorage.getItem('parkon_club_events_v2') || '[]');
       const localFlashRaw = JSON.parse(localStorage.getItem('parkon_flash_gatherings_v1') || '[]');
-      const deletedClubIdsSet = new Set<string>(JSON.parse(localStorage.getItem('parkon_deleted_club_ids_v1') || '[]'));
+      const cloudDeletedClubIds: string[] = Array.isArray((result.data as any).deletedClubIds) ? (result.data as any).deletedClubIds : [];
+      const cloudLeftClubIds: string[] = Array.isArray((result.data as any).leftClubIds) ? (result.data as any).leftClubIds : [];
+      const deletedClubIdsSet = new Set<string>([
+        ...JSON.parse(localStorage.getItem('parkon_deleted_club_ids_v1') || '[]'),
+        ...cloudDeletedClubIds,
+      ]);
+      const leftClubIdsSet = new Set<string>([
+        ...JSON.parse(localStorage.getItem('parkon_left_club_ids_v1') || '[]'),
+        ...cloudLeftClubIds,
+      ]);
+      if (deletedClubIdsSet.size > 0) {
+        localStorage.setItem('parkon_deleted_club_ids_v1', JSON.stringify(Array.from(deletedClubIdsSet)));
+      }
+      if (leftClubIdsSet.size > 0) {
+        localStorage.setItem('parkon_left_club_ids_v1', JSON.stringify(Array.from(leftClubIdsSet)));
+      }
       const deletedEventIdsSet = new Set<string>(JSON.parse(localStorage.getItem('parkon_deleted_club_event_ids_v1') || '[]'));
 
       const cloudClubIds = new Set(Array.isArray(cloudClubs) ? cloudClubs.map((c: any) => c?.id).filter(Boolean) : []);
@@ -736,10 +753,21 @@ export async function fetchAndRestoreMemberData(
           }
         });
       }
-      const rawMergedClubs = Array.from(clubMap.values());
-      const hasRealClubOverall = rawMergedClubs.some((c: any) => c && c.id && c.id !== 'club-default-1');
-      const mergedClubs = hasRealClubOverall ? rawMergedClubs.filter((c: any) => c.id !== 'club-default-1') : rawMergedClubs;
-      if (mergedClubs.length > 0) {
+      const rawMergedClubs = Array.from(clubMap.values()).filter((c: any) => c && c.id && !deletedClubIdsSet.has(c.id));
+      // 동일 클럽명 중복 제거 (회원 수가 더 많거나 최신인 1개만 유지)
+      const dedupByName = new Map<string, any>();
+      for (const c of rawMergedClubs) {
+        const key = String(c.name || '').replace(/\s+/g, '').trim() || c.id;
+        const prev = dedupByName.get(key);
+        if (!prev || (c.members?.length || 0) > (prev.members?.length || 0)) {
+          dedupByName.set(key, c);
+        }
+      }
+      const dedupedClubs = Array.from(dedupByName.values());
+      const hasRealClubOverall = dedupedClubs.some((c: any) => c && c.id && c.id !== 'club-default-1');
+      const mergedClubs = hasRealClubOverall ? dedupedClubs.filter((c: any) => c.id !== 'club-default-1') : dedupedClubs;
+      const validClubIdSet = new Set(mergedClubs.map((c: any) => c.id));
+      if (mergedClubs.length > 0 || deletedClubIdsSet.size > 0) {
         localStorage.setItem('parkon_clubs_v2', JSON.stringify(mergedClubs));
       }
 
@@ -751,17 +779,25 @@ export async function fetchAndRestoreMemberData(
           ...mergedClubs
             .filter(
               (c: any) =>
-                (activeSelfName &&
+                !leftClubIdsSet.has(c.id) &&
+                !deletedClubIdsSet.has(c.id) &&
+                ((activeSelfName &&
                   (c.presidentName?.includes(activeSelfName) ||
                     c.managerName?.includes(activeSelfName) ||
                     (Array.isArray(c.members) && c.members.some((m: any) => m?.name?.includes(activeSelfName))))) ||
-                c.managerName?.includes('본인')
+                  c.managerName?.includes('본인'))
             )
             .map((c: any) => c.id),
         ])
-      ).filter((id) => !deletedClubIdsSet.has(id) && (!hasRealClubOverall || id !== 'club-default-1'));
+      ).filter(
+        (id) =>
+          validClubIdSet.has(id) &&
+          !deletedClubIdsSet.has(id) &&
+          !leftClubIdsSet.has(id) &&
+          (!hasRealClubOverall || id !== 'club-default-1')
+      );
 
-      if (mergedMyClubIds.length > 0) {
+      if (mergedMyClubIds.length > 0 || deletedClubIdsSet.size > 0 || leftClubIdsSet.size > 0) {
         localStorage.setItem('parkon_my_club_ids_v1', JSON.stringify(mergedMyClubIds));
       }
 

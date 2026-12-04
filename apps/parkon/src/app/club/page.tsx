@@ -170,9 +170,14 @@ export default function ClubGatheringHomePage() {
   const [selectedClubDetail, setSelectedClubDetail] = useState<ParkGolfClub | null>(null);
   const [clubInvitations, setClubInvitations] = useState<ClubInvitation[]>([]);
 
-  // 클럽 환경 설정(톱니바퀴) 모달 및 안전 탈퇴 2중 확인 모달 상태
+  // 클럽 환경 설정(톱니바퀴) 모달 및 안전 탈퇴/삭제 2중 확인 모달 상태
   const [clubSettingModal, setClubSettingModal] = useState<ParkGolfClub | null>(null);
   const [confirmLeaveTarget, setConfirmLeaveTarget] = useState<ParkGolfClub | null>(null);
+  const [confirmDeleteClubTarget, setConfirmDeleteClubTarget] = useState<ParkGolfClub | null>(null);
+  const [memberRemoveTarget, setMemberRemoveTarget] = useState<{ clubId: string; clubName: string; memberId: string; memberName: string } | null>(null);
+  useBackHandler(Boolean(confirmLeaveTarget), () => setConfirmLeaveTarget(null));
+  useBackHandler(Boolean(confirmDeleteClubTarget), () => setConfirmDeleteClubTarget(null));
+  useBackHandler(Boolean(memberRemoveTarget), () => setMemberRemoveTarget(null));
   const [clubNoticeAlertEnabled, setClubNoticeAlertEnabled] = useState<boolean>(true);
   const [clubRealtimeSyncEnabled, setClubRealtimeSyncEnabled] = useState<boolean>(true);
 
@@ -224,6 +229,7 @@ export default function ClubGatheringHomePage() {
   const [memberRoleFilter, setMemberRoleFilter] = useState<'ALL' | 'EXECUTIVE' | 'MEMBER' | 'UNCONFIRMED_PHONE'>('ALL');
   const [duesFilter, setDuesFilter] = useState<'ALL' | 'PAID' | 'UNPAID'>('ALL');
   const [clubMatchModal, setClubMatchModal] = useState<ParkGolfClub | null>(null);
+  useBackHandler(Boolean(clubMatchModal), () => setClubMatchModal(null));
   const [editRecruitStatus, setEditRecruitStatus] = useState<ClubRecruitStatus>('RECRUITING');
   const [editRecruitQuota, setEditRecruitQuota] = useState<number>(5);
   const [editRecruitDate, setEditRecruitDate] = useState<string>('');
@@ -1354,6 +1360,60 @@ ${shareUrl}`;
     showToast(`🚪 '${club.name}' 클럽에서 안전하게 탈퇴되었습니다. (과거 대회 이력은 비밀 보관소에 영구 보존되며 재가입 시 원상 복구됩니다)`);
   };
 
+  // 관리자/총무: 회원 탈퇴 처리(보관소 이동) 또는 영구 삭제 실행
+  const handleExecuteRemoveMember = (mode: 'ARCHIVE' | 'DELETE') => {
+    if (!memberRemoveTarget) return;
+    const res = ClubStorage.removeClubMember(memberRemoveTarget.clubId, memberRemoveTarget.memberId, mode);
+    if (res.success) {
+      refreshAllData();
+      if (managingClub?.id === memberRemoveTarget.clubId && res.updatedClub) {
+        setManagingClub({ ...res.updatedClub });
+      }
+      showToast(
+        mode === 'ARCHIVE'
+          ? `🔐 '${memberRemoveTarget.memberName}' 회원이 탈퇴 처리되어 비밀 보관소로 이동되었습니다.`
+          : `🗑️ '${memberRemoveTarget.memberName}' 회원이 명단에서 영구 삭제되었습니다.`
+      );
+    }
+    setMemberRemoveTarget(null);
+  };
+
+  // 탈퇴 회원 비밀 보관소: 원상 복귀 / 영구 삭제
+  const handleRestoreArchivedMember = (clubId: string, archivedId: string, name: string) => {
+    const res = ClubStorage.restoreArchivedMember(clubId, archivedId);
+    if (res.success) {
+      refreshAllData();
+      if (managingClub?.id === clubId && res.updatedClub) {
+        setManagingClub({ ...res.updatedClub });
+      }
+      showToast(`↩️ '${name}' 회원이 정회원 명단으로 원상 복구되었습니다.`);
+    }
+  };
+
+  const handleDeleteArchivedMember = (clubId: string, archivedId: string, name: string) => {
+    const res = ClubStorage.deleteArchivedMember(clubId, archivedId);
+    if (res.success) {
+      refreshAllData();
+      if (managingClub?.id === clubId && res.updatedClub) {
+        setManagingClub({ ...res.updatedClub });
+      }
+      showToast(`🗑️ '${name}' 보관 이력이 영구 삭제되었습니다.`);
+    }
+  };
+
+  // 클럽 완전 삭제(해산) 실행
+  const handleExecuteDeleteClub = (club: ParkGolfClub) => {
+    const ok = ClubStorage.deleteClub(club.id);
+    if (ok) {
+      refreshAllData();
+      if (managingClub?.id === club.id) setManagingClub(null);
+      if (selectedClubDetail?.id === club.id) setSelectedClubDetail(null);
+      setClubSettingModal(null);
+      setConfirmDeleteClubTarget(null);
+      showToast(`🗑️ '${club.name}' 클럽이 완전히 삭제(해산)되었습니다.`);
+    }
+  };
+
   // 초청 수락 및 거절 핸들러
   const handleAcceptInvite = (invitationId: string, clubName: string) => {
     const selfName = getDefaultSelfName();
@@ -2312,7 +2372,7 @@ ${shareUrl}`;
                               type="button"
                               onClick={() => {
                                 setClubMatchModal(club);
-                                setMatchSelectedMemberIds(club.members.map((m) => m.id));
+                                setMatchSelectedMemberIds(club.members.slice(0, matchPlayerQuota).map((m) => m.id));
                               }}
                               className="relative py-2.5 px-1.5 bg-gradient-to-r from-purple-700 to-indigo-700 hover:from-purple-800 hover:to-indigo-800 active:scale-95 text-white font-black text-xs rounded-xl shadow-xs transition flex flex-col sm:flex-row items-center justify-center gap-1 cursor-pointer text-center"
                               title={isJapanese ? "他クラブ対抗戦または公式大会開設" : "타 클럽 대항전 또는 전국 공개 대회 개설"}
@@ -2578,6 +2638,7 @@ ${shareUrl}`;
             const searchTerm = (browseConfirmedSearch || clubBrowseSearch).trim().toLowerCase();
             const filtered = clubs
               .filter((c) => {
+                if (c.isPublic === false) return false;
                 if (onlyRecruitingFilter) {
                   const isRec = c.recruitStatus === 'RECRUITING' || c.recruitStatus === 'ALWAYS';
                   if (!isRec) return false;
@@ -3992,6 +4053,7 @@ ${shareUrl}`;
         const searchTerm = (browseConfirmedSearch || clubBrowseSearch).trim().toLowerCase();
         const filtered = clubs
           .filter((c) => {
+            if (c.isPublic === false) return false;
             if (onlyRecruitingFilter) {
               const isRec = c.recruitStatus === 'RECRUITING' || c.recruitStatus === 'ALWAYS';
               if (!isRec) return false;
@@ -5048,6 +5110,21 @@ ${shareUrl}`;
                                 {isJapanese ? '一般会員' : '일반 회원'}
                               </button>
                             )}
+                            <button
+                              type="button"
+                              data-testid={`btn-member-remove-${m.id}`}
+                              onClick={() =>
+                                setMemberRemoveTarget({
+                                  clubId: managingClub.id,
+                                  clubName: managingClub.name,
+                                  memberId: m.id,
+                                  memberName: m.name,
+                                })
+                              }
+                              className="px-2 py-1 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white font-black text-[10.5px] rounded-lg border border-rose-200 hover:border-rose-600 transition cursor-pointer active:scale-95"
+                            >
+                              {isJapanese ? '退会・削除' : '탈퇴·삭제'}
+                            </button>
                           </div>
                         </div>
                       );
@@ -5112,6 +5189,22 @@ ${shareUrl}`;
                                       {isJapanese ? `🏅 過去受賞: ${a.pastAwards.join(', ')}` : `🏅 과거 수상: ${a.pastAwards.join(', ')}`}
                                     </div>
                                   )}
+                                  <div className="flex items-center justify-end gap-1.5 pt-1 border-t border-stone-100">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRestoreArchivedMember(managingClub.id, a.id, a.name)}
+                                      className="px-2 py-0.5 bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white border border-emerald-200 font-black text-[10px] rounded-lg cursor-pointer transition"
+                                    >
+                                      {isJapanese ? '↩️ 復帰' : '↩️ 복귀'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteArchivedMember(managingClub.id, a.id, a.name)}
+                                      className="px-2 py-0.5 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 font-black text-[10px] rounded-lg cursor-pointer transition"
+                                    >
+                                      {isJapanese ? '🗑️ 完全削除' : '🗑️ 영구 삭제'}
+                                    </button>
+                                  </div>
                                 </div>
                               ))
                             )}
@@ -6035,7 +6128,11 @@ ${shareUrl}`;
                     <button
                       key={q}
                       type="button"
-                      onClick={() => setMatchPlayerQuota(q)}
+                      data-testid={`btn-match-quota-${q}`}
+                      onClick={() => {
+                        setMatchPlayerQuota(q);
+                        setMatchSelectedMemberIds((prev) => prev.slice(0, q));
+                      }}
                       className={`py-2 rounded-xl text-xs font-black border transition cursor-pointer active:scale-95 ${
                         matchPlayerQuota === q
                           ? 'bg-purple-700 text-white border-purple-800 shadow-xs'
@@ -6049,19 +6146,24 @@ ${shareUrl}`;
               </div>
 
               <div className="space-y-1.5 pt-1">
-                <div className="flex justify-between items-center text-xs font-black text-stone-800">
-                  <span>{isJapanese ? `📋 代表出場選手の選択 (${matchSelectedMemberIds.length}/${matchPlayerQuota}名)` : `📋 대표 출전 선수 선택 ({matchSelectedMemberIds.length}/{matchPlayerQuota}명)`}</span>
+                <div className="flex justify-between items-center gap-2 text-xs font-black text-stone-800">
+                  <span data-testid="label-match-selected-count" className="truncate">
+                    {isJapanese
+                      ? `📋 代表出場選手の選択 (${matchSelectedMemberIds.length}/${matchPlayerQuota}名)`
+                      : `📋 대표 출전 선수 선택 (${matchSelectedMemberIds.length}/${matchPlayerQuota}명)`}
+                  </span>
                   <button
                     type="button"
+                    data-testid="btn-match-toggle-all"
                     onClick={() => {
                       const allIds = clubMatchModal.members.map((m) => m.id);
                       setMatchSelectedMemberIds(
-                        matchSelectedMemberIds.length === allIds.length ? [] : allIds.slice(0, matchPlayerQuota)
+                        matchSelectedMemberIds.length > 0 ? [] : allIds.slice(0, matchPlayerQuota)
                       );
                     }}
-                    className="text-[11px] text-purple-700 hover:underline font-bold cursor-pointer"
+                    className="text-[11px] text-purple-700 hover:underline font-bold cursor-pointer whitespace-nowrap shrink-0"
                   >
-                    {matchSelectedMemberIds.length === clubMatchModal.members.length ? (isJapanese ? '全解除' : '전체 해제') : (isJapanese ? '定員一括選択' : '정원 일괄 선택')}
+                    {matchSelectedMemberIds.length > 0 ? (isJapanese ? '全解除' : '전체 해제') : (isJapanese ? '定員一括選択' : '정원 일괄 선택')}
                   </button>
                 </div>
 
@@ -6813,6 +6915,53 @@ ${shareUrl}`;
                   <span>{isJapanese ? '通知および便利機能' : '알림 및 편의 기능'}</span>
                 </div>
 
+                <div className="flex items-center justify-between py-1.5 pb-2 border-b border-stone-100 gap-2">
+                  <div>
+                    <div className="font-black text-stone-900 flex items-center gap-1.5">
+                      <span>📢 {isJapanese ? '公開会員募集' : '공개 회원 모집'}</span>
+                      <span
+                        className={`text-[10px] font-black px-1.5 py-0.5 rounded-full ${
+                          clubSettingModal.isPublic !== false
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-stone-200 text-stone-600'
+                        }`}
+                      >
+                        {clubSettingModal.isPublic !== false
+                          ? (isJapanese ? '公開中' : '공개 모집 ON')
+                          : (isJapanese ? '非公開' : '비공개 OFF')}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-stone-500 mt-0.5">
+                      {clubSettingModal.isPublic !== false
+                        ? (isJapanese ? 'クラブ検索に表示され誰でも加入申請可能' : '클럽 찾아보기에 노출되어 외부 가입 신청 가능')
+                        : (isJapanese ? '外部検索に非表示 (招待状・直接登録専用)' : '외부 검색에 노출 안 됨 (초청장·직접 등록 전용)')}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="toggle-club-public-recruit"
+                    onClick={() => {
+                      const nextEnabled = clubSettingModal.isPublic === false;
+                      const updated = ClubStorage.updateClubPublicRecruit(clubSettingModal.id, nextEnabled);
+                      if (updated) {
+                        setClubSettingModal(updated);
+                        if (managingClub?.id === updated.id) setManagingClub(updated);
+                        refreshAllData();
+                        showToast(
+                          nextEnabled
+                            ? `📢 '${updated.name}' 공개 회원 모집을 켰습니다.`
+                            : `🔒 '${updated.name}' 비공개로 전환했습니다. (외부 검색·모집 목록에서 숨김)`
+                        );
+                      }
+                    }}
+                    className={`w-11 h-6 rounded-full transition-colors cursor-pointer p-0.5 flex items-center shrink-0 ${
+                      clubSettingModal.isPublic !== false ? 'bg-emerald-600 justify-end' : 'bg-stone-300 justify-start'
+                    }`}
+                  >
+                    <div className="w-5 h-5 rounded-full bg-white shadow-md" />
+                  </button>
+                </div>
+
                 <div className="flex items-center justify-between py-1">
                   <div>
                     <div className="font-bold text-stone-900">{isJapanese ? 'クラブ告知＆招集マッチ通知' : '클럽 공지 및 번개 라운드 알림'}</div>
@@ -6855,14 +7004,22 @@ ${shareUrl}`;
                 <p className="text-[11px] text-stone-600 leading-relaxed font-medium">
                   {isJapanese ? 'クラブを退会すると所属クラブ一覧から除外され、活動履歴および対抗戦の参加資格が初期化されます。誤って退会しないようご注意ください。' : '클럽에서 탈퇴하시면 내 소속 클럽 목록에서 제외되며, 회원 활동 내역 및 클럽 대항전 참가 자격이 초기화됩니다. 실수로 탈퇴되지 않도록 주의해 주세요.'}
                 </p>
-                <div className="pt-1 flex justify-end">
+                <div className="pt-1 flex items-center justify-end gap-2 flex-wrap">
                   <button
                     type="button"
                     onClick={() => setConfirmLeaveTarget(clubSettingModal)}
-                    className="px-3.5 py-2 bg-white hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-300 hover:border-rose-600 font-black rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition active:scale-95 shadow-2xs"
+                    className="px-3 py-2 bg-white hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-300 hover:border-rose-600 font-black rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition active:scale-95 shadow-2xs"
                   >
                     <LogOut className="w-3.5 h-3.5" />
                     <span>{isJapanese ? 'クラブを退会する' : '클럽 탈퇴하기'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="btn-club-delete-open"
+                    onClick={() => setConfirmDeleteClubTarget(clubSettingModal)}
+                    className="px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white border border-rose-700 font-black rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition active:scale-95 shadow-2xs"
+                  >
+                    <span>🗑️ {isJapanese ? 'クラブ削除(解散)' : '클럽 삭제(해산)'}</span>
                   </button>
                 </div>
               </div>
@@ -6875,6 +7032,109 @@ ${shareUrl}`;
                 className="px-4 py-2 bg-stone-200 hover:bg-stone-300 text-stone-800 font-black rounded-xl text-xs cursor-pointer"
               >
                 {isJapanese ? '閉じる' : '닫기'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL: 회원 탈퇴(보관소 이동) / 영구 삭제 선택 확인 팝업 */}
+      {/* ========================================================================= */}
+      {memberRemoveTarget && (
+        <div
+          data-testid="modal-member-remove-confirm"
+          onClick={() => setMemberRemoveTarget(null)}
+          className="fixed inset-0 z-[70] bg-black/85 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl w-full max-w-sm shadow-2xl border-2 border-rose-500 overflow-hidden text-center p-5 space-y-4"
+          >
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center text-2xl">
+              👤
+            </div>
+            <div className="space-y-1">
+              <h3 className="font-black text-base text-stone-900">
+                {isJapanese ? '会員 退会・削除処理' : '회원 탈퇴 · 삭제 처리'}
+              </h3>
+              <p className="text-xs text-stone-700 font-bold">
+                <span className="text-rose-600 font-black">{memberRemoveTarget.memberName}</span>{' '}
+                {isJapanese ? '会員をどのように処理しますか？' : '회원을 어떻게 처리하시겠습니까?'}
+              </p>
+            </div>
+            <div className="space-y-2">
+              <button
+                type="button"
+                data-testid="btn-confirm-member-archive"
+                onClick={() => handleExecuteRemoveMember('ARCHIVE')}
+                className="w-full py-2.5 px-3 bg-amber-500 hover:bg-amber-600 text-stone-950 font-black text-xs rounded-xl cursor-pointer transition shadow-2xs"
+              >
+                🔐 {isJapanese ? '退会処理 (アーカイブ保管)' : '탈퇴 처리 (비밀 보관소에 이력 보관)'}
+              </button>
+              <button
+                type="button"
+                data-testid="btn-confirm-member-delete"
+                onClick={() => handleExecuteRemoveMember('DELETE')}
+                className="w-full py-2.5 px-3 bg-rose-600 hover:bg-rose-700 text-white font-black text-xs rounded-xl cursor-pointer transition shadow-2xs"
+              >
+                🗑️ {isJapanese ? '会員を完全削除' : '회원 영구 삭제 (완전 삭제)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMemberRemoveTarget(null)}
+                className="w-full py-2.5 px-3 bg-stone-100 hover:bg-stone-200 text-stone-700 font-black text-xs rounded-xl cursor-pointer transition"
+              >
+                {isJapanese ? 'キャンセル' : '취소'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL: 클럽 완전 삭제(해산) 2중 안전 확인 팝업 */}
+      {/* ========================================================================= */}
+      {confirmDeleteClubTarget && (
+        <div
+          data-testid="modal-club-delete-confirm"
+          onClick={() => setConfirmDeleteClubTarget(null)}
+          className="fixed inset-0 z-[70] bg-black/85 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl w-full max-w-sm shadow-2xl border-2 border-rose-600 overflow-hidden text-center p-5 space-y-4"
+          >
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center text-2xl">
+              🗑️
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="font-black text-base text-stone-900">
+                {isJapanese ? 'クラブ削除(解散) 最終確認' : '클럽 삭제(해산) 최종 확인'}
+              </h3>
+              <p className="text-xs text-stone-700 font-bold">
+                &lsquo;<span className="text-rose-600 font-black">{confirmDeleteClubTarget.name}</span>&rsquo;{' '}
+                {isJapanese ? 'を完全に削除しますか？' : '클럽을 영구 삭제(해산)하시겠습니까?'}
+              </p>
+              <p className="text-[11px] text-stone-500 font-medium">
+                {isJapanese ? '削除すると元に戻せません。' : '삭제된 클럽은 목록에서 즉시 제거되며 되돌릴 수 없습니다.'}
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteClubTarget(null)}
+                className="py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-black text-xs rounded-xl cursor-pointer transition"
+              >
+                {isJapanese ? 'キャンセル' : '취소'}
+              </button>
+              <button
+                type="button"
+                data-testid="btn-confirm-club-delete"
+                onClick={() => handleExecuteDeleteClub(confirmDeleteClubTarget)}
+                className="py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-black text-xs rounded-xl cursor-pointer transition shadow-sm"
+              >
+                🗑️ {isJapanese ? '完全削除' : '클럽 영구 삭제'}
               </button>
             </div>
           </div>

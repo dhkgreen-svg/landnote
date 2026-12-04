@@ -36,6 +36,7 @@ const STORAGE_KEYS = {
   CLUB_INVITATIONS: 'parkon_club_invitations_v1',
   FLASH_GATHERINGS: 'parkon_flash_gatherings_v1',
   CLUB_CHRONICLES: 'parkon_club_chronicles_v1',
+  DELETED_CLUB_IDS: 'parkon_deleted_club_ids_v1',
 };
 
 // 📱↔💻 스마트폰 ↔ PC 클럽/대회 변경 사항 즉시 클라우드 자동 업로드 헬퍼
@@ -1514,29 +1515,40 @@ export const ClubStorage = {
       });
     });
 
-    // 정렬: 신페리오 공개 시 네트 스코어 최저타순, 미공개/스트로크는 총타수 최저타순
-    // 동타 시 파크골프 공식 룰: 후반 9홀 백카운트 최저타순 우선!
+    const targetFinishHoles = designatedFlatHoles.length || room.totalHoles || 18;
+
+    // 정렬: 완주자 우선 -> 미완주 진행 중 선수는 Par 대비(parDiff) 오름차순 -> 완주자 간 전통 스트로크 최저타 -> 백카운트 최저타
     list.sort((a, b) => {
       if (a.holesCompleted === 0 && b.holesCompleted === 0) return 0;
       if (a.holesCompleted === 0) return 1;
       if (b.holesCompleted === 0) return -1;
 
+      const aFinished = (a.holesCompleted || 0) >= targetFinishHoles;
+      const bFinished = (b.holesCompleted || 0) >= targetFinishHoles;
+      if (aFinished !== bFinished) return aFinished ? -1 : 1;
+
+      // 아직 라운드 진행 중인 미완주자끼리는 공정하게 Par 대비 타수(parDiff) -> 진행 홀수 순 비교
+      if (!aFinished && !bFinished) {
+        if (a.parDiff !== b.parDiff) return a.parDiff - b.parDiff;
+        if (a.holesCompleted !== b.holesCompleted) return (b.holesCompleted || 0) - (a.holesCompleted || 0);
+        return a.totalStrokes - b.totalStrokes;
+      }
+
+      const aBc = a.backCountScore && a.backCountScore > 0 ? a.backCountScore : 999;
+      const bBc = b.backCountScore && b.backCountScore > 0 ? b.backCountScore : 999;
+
       if (isNewPerio && isUnsealed && typeof a.netScore === 'number' && typeof b.netScore === 'number') {
         const diff = a.netScore - b.netScore;
         if (diff !== 0) return diff;
-        // 네트 동타 시: 백카운트(후반 9홀) 적은 선수 우선
-        const bcDiff = (a.backCountScore || 0) - (b.backCountScore || 0);
-        if (bcDiff !== 0) return bcDiff;
-        // 백카운트까지 같으면 실타수(Gross) 적은 선수 우선
+        if (aBc !== bBc) return aBc - bBc;
         return a.totalStrokes - b.totalStrokes;
       }
 
       const strokeDiff = a.totalStrokes - b.totalStrokes;
       if (strokeDiff !== 0) return strokeDiff;
 
-      // 스트로크 동타 시: 백카운트(후반 9홀) 적은 선수 우선
-      const bcDiff = (a.backCountScore || 0) - (b.backCountScore || 0);
-      if (bcDiff !== 0) return bcDiff;
+      // 스트로크 동타 시: 백카운트(후반 코스) 적은 선수 우선 (미기입 0타 역전 방지)
+      if (aBc !== bBc) return aBc - bBc;
 
       return (b.holesCompleted || 0) - (a.holesCompleted || 0);
     });
@@ -2271,6 +2283,7 @@ ${link}`;
       }
 
       // 2. parkon_clubs_v2에서만 실제 사용자가 등록한 클럽 로드
+      const deletedIds = new Set<string>(JSON.parse(localStorage.getItem(STORAGE_KEYS.DELETED_CLUB_IDS) || '[]'));
       const data = localStorage.getItem(STORAGE_KEYS.CLUBS);
       let userClubs: ParkGolfClub[] = [];
       if (data) {
@@ -2279,7 +2292,7 @@ ${link}`;
           // 혹시라도 남아있을 수 있는 가상 더미 데이터 패턴(club-gumi-, club-seoul-, 회장: 최한강 등) 전면 차단
           // 단, 실제 사용자가 생성한 클럽(isParkOnClub === true 또는 club-17...)은 절대 필터링하지 않도록 보호!
           userClubs = parsed.filter((c) => {
-            if (!c || !c.id || !c.name) return false;
+            if (!c || !c.id || !c.name || deletedIds.has(c.id)) return false;
             if (
               c.id.startsWith('club-gumi-') ||
               c.id.startsWith('club-daegu-') ||
@@ -2697,11 +2710,23 @@ ${link}`;
         return this.getAllClubs();
       }
 
+      const deletedIds = new Set<string>(
+        JSON.parse(localStorage.getItem(STORAGE_KEYS.DELETED_CLUB_IDS) || '[]')
+      );
       const localList = this.getAllClubs();
       const merged = [...localList];
 
       for (const rc of remoteClubs) {
+        if (!rc?.id || deletedIds.has(rc.id)) continue;
         const existIdx = merged.findIndex((c) => c.id === rc.id);
+        // 동일 클럽명+홈구장이 이미 다른 ID로 존재하면 중복 추가 방지
+        if (existIdx === -1) {
+          const normRemoteName = String(rc.name || '').replace(/\s+/g, '').trim();
+          const hasDupName = merged.some(
+            (c) => String(c.name || '').replace(/\s+/g, '').trim() === normRemoteName
+          );
+          if (hasDupName) continue;
+        }
         const mappedClub: ParkGolfClub = {
           id: rc.id,
           name: rc.name,
@@ -2973,13 +2998,17 @@ ${shareUrl}`;
       club.members[0].role = 'PRESIDENT';
     }
 
-    // 내 소속 클럽 목록에서 제외 (클럽 내부 실록 접근 권한 제한)
+    // 내 소속 클럽 목록에서 제외 + 탈퇴 클럽 ID 영구 기록 (클라우드 동기화 시 강제 재편입 차단)
     let myClubs = this.getMyClubIds();
     myClubs = myClubs.filter((id) => id !== clubId);
 
     try {
+      const leftIds: string[] = JSON.parse(localStorage.getItem('parkon_left_club_ids_v1') || '[]');
+      if (!leftIds.includes(clubId)) leftIds.push(clubId);
+      localStorage.setItem('parkon_left_club_ids_v1', JSON.stringify(leftIds));
       localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(list));
       localStorage.setItem(STORAGE_KEYS.MY_CLUB_IDS, JSON.stringify(myClubs));
+      triggerCloudClubSync();
       return { success: true, archived: archivedRecord };
     } catch {
       return { success: false };
@@ -2990,6 +3019,159 @@ ${shareUrl}`;
   getArchivedMembers(clubId: string): ArchivedClubMember[] {
     const club = this.getClubById(clubId);
     return club?.archivedMembers || [];
+  },
+
+  // 8-1. 관리자/총무용 회원 탈퇴 처리(비밀 보관소 이동) 또는 영구 삭제
+  removeClubMember(
+    clubId: string,
+    memberId: string,
+    mode: 'ARCHIVE' | 'DELETE' = 'ARCHIVE'
+  ): { success: boolean; updatedClub?: ParkGolfClub } {
+    if (typeof window === 'undefined') return { success: false };
+    const list = this.getAllClubs();
+    const club = list.find((c) => c.id === clubId);
+    if (!club) return { success: false };
+
+    const target = (club.members || []).find((m) => m.id === memberId);
+    if (!target) return { success: false };
+
+    if (mode === 'ARCHIVE') {
+      const archivedRecord: ArchivedClubMember = {
+        id: `arch_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: target.name,
+        joinedAt: target.joinedAt || new Date().toISOString().slice(0, 10),
+        leftAt: new Date().toISOString().slice(0, 10),
+        roleAtLeave: target.role,
+        customRoleNameAtLeave: target.customRoleName,
+        pastTournamentsCount: 0,
+        pastAwards: [],
+      };
+      if (!club.archivedMembers) club.archivedMembers = [];
+      club.archivedMembers = club.archivedMembers.filter((a) => a.name.trim() !== target.name.trim());
+      club.archivedMembers.unshift(archivedRecord);
+    } else {
+      if (club.archivedMembers) {
+        club.archivedMembers = club.archivedMembers.filter((a) => a.name.trim() !== target.name.trim());
+      }
+    }
+
+    club.members = (club.members || []).filter((m) => m.id !== memberId);
+    club.memberCount = club.members.length;
+
+    if (club.managerName === target.name && club.members.length > 0) {
+      club.managerName = club.members[0].name;
+    }
+    if (club.presidentName === target.name && club.members.length > 0) {
+      club.presidentName = club.members[0].name;
+    }
+
+    try {
+      localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(list));
+      triggerCloudClubSync();
+      return { success: true, updatedClub: club };
+    } catch {
+      return { success: false };
+    }
+  },
+
+  // 8-2. 탈퇴 회원 비밀 보관소에서 원상 복귀
+  restoreArchivedMember(clubId: string, archivedId: string): { success: boolean; updatedClub?: ParkGolfClub } {
+    if (typeof window === 'undefined') return { success: false };
+    const list = this.getAllClubs();
+    const club = list.find((c) => c.id === clubId);
+    if (!club || !club.archivedMembers) return { success: false };
+
+    const target = club.archivedMembers.find((a) => a.id === archivedId);
+    if (!target) return { success: false };
+
+    const alreadyActive = (club.members || []).some((m) => m.name.trim() === target.name.trim());
+    if (!alreadyActive) {
+      club.members.push({
+        id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: target.name,
+        role: target.roleAtLeave || 'MEMBER',
+        customRoleName: target.customRoleNameAtLeave,
+        joinedAt: target.joinedAt || new Date().toISOString().slice(0, 10),
+        duesPaid: false,
+      });
+    }
+    club.archivedMembers = club.archivedMembers.filter((a) => a.id !== archivedId);
+    club.memberCount = club.members.length;
+
+    try {
+      localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(list));
+      triggerCloudClubSync();
+      return { success: true, updatedClub: club };
+    } catch {
+      return { success: false };
+    }
+  },
+
+  // 8-3. 탈퇴 회원 비밀 보관소에서 영구 삭제
+  deleteArchivedMember(clubId: string, archivedId: string): { success: boolean; updatedClub?: ParkGolfClub } {
+    if (typeof window === 'undefined') return { success: false };
+    const list = this.getAllClubs();
+    const club = list.find((c) => c.id === clubId);
+    if (!club || !club.archivedMembers) return { success: false };
+
+    club.archivedMembers = club.archivedMembers.filter((a) => a.id !== archivedId);
+    try {
+      localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(list));
+      triggerCloudClubSync();
+      return { success: true, updatedClub: club };
+    } catch {
+      return { success: false };
+    }
+  },
+
+  // 8-3-1. 클럽 공개 회원 모집 ON/OFF 설정 (비공개 시 클럽 찾아보기 외부 노출 차단)
+  updateClubPublicRecruit(clubId: string, enabled: boolean): ParkGolfClub | null {
+    if (typeof window === 'undefined') return null;
+    try {
+      const list = this.getAllClubs();
+      const club = list.find((c) => c.id === clubId);
+      if (!club) return null;
+      club.isPublic = enabled;
+      club.recruitStatus = enabled ? 'RECRUITING' : 'CLOSED';
+      localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(list));
+      triggerCloudClubSync();
+      import('./supabase')
+        .then(({ supabase }) => {
+          supabase
+            .from('clubs')
+            .update({ is_public: enabled, recruit_status: club.recruitStatus })
+            .eq('id', clubId)
+            .then(() => {});
+        })
+        .catch(() => {});
+      return { ...club };
+    } catch {
+      return null;
+    }
+  },
+
+  // 8-4. 클럽 완전 삭제(해산)
+  deleteClub(clubId: string): boolean {
+    if (typeof window === 'undefined') return false;
+    try {
+      const list = this.getAllClubs().filter((c) => c.id !== clubId);
+      const myClubs = this.getMyClubIds().filter((id) => id !== clubId);
+      const deletedIds: string[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.DELETED_CLUB_IDS) || '[]');
+      if (!deletedIds.includes(clubId)) deletedIds.push(clubId);
+      localStorage.setItem(STORAGE_KEYS.DELETED_CLUB_IDS, JSON.stringify(deletedIds));
+      localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(list));
+      localStorage.setItem(STORAGE_KEYS.MY_CLUB_IDS, JSON.stringify(myClubs));
+      triggerCloudClubSync();
+      // Best-effort remote deletion if synced to Supabase clubs table
+      import('./supabase')
+        .then(({ supabase }) => {
+          supabase.from('clubs').delete().eq('id', clubId).then(() => {});
+        })
+        .catch(() => {});
+      return true;
+    } catch {
+      return false;
+    }
   },
 
   // ==========================================
@@ -4250,16 +4432,18 @@ ${shareUrl}`;
       EXECUTIVE: 200000,
       MEMBER: club.annualDuesAmount || 100000,
     };
+    const EXEC_ROLES = new Set(['VICE_PRESIDENT', 'MANAGER', 'AUDITOR', 'DIRECTOR', 'MATCH_CHAIR', 'ADVISOR']);
     const memberDuesPaidSum = (club.members || [])
       .filter((m) => m.duesPaid)
       .reduce((sum, m) => {
         const fallbackAmt =
           m.role === 'PRESIDENT'
             ? duesByRole.PRESIDENT
-            : m.role !== 'MEMBER'
-            ? duesByRole.EXECUTIVE
-            : duesByRole.MEMBER;
-        return sum + (m.duesAmount || fallbackAmt);
+            : EXEC_ROLES.has(String(m.role))
+              ? duesByRole.EXECUTIVE
+              : duesByRole.MEMBER;
+        const amt = typeof m.duesAmount === 'number' ? m.duesAmount : fallbackAmt;
+        return sum + Math.max(0, amt);
       }, 0);
 
     const ledger = club.accountingLedger || [];

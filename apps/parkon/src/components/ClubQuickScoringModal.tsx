@@ -88,6 +88,8 @@ interface ClubQuickScoringModalProps {
 const COURSE_LETTERS = ['A', 'B', 'C', 'D'];
 
 function getPlayerCalcTotal(p: QuickScorePlayer, courses: string[]): number {
+  const numCourses = Math.max(1, courses.length);
+  const maxHole = numCourses * 9;
   if (p.useDirectTotal) {
     if (p.courseTotals && Object.keys(p.courseTotals).length > 0) {
       const sum = courses.reduce((acc, c) => acc + (Number(p.courseTotals?.[c]) || 0), 0);
@@ -95,29 +97,69 @@ function getPlayerCalcTotal(p: QuickScorePlayer, courses: string[]): number {
     }
     return Number(p.reportedTotal) || 0;
   }
-  const holeVals = Object.values(p.scores || {}).filter((v) => typeof v === 'number' && v > 0);
-  if (holeVals.length > 0) {
-    return holeVals.reduce((a, b) => a + b, 0);
+  // 선택된 코스 범위(1 ~ maxHole) 내의 유효 홀 타수만 정확히 합산 (코스 축소 시 잔여 홀 오염 방지)
+  let sum = 0;
+  let count = 0;
+  for (let h = 1; h <= maxHole; h++) {
+    const v = Number(p.scores?.[h]) || 0;
+    if (v > 0) {
+      sum += v;
+      count++;
+    }
   }
+  if (count > 0) return sum;
   return Number(p.reportedTotal) || 0;
 }
 
-function getBackNineScore(p: QuickScorePlayer, courses: string[]): { backSum: number; reverseHoles: number[] } {
+// 대한파크골프협회 공식 백카운트: 역순 코스 합계(D->C->B->A) 비교 후 마지막 홀부터 1번 홀까지 역순 비교
+// 홀별 점수 미입력자(0)는 999/99로 처리하여 실제 홀별 기입자를 부당하게 이기지 못하도록 방어
+function getBackNineScore(
+  p: QuickScorePlayer,
+  courses: string[]
+): { backSum: number; reverseCourseSums: number[]; reverseHoles: number[] } {
   const numCourses = Math.max(1, courses.length);
   const lastCourseLetter = courses[numCourses - 1] || 'B';
-  if (p.useDirectTotal && p.courseTotals && p.courseTotals[lastCourseLetter] > 0) {
-    return { backSum: p.courseTotals[lastCourseLetter], reverseHoles: [p.courseTotals[lastCourseLetter]] };
+  if (p.useDirectTotal) {
+    const revCourses = [...courses].reverse().map((c) => {
+      const v = Number(p.courseTotals?.[c]) || 0;
+      return v > 0 ? v : 999;
+    });
+    const lastVal = Number(p.courseTotals?.[lastCourseLetter]) || 0;
+    return {
+      backSum: lastVal > 0 ? lastVal : 999,
+      reverseCourseSums: revCourses,
+      reverseHoles: [],
+    };
   }
-  const startHole = (numCourses - 1) * 9 + 1;
-  const endHole = numCourses * 9;
-  let backSum = 0;
-  const rev: number[] = [];
-  for (let h = endHole; h >= startHole; h--) {
+
+  const reverseCourseSums: number[] = [];
+  for (let ci = numCourses - 1; ci >= 0; ci--) {
+    const cStart = ci * 9 + 1;
+    const cEnd = (ci + 1) * 9;
+    let cSum = 0;
+    let cCnt = 0;
+    for (let h = cStart; h <= cEnd; h++) {
+      const v = Number(p.scores?.[h]) || 0;
+      if (v > 0) {
+        cSum += v;
+        cCnt++;
+      }
+    }
+    reverseCourseSums.push(cCnt === 9 ? cSum : 999);
+  }
+
+  const totalHoles = numCourses * 9;
+  const revHoles: number[] = [];
+  for (let h = totalHoles; h >= 1; h--) {
     const v = Number(p.scores?.[h]) || 0;
-    backSum += v;
-    rev.push(v);
+    revHoles.push(v > 0 ? v : 99);
   }
-  return { backSum: backSum || getPlayerCalcTotal(p, courses), reverseHoles: rev };
+
+  return {
+    backSum: reverseCourseSums[0] ?? 999,
+    reverseCourseSums,
+    reverseHoles: revHoles,
+  };
 }
 
 function findSimilarClubMember(name: string, memberNames: string[]): string | null {
@@ -178,6 +220,43 @@ function compressImageToDataUrl(file: File): Promise<string> {
   });
 }
 
+// 15~50개 조 대용량 보관 시 localStorage 5MB 한도 초과 방지용 경량 썸네일 생성 (장당 ~40KB)
+function compressDataUrlForArchive(dataUrl: string): Promise<string> {
+  return new Promise((resolve) => {
+    if (!dataUrl || !dataUrl.startsWith('data:image/')) {
+      resolve(dataUrl);
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 640;
+      let w = img.width;
+      let h = img.height;
+      if (w > maxDim || h > maxDim) {
+        if (w >= h) {
+          h = Math.round((h * maxDim) / w);
+          w = maxDim;
+        } else {
+          w = Math.round((w * maxDim) / h);
+          h = maxDim;
+        }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(dataUrl);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, w, h);
+      resolve(canvas.toDataURL('image/jpeg', 0.55));
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
 function createSampleSvgPhoto(groupLabel: string, courseName: string, names: string[]): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="440" viewBox="0 0 800 440">
     <rect width="800" height="440" fill="#fefdf8"/>
@@ -223,6 +302,7 @@ export function ClubQuickScoringModal({
   // Photo staging before OCR
   const [stagedPhotos, setStagedPhotos] = useState<string[]>([]);
   const [isParsingOcr, setIsParsingOcr] = useState<boolean>(false);
+  const [ocrProgress, setOcrProgress] = useState<{ done: number; total: number } | null>(null);
   const [ocrNotice, setOcrNotice] = useState<string>('');
 
   // Parsed or manually entered groups
@@ -382,15 +462,15 @@ export function ClubQuickScoringModal({
         if (!p.name.trim()) return;
         if (filterGender && p.gender !== filterGender) return;
         const tot = getPlayerCalcTotal(p, gCourses);
-        const { backSum, reverseHoles } = getBackNineScore(p, gCourses);
+        const { backSum, reverseCourseSums, reverseHoles } = getBackNineScore(p, gCourses);
         flat.push({
           groupId: g.groupId,
           groupNumber: g.groupNumber,
           player: p,
           totalStrokes: tot,
           parDiff: tot - gPar,
-          backCourseScore: backSum,
-          lastHoleScores: reverseHoles,
+          backCourseScore: backSum >= 999 ? 0 : backSum,
+          lastHoleScores: [...reverseCourseSums, ...reverseHoles],
           officialRank: null,
           displayRankLabel: '',
           groupImageUrl: g.imageUrl,
@@ -398,15 +478,14 @@ export function ClubQuickScoringModal({
       });
     });
 
-    // Traditional Stroke sort: lowest totalStrokes first -> backcount lowest backCourseScore -> reverse hole by hole
+    // Traditional Stroke sort: lowest totalStrokes -> reverse course sums (D->C->B->A) -> reverse hole-by-hole (last->1st)
     flat.sort((a, b) => {
       if (a.totalStrokes !== b.totalStrokes) return a.totalStrokes - b.totalStrokes;
       if (useBackcount) {
-        if (a.backCourseScore !== b.backCourseScore) return a.backCourseScore - b.backCourseScore;
         const maxLen = Math.max(a.lastHoleScores.length, b.lastHoleScores.length);
         for (let i = 0; i < maxLen; i++) {
-          const ha = a.lastHoleScores[i] ?? 99;
-          const hb = b.lastHoleScores[i] ?? 99;
+          const ha = a.lastHoleScores[i] ?? 999;
+          const hb = b.lastHoleScores[i] ?? 999;
           if (ha !== hb) return ha - hb;
         }
       }
@@ -442,10 +521,15 @@ export function ClubQuickScoringModal({
 
       row.displayRankLabel = `${row.officialRank}위`;
 
-      // Winner grace rule (독식 방지)
+      // Winner grace rule (독식 방지) + 백카운트 OFF 시 공동 순위 시상 라벨 정합성 보장
       if (graceNameTrim && row.player.name.trim() === graceNameTrim && row.officialRank === 1) {
         row.isGraceWinner = true;
         row.prizeLabel = '명예 메달리스트 (상품 승계)';
+      } else if (!useBackcount) {
+        const effectivePrizeRank = graceNameTrim && flat.some((r) => r.isGraceWinner) ? (row.officialRank || 99) - 1 : (row.officialRank || 99);
+        if (effectivePrizeRank === 1) row.prizeLabel = '🏆 우승';
+        else if (effectivePrizeRank === 2) row.prizeLabel = '🥈 준우승';
+        else if (effectivePrizeRank === 3) row.prizeLabel = '🥉 3위';
       } else {
         awardSlot += 1;
         if (awardSlot === 1) row.prizeLabel = '🏆 우승';
@@ -711,60 +795,89 @@ export function ClubQuickScoringModal({
     if (stagedPhotos.length === 0) return;
     setIsParsingOcr(true);
     setOcrNotice('');
-    try {
-      const res = await fetch('/api/scorecard/ocr', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          images: stagedPhotos,
-          clubMemberNames,
-          strictMode: true,
-        }),
-      });
-      const data = await res.json();
-      const parsedGroups: QuickScoreGroup[] = (data.groups || []).map((g: any, gi: number) => {
-        const gCourses = Array.isArray(g.courses) && g.courses.length > 0 ? g.courses : selectedCourses;
-        const gPlayers: QuickScorePlayer[] = (g.players || []).map((p: any, pi: number) => ({
-          id: `qp_${Date.now()}_${gi}_${pi}`,
-          name: (p.name || '').trim() || `선수 ${pi + 1}`,
-          gender: 'M',
-          isGuest: false, // 기본 전원 정회원! 외부 손님만 총무가 게스트 체크
-          scores: p.scores || {},
-          reportedTotal: Number(p.reportedTotal) || Number(p.calculatedTotal) || 0,
-          useDirectTotal: Object.keys(p.scores || {}).length === 0,
-        }));
-        return {
-          groupId: g.groupId || `grp_${Date.now()}_${gi}`,
-          groupNumber: g.groupNumber || `${gi + 1}조`,
-          courseName: g.courseName || courseName,
-          date: g.date || heldDate,
-          courses: gCourses,
-          holePars: g.holePars,
-          imageUrl: g.imageUrl || stagedPhotos[gi],
-          players: gPlayers,
-        };
-      });
+    setOcrProgress({ done: 0, total: stagedPhotos.length });
+    const BATCH_SIZE = 2; // Vercel 4.5MB 요청 제한 및 60초 타임아웃 원천 방지 (15~50개 조 안정 처리)
+    const allParsedGroups: QuickScoreGroup[] = [];
+    const warnings: string[] = [];
+    const baseGroupIndex = groups.length;
 
-      if (data.ocrWarning) {
-        setOcrNotice(data.ocrWarning);
+    try {
+      for (let offset = 0; offset < stagedPhotos.length; offset += BATCH_SIZE) {
+        const batchPhotos = stagedPhotos.slice(offset, offset + BATCH_SIZE);
+        try {
+          const res = await fetch('/api/scorecard/ocr', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              images: batchPhotos,
+              clubMemberNames,
+              strictMode: true,
+            }),
+          });
+          if (!res.ok) {
+            warnings.push(`${offset + 1}~${offset + batchPhotos.length}조 응답 오류 (HTTP ${res.status})`);
+            continue;
+          }
+          const data = await res.json();
+          if (data.ocrWarning) warnings.push(String(data.ocrWarning));
+
+          const batchThumbnails = await Promise.all(
+            batchPhotos.map((src) => compressDataUrlForArchive(src))
+          );
+
+          const batchGroups: QuickScoreGroup[] = (data.groups || []).map((g: any, gi: number) => {
+            const globalIdx = baseGroupIndex + offset + gi;
+            const gCourses = Array.isArray(g.courses) && g.courses.length > 0 ? g.courses : selectedCourses;
+            const gPlayers: QuickScorePlayer[] = (g.players || []).map((p: any, pi: number) => ({
+              id: `qp_${Date.now()}_${globalIdx}_${pi}`,
+              name: (p.name || '').trim() || `선수 ${pi + 1}`,
+              gender: p.gender === 'F' ? 'F' : 'M',
+              isGuest: false,
+              scores: p.scores || {},
+              reportedTotal: Number(p.reportedTotal) || Number(p.calculatedTotal) || 0,
+              useDirectTotal: Object.keys(p.scores || {}).length === 0,
+            }));
+            return {
+              groupId: g.groupId || `grp_${Date.now()}_${globalIdx}`,
+              groupNumber: g.groupNumber || `${globalIdx + 1}조`,
+              courseName: g.courseName || courseName,
+              date: g.date || heldDate,
+              courses: gCourses,
+              holePars: g.holePars,
+              imageUrl: batchThumbnails[gi] || g.imageUrl || batchPhotos[gi],
+              players: gPlayers,
+            };
+          });
+          allParsedGroups.push(...batchGroups);
+        } catch (batchErr) {
+          console.error('Batch OCR error:', batchErr);
+          warnings.push(`${offset + 1}~${offset + batchPhotos.length}조 통신 오류`);
+        } finally {
+          setOcrProgress({ done: Math.min(stagedPhotos.length, offset + batchPhotos.length), total: stagedPhotos.length });
+        }
       }
 
-      if (parsedGroups.length > 0) {
-        if (parsedGroups[0].courseName && parsedGroups[0].courseName !== '파크골프장') {
-          setCourseName(parsedGroups[0].courseName);
+      if (warnings.length > 0) {
+        setOcrNotice(warnings.slice(0, 2).join(' · '));
+      }
+
+      if (allParsedGroups.length > 0) {
+        if (allParsedGroups[0].courseName && allParsedGroups[0].courseName !== '파크골프장') {
+          setCourseName(allParsedGroups[0].courseName);
         }
-        setGroups((prev) => [...prev, ...parsedGroups]);
-        setActiveGroupIdx(groups.length);
+        setGroups((prev) => [...prev, ...allParsedGroups]);
+        setActiveGroupIdx(baseGroupIndex);
         setStagedPhotos([]);
         setStep('REVIEW');
       } else {
-        setOcrNotice(data.error || '판독 결과가 없습니다. 사진을 다시 촬영하거나 직접 입력해 주세요.');
+        setOcrNotice('판독 결과가 없습니다. 사진을 다시 촬영하거나 직접 입력해 주세요.');
       }
     } catch (err) {
       console.error('OCR call failed:', err);
       setOcrNotice('통신 오류로 AI 판독에 실패했습니다. 잠시 후 다시 시도하거나 직접 입력해 주세요.');
     } finally {
       setIsParsingOcr(false);
+      setOcrProgress(null);
     }
   };
 
@@ -1540,6 +1653,7 @@ export function ClubQuickScoringModal({
 
                       <button
                         type="button"
+                        data-testid="btn-run-quick-ocr"
                         disabled={isParsingOcr}
                         onClick={handleRunOcr}
                         className="w-full py-3.5 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 hover:to-teal-600 disabled:opacity-50 text-white font-black text-sm rounded-xl shadow-lg cursor-pointer transition flex items-center justify-center gap-2"
@@ -1547,7 +1661,9 @@ export function ClubQuickScoringModal({
                         <Sparkles className="w-4 h-4 text-amber-300" />
                         <span>
                           {isParsingOcr
-                            ? `AI가 ${stagedPhotos.length}개 조 스코어카드를 판독 · 검산 중...`
+                            ? (ocrProgress
+                              ? `AI 스코어카드 판독 중... (${ocrProgress.done} / ${ocrProgress.total}조 완료)`
+                              : `AI가 ${stagedPhotos.length}개 조 스코어카드를 판독 · 검산 중...`)
                             : `⚡ ${stagedPhotos.length}개 조 AI 자동 판독 & 검산 시작`}
                         </span>
                       </button>
