@@ -77,6 +77,10 @@ export interface QuickScoreGroup {
   detectedCourses?: string[]; // ALL courses detected across uploaded card(s), e.g. ['F', 'G', 'A', 'B', 'C']
   holePars?: Record<number, number>;
   allCourseHolePars?: Record<string, Record<number, number>>;
+  writingStyle?: 'ARABIC' | 'TALLY_AND_ARABIC_PAIR' | 'TALLY_ONLY';
+  rawSheetRowLabels?: string[];
+  ocrPatternNote?: string;
+  rowMappingMode?: 'AUTO_SPARSE' | 'STRICT_LETTER';
   imageUrl?: string;
   imageUrls?: string[]; // ALL original scorecard photos merged for this group
   players: QuickScorePlayer[];
@@ -272,8 +276,17 @@ export function projectGroupToTargetCourses(
     return { ...group, courses: effectiveTargets };
   }
 
+  const allTargetsMatched = effectiveTargets.every((tc) => detected.includes(tc));
   const anyExactMatch = effectiveTargets.some((tc) => detected.includes(tc));
+  // 4줄(A/B/C/D) 종이카드에서 조마다 A·C 또는 B·D 줄에만 2개 코스(18홀)를 적는 변칙 배치 자동 정규화:
+  // 기록된 유효 코스 개수와 시합 코스 개수가 같고 인쇄 문자가 어긋날 때는 위->아래 순서로 1:1 매핑
+  const useSparsePositional =
+    group.rowMappingMode !== 'STRICT_LETTER' &&
+    !allTargetsMatched &&
+    detected.length === effectiveTargets.length;
+
   const resolvedSourceKeys = effectiveTargets.map((tc, idx) => {
+    if (useSparsePositional) return detected[idx] || tc;
     if (detected.includes(tc)) return tc;
     if (!anyExactMatch) return detected[idx] || tc;
     return tc;
@@ -504,6 +517,10 @@ export function mergeSameRosterOcrGroups(
       ...acc,
       detectedCourses: accDetected,
       allCourseHolePars: Object.keys(nextAllHolePars).length > 0 ? nextAllHolePars : undefined,
+      writingStyle: acc.writingStyle || inc.writingStyle,
+      rawSheetRowLabels: accDetected,
+      ocrPatternNote: acc.ocrPatternNote || inc.ocrPatternNote,
+      rowMappingMode: acc.rowMappingMode || inc.rowMappingMode,
       imageUrl: mergedImages[0] || acc.imageUrl,
       imageUrls: mergedImages,
       players: mergedPlayers,
@@ -727,7 +744,7 @@ export function ClubQuickScoringModal({
   const [targetSyncClubId, setTargetSyncClubId] = useState<string>('');
   const [cardPreviewTitle, setCardPreviewTitle] = useState<string>('🏆 공식 스코어보드 (1080×1440)');
   const [step, setStep] = useState<'INPUT' | 'REVIEW' | 'RANKING'>('INPUT');
-  const [inputMode, setInputMode] = useState<'PHOTO' | 'MANUAL'>('PHOTO');
+  const [inputPopupMode, setInputPopupMode] = useState<'PHOTO' | 'MANUAL' | null>(null);
   const [eventTitle, setEventTitle] = useState<string>('');
   const [courseName, setCourseName] = useState<string>('');
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
@@ -824,6 +841,7 @@ export function ClubQuickScoringModal({
       isDeletedRef.current = false;
       setConfirmDeleteChronicle(false);
       setShowCourseSearchPopup(false);
+      setInputPopupMode(null);
       setStagedPhotos([]);
       setOcrNotice('');
       setSavedArchiveMsg('');
@@ -940,7 +958,7 @@ export function ClubQuickScoringModal({
         setHeldDate(new Date().toISOString().split('T')[0]);
         setSelectedCourses(initFacilityLetters.slice(0, Math.min(2, initFacilityLetters.length)));
         setStep('INPUT');
-        setInputMode('PHOTO');
+        setInputPopupMode(null);
         setGroups([]);
         setActiveGroupIdx(0);
         setAutoSavedAt('');
@@ -955,6 +973,7 @@ export function ClubQuickScoringModal({
 
   // 3-Layer Mobile Back Navigation (LIFO: sub-popups close first, then main modal)
   useBackHandler(Boolean(isOpen && (isIndividual || isOpenTournament || club)), onClose);
+  useBackHandler(Boolean(isOpen && inputPopupMode !== null), () => setInputPopupMode(null));
   useBackHandler(Boolean(isOpen && editingPlayerCtx), () => setEditingPlayerCtx(null));
   useBackHandler(Boolean(isOpen && zoomedPhotoUrl), () => setZoomedPhotoUrl(null));
   useBackHandler(Boolean(isOpen && generatedCardUrl), () => setGeneratedCardUrl(null));
@@ -1051,16 +1070,20 @@ export function ClubQuickScoringModal({
         const tot = getPlayerCalcTotal(p, gCourses);
         const projectedCourseScores: Record<string, Record<number, number>> = {};
         gCourses.forEach((cCode, ci) => {
-          const fromAll = p.allCourseScores?.[cCode];
-          if (fromAll && Object.keys(fromAll).length > 0) {
-            projectedCourseScores[cCode] = fromAll;
+          // ALWAYS read projected 1..(N*9) scores first so sparse-row mapping (e.g. B·D -> A·B)
+          // and Step 2 manual edits are reflected accurately without colliding with raw keys!
+          const hmap: Record<number, number> = {};
+          for (let h = 1; h <= 9; h++) {
+            const sv = Number(p.scores?.[ci * 9 + h]) || 0;
+            if (sv > 0) hmap[h] = sv;
+          }
+          if (Object.keys(hmap).length > 0) {
+            projectedCourseScores[cCode] = hmap;
           } else {
-            const hmap: Record<number, number> = {};
-            for (let h = 1; h <= 9; h++) {
-              const sv = Number(p.scores?.[ci * 9 + h]) || 0;
-              if (sv > 0) hmap[h] = sv;
+            const fromAll = p.allCourseScores?.[cCode];
+            if (fromAll && Object.keys(fromAll).length > 0) {
+              projectedCourseScores[cCode] = fromAll;
             }
-            if (Object.keys(hmap).length > 0) projectedCourseScores[cCode] = hmap;
           }
         });
 
@@ -1627,6 +1650,13 @@ export function ClubQuickScoringModal({
               detectedCourses: detectedList,
               holePars: g.holePars,
               allCourseHolePars: g.courseHolePars,
+              writingStyle: g.writingStyle,
+              rawSheetRowLabels:
+                Array.isArray(g.rawSheetRowLabels) && g.rawSheetRowLabels.length > 0
+                  ? g.rawSheetRowLabels
+                  : detectedList,
+              ocrPatternNote: g.ocrPatternNote,
+              rowMappingMode: 'AUTO_SPARSE' as const,
               imageUrl: thumbUrl,
               imageUrls: thumbUrl ? [thumbUrl] : [],
               players: gPlayers,
@@ -1659,10 +1689,29 @@ export function ClubQuickScoringModal({
         const extraCourseGroups = mergeResult.groups.filter(
           (mg) => (mg.detectedCourses?.length || 0) > selectedCourses.length
         );
+        const tallyPairGroups = mergeResult.groups.filter(
+          (mg) => mg.writingStyle === 'TALLY_AND_ARABIC_PAIR' || mg.writingStyle === 'TALLY_ONLY'
+        );
+        const sparseMappedGroups = mergeResult.groups.filter((mg) => {
+          const det = mg.detectedCourses || [];
+          const allMatched = selectedCourses.every((tc) => det.includes(tc));
+          return !allMatched && det.length === selectedCourses.length && det.some((d, idx) => d !== selectedCourses[idx]);
+        });
         const infoMessages: string[] = [...warnings.slice(0, 2)];
         if (mergeResult.mergedSheetCount > 0) {
           infoMessages.push(
             `✨ 동일 선수 명단 사진 ${mergeResult.mergedSheetCount + 1}장을 같은 조로 자동 합체했습니다`
+          );
+        }
+        if (tallyPairGroups.length > 0) {
+          infoMessages.push(
+            `✍️ 바를 정(正)자·숫자 쌍 자동 판독 완료 (${tallyPairGroups.length}개 조 · 중복 합산 차단)`
+          );
+        }
+        if (sparseMappedGroups.length > 0) {
+          const sampleDet = sparseMappedGroups[0].detectedCourses?.join('·') || '';
+          infoMessages.push(
+            `🪄 변칙 줄(${sampleDet}) 기록을 시합 [${selectedCourses.join('·')}코스]로 자동 정렬했습니다`
           );
         }
         if (extraCourseGroups.length > 0) {
@@ -1672,6 +1721,7 @@ export function ClubQuickScoringModal({
           );
         }
         setOcrNotice(infoMessages.join(' · '));
+        setInputPopupMode(null);
         setStep('REVIEW');
       } else {
         setOcrNotice('판독 결과가 없습니다. 사진을 다시 촬영하거나 직접 입력해 주세요.');
@@ -2463,244 +2513,78 @@ export function ClubQuickScoringModal({
                 </div>
               </div>
 
-              {/* 입력 방식 전환 탭 */}
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setInputMode('PHOTO')}
-                  className={`py-2.5 px-2 rounded-2xl text-[11.5px] sm:text-xs font-black border-2 transition cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
-                    inputMode === 'PHOTO'
-                      ? 'bg-emerald-50 border-emerald-600 text-emerald-950'
-                      : 'bg-white border-stone-200 text-stone-600'
-                  }`}
-                >
-                  <Camera className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                  <span>📸 스코어카드 사진 판독</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setInputMode('MANUAL')}
-                  className={`py-2.5 px-2 rounded-2xl text-[11.5px] sm:text-xs font-black border-2 transition cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
-                    inputMode === 'MANUAL'
-                      ? 'bg-emerald-50 border-emerald-600 text-emerald-950'
-                      : 'bg-white border-stone-200 text-stone-600'
-                  }`}
-                >
-                  <Edit3 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                  <span>⌨️ 사진 없이 타수 입력</span>
-                </button>
-              </div>
-
-              {inputMode === 'PHOTO' ? (
-                <div className="bg-emerald-50/70 border-2 border-dashed border-emerald-400 rounded-2xl p-4 space-y-3 text-center">
-                  {/* 📷 카메라 직접 촬영 전용 (모바일 후면 카메라 즉시 실행) */}
-                  <input
-                    ref={cameraInputRef}
-                    data-testid="input-quick-scoring-camera"
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    onChange={handleFileChange}
-                    className="hidden"
-                  />
-                  {/* 🖼️ 갤러리(앨범) 다중 선택 전용 (capture 없음 → 앨범 바로 열림) */}
-                  <input
-                    ref={fileInputRef}
-                    data-testid="input-quick-scoring-gallery"
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    onChange={handleFileChange}
-                    className="hidden"
-                  />
-                  <div className="space-y-1">
-                    <p className="text-sm font-black text-emerald-950">
-                      {isIndividual
-                        ? '스코어카드 사진을 카메라로 찍거나 갤러리에서 선택하세요'
-                        : '조별 스코어카드 사진을 카메라로 찍거나 갤러리에서 선택하세요'}
-                    </p>
-                    <p className="text-[11px] text-emerald-800 font-bold">
-                      AI가 이름 · 홀별 타수 · 총타수를 판독하고 자동 검산합니다 (원본 사진 자동 보관)
-                    </p>
-                  </div>
-
-                  {/* 📸 2대 필수 버튼: [카메라로 촬영] vs [갤러리에서 선택] 항상 동시 제공 */}
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      data-testid="btn-quick-scoring-camera"
-                      onClick={() => cameraInputRef.current?.click()}
-                      className="py-3 px-2.5 bg-gradient-to-r from-emerald-700 to-emerald-800 hover:from-emerald-600 hover:to-emerald-700 text-white font-black text-xs sm:text-sm rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition whitespace-nowrap"
-                    >
-                      <Camera className="w-4 h-4 text-amber-300 shrink-0" />
-                      <span>카메라로 촬영</span>
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="btn-quick-scoring-gallery"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="py-3 px-2.5 bg-gradient-to-r from-teal-700 to-cyan-800 hover:from-teal-600 hover:to-cyan-700 text-white font-black text-xs sm:text-sm rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition whitespace-nowrap"
-                    >
-                      <ImageIcon className="w-4 h-4 text-amber-300 shrink-0" />
-                      <span>갤러리에서 선택</span>
-                    </button>
-                  </div>
-
-                  {stagedPhotos.length > 0 && (
-                    <div className="space-y-2.5 pt-2 text-left">
-                      <div className="text-xs font-black text-emerald-900">
-                        선택된 스코어카드 사진 ({stagedPhotos.length}개 조)
-                      </div>
-                      <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                        {stagedPhotos.map((src, idx) => (
-                          <div key={idx} className="relative rounded-xl overflow-hidden border-2 border-emerald-400 bg-white aspect-[4/3]">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={src} alt={`${idx + 1}조`} className="w-full h-full object-cover" />
-                            <span className="absolute top-1 left-1 px-1.5 py-0.5 bg-emerald-900/85 text-white text-[10px] font-black rounded">
-                              {idx + 1}조
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setStagedPhotos((prev) => prev.filter((_, i) => i !== idx))}
-                              className="absolute top-1 right-1 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center text-[10px] cursor-pointer"
-                            >
-                              ✕
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-
-                      <button
-                        type="button"
-                        data-testid="btn-run-quick-ocr"
-                        disabled={isParsingOcr}
-                        onClick={handleRunOcr}
-                        className="w-full py-3.5 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 hover:to-teal-600 disabled:opacity-50 text-white font-black text-sm rounded-xl shadow-lg cursor-pointer transition flex items-center justify-center gap-2"
-                      >
-                        <Sparkles className="w-4 h-4 text-amber-300" />
-                        <span>
-                          {isParsingOcr
-                            ? (ocrProgress
-                              ? `AI 스코어카드 판독 중... (${ocrProgress.done} / ${ocrProgress.total}조 완료)`
-                              : `AI가 ${stagedPhotos.length}개 조 스코어카드를 판독 · 검산 중...`)
-                            : `⚡ ${stagedPhotos.length}개 조 AI 자동 판독 & 검산 시작`}
-                        </span>
-                      </button>
-                    </div>
-                  )}
-
-                  {ocrNotice && (
-                    <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-xl text-xs font-bold text-amber-950 text-left">
-                      {ocrNotice}
-                    </div>
-                  )}
+              {/* 🎯 [단계별 팝업 UX] 구장·코스 선택 후 버튼 클릭 시 전용 팝업창 오픈 (인라인 중복 노출 제거) */}
+              <div className="space-y-2.5 pt-0.5">
+                <div className="text-[11px] font-black text-stone-600 px-1">
+                  구장·코스를 확인한 뒤 입력 방식을 선택하세요 (클릭 시 전용 창 열림)
                 </div>
-              ) : (
-                /* Manual Fast Total Entry */
-                <div className="bg-white border-2 border-emerald-300 rounded-2xl p-3.5 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-black text-stone-900">
-                      ⚡ 참가자 이름 &amp; 최종 타수 빠른 추가 (기본 정회원 · 손님만 게스트 체크)
-                    </span>
-                    <span className="text-[11px] font-black text-emerald-700">현재 {totalPlayersCount}명</span>
-                  </div>
 
-                  {/* Quick Club Member Chips */}
-                  {(club?.members || []) && (club?.members || []).length > 0 && (
-                    <div className="space-y-1">
-                      <span className="text-[10px] font-bold text-stone-500">우리 클럽 회원 원터치 선택:</span>
-                      <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-                        {(club?.members || []).slice(0, 24).map((m) => (
-                          <button
-                            key={m.id}
-                            type="button"
-                            onClick={() => {
-                              setManualName(m.name);
-                              setManualGender(m.gender || 'M');
-                              setManualIsGuest(false);
-                            }}
-                            className="px-2.5 py-1 bg-stone-100 hover:bg-emerald-100 border border-stone-200 rounded-lg text-[11px] font-bold text-stone-800 cursor-pointer"
-                          >
-                            + {m.name}
-                          </button>
-                        ))}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    data-testid="btn-open-photo-input-popup"
+                    onClick={() => setInputPopupMode('PHOTO')}
+                    className="w-full p-3.5 rounded-2xl bg-gradient-to-r from-emerald-700 via-emerald-800 to-teal-800 hover:from-emerald-600 hover:to-teal-700 text-white shadow-md border-2 border-emerald-500/60 flex items-center justify-between gap-2 cursor-pointer active:scale-[0.98] transition text-left"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-10 h-10 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+                        <Camera className="w-5 h-5 text-amber-300" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-sm font-black truncate">📸 스코어카드 사진 판독</div>
+                        <div className="text-[11px] font-bold text-emerald-100 truncate">
+                          {stagedPhotos.length > 0
+                            ? `대기 중인 사진 ${stagedPhotos.length}장 이어서 판독`
+                            : '카메라 촬영 · 갤러리 선택'}
+                        </div>
                       </div>
                     </div>
-                  )}
-
-                  <div className="grid grid-cols-12 gap-1.5 items-center">
-                    <input
-                      type="text"
-                      data-testid="input-quick-manual-name"
-                      value={manualName}
-                      onChange={(e) => setManualName(e.target.value)}
-                      placeholder="성명 (예: 홍길동)"
-                      className="col-span-5 px-2.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-xs font-black text-stone-900"
-                    />
-                    <input
-                      type="number"
-                      data-testid="input-quick-manual-total"
-                      value={manualTotal}
-                      onChange={(e) => setManualTotal(e.target.value)}
-                      placeholder="타수"
-                      className="col-span-3 px-2 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-xs font-black text-center text-emerald-900"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setManualGender((g) => (g === 'M' ? 'F' : 'M'))}
-                      className={`col-span-2 py-2.5 rounded-xl text-xs font-black border cursor-pointer ${
-                        manualGender === 'F'
-                          ? 'bg-pink-50 border-pink-300 text-pink-700'
-                          : 'bg-blue-50 border-blue-300 text-blue-700'
-                      }`}
-                    >
-                      {manualGender === 'F' ? '여' : '남'}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="btn-quick-manual-guest-toggle"
-                      onClick={() => setManualIsGuest((v) => !v)}
-                      className={`col-span-2 py-2.5 rounded-xl text-[11px] font-black border cursor-pointer ${
-                        manualIsGuest
-                          ? 'bg-amber-400 border-amber-500 text-stone-950'
-                          : 'bg-stone-100 border-stone-300 text-stone-500'
-                      }`}
-                    >
-                      {manualIsGuest ? '게스트✓' : '정회원'}
-                    </button>
-                  </div>
+                    <span className="px-2.5 py-1 rounded-xl bg-amber-400 text-stone-950 text-[11px] font-black shrink-0 shadow-xs">
+                      열기 ▶
+                    </span>
+                  </button>
 
                   <button
                     type="button"
-                    data-testid="btn-quick-manual-add"
-                    onClick={() => {
-                      if (!manualName.trim()) return;
-                      ensureManualGroupAndAddPlayer(
-                        manualName,
-                        manualGender,
-                        manualIsGuest,
-                        parseInt(manualTotal, 10) || 60
-                      );
-                      setManualName('');
-                      setManualIsGuest(false);
-                    }}
-                    className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-black text-xs rounded-xl cursor-pointer flex items-center justify-center gap-1"
+                    data-testid="btn-open-manual-input-popup"
+                    onClick={() => setInputPopupMode('MANUAL')}
+                    className="w-full p-3.5 rounded-2xl bg-white hover:bg-emerald-50/70 text-stone-900 shadow-xs border-2 border-stone-300 hover:border-emerald-500 flex items-center justify-between gap-2 cursor-pointer active:scale-[0.98] transition text-left"
                   >
-                    <Plus className="w-4 h-4" />
-                    <span>명단에 추가</span>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
+                        <Edit3 className="w-5 h-5 text-emerald-700" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-sm font-black truncate">✏️ 사진 없이 타수 입력</div>
+                        <div className="text-[11px] font-bold text-stone-500 truncate">
+                          {totalPlayersCount > 0
+                            ? `현재 ${totalPlayersCount}명 입력됨 · 추가 입력`
+                            : '이름 · 최종 타수 직접 추가'}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-xl bg-stone-900 text-white text-[11px] font-black shrink-0">
+                      열기 ▶
+                    </span>
                   </button>
-
-                  {totalPlayersCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setStep('REVIEW')}
-                      className="w-full py-3 bg-amber-400 hover:bg-amber-300 text-stone-950 font-black text-sm rounded-xl shadow-sm cursor-pointer"
-                    >
-                      ② 입력된 {totalPlayersCount}명 검수 &amp; 등수표 보기 ▶
-                    </button>
-                  )}
                 </div>
-              )}
+
+                {ocrNotice && (
+                  <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-xl text-xs font-bold text-amber-950 text-left">
+                    {ocrNotice}
+                  </div>
+                )}
+
+                {totalPlayersCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setStep('REVIEW')}
+                    className="w-full py-3 bg-amber-400 hover:bg-amber-300 text-stone-950 font-black text-xs sm:text-sm rounded-2xl shadow-sm cursor-pointer"
+                  >
+                    ② 입력된 {totalPlayersCount}명 검수 &amp; 등수표 보기 ▶
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -2751,45 +2635,113 @@ export function ClubQuickScoringModal({
 
               {activeGroup && (
                 <div className="space-y-3">
-                  {/* 🎯 다중 코스(예: F·G·A·B·C 5개) 판독 시 시합 지정 코스(F·G) 핀셋 발췌 & 무재촬영 즉시 전환 바 */}
+                  {/* 🎯 다중 코스(예: F·G·A·B·C 5개) · 바를 정(正)자 쌍 · 변칙 줄(A·C / B·D) 자동 정규화 배너 */}
                   {(() => {
                     const detected = activeGroup.detectedCourses || [];
-                    if (detected.length <= 1) return null;
-                    const hasExtraCourses =
-                      detected.length > selectedCourses.length ||
+                    const isTallySheet =
+                      activeGroup.writingStyle === 'TALLY_AND_ARABIC_PAIR' ||
+                      activeGroup.writingStyle === 'TALLY_ONLY';
+                    const allTargetsMatched = selectedCourses.every((tc) => detected.includes(tc));
+                    const isSparseMapped =
+                      !allTargetsMatched &&
+                      detected.length === selectedCourses.length &&
                       detected.some((c, i) => c !== selectedCourses[i]);
-                    if (!hasExtraCourses) return null;
+                    const hasExtraCourses =
+                      detected.length > 1 &&
+                      (detected.length > selectedCourses.length ||
+                        detected.some((c, i) => c !== selectedCourses[i]));
+                    if (!hasExtraCourses && !isTallySheet && !isSparseMapped) return null;
 
                     return (
                       <div
                         data-testid="multi-course-pinpoint-banner"
                         className="bg-emerald-50/95 border-2 border-emerald-400 rounded-2xl p-3 space-y-2 shadow-2xs"
                       >
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <span className="text-xs font-black text-emerald-950">
-                            🎯 카드 내 {detected.length}개 코스({detected.join('·')}) 중 시합 지정{' '}
-                            <span className="text-emerald-700 underline">
-                              [{selectedCourses.join('·')}코스 ({selectedCourses.length * 9}홀)]
+                        {isTallySheet && (
+                          <div
+                            data-testid="badge-tally-arabic-ocr"
+                            className="flex items-center justify-between gap-2 flex-wrap bg-amber-50 border border-amber-300 rounded-xl px-2.5 py-1.5"
+                          >
+                            <span className="text-[11px] font-black text-amber-950">
+                              {activeGroup.writingStyle === 'TALLY_ONLY'
+                                ? '✍️ 바를 정(正)자 획수를 아라비아 숫자로 자동 환산했습니다'
+                                : '✍️ 바를 정(正)자 + 아라비아 숫자 쌍 판독 완료 (중복 합산 차단됨)'}
                             </span>
-                            만 발췌됨
-                          </span>
-                          {detected.length > selectedCourses.length && (
+                            {activeGroup.ocrPatternNote && (
+                              <span className="text-[10px] font-bold text-amber-800">
+                                {activeGroup.ocrPatternNote}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        {isSparseMapped && (
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span
+                              data-testid="badge-sparse-row-mapped"
+                              className="text-xs font-black text-emerald-950"
+                            >
+                              🪄 변칙 줄 자동 매칭: 용지 [{detected.join('·')}줄] ➔ 시합{' '}
+                              <span className="text-emerald-700 underline">
+                                [{selectedCourses.join('·')}코스 ({selectedCourses.length * 9}홀)]
+                              </span>
+                            </span>
                             <button
                               type="button"
-                              data-testid="btn-apply-all-detected-courses"
+                              data-testid="btn-toggle-sparse-row-mode"
                               onClick={() => {
-                                const allDet = [...detected];
-                                setSelectedCourses(allDet);
+                                const nextMode =
+                                  activeGroup.rowMappingMode === 'STRICT_LETTER'
+                                    ? 'AUTO_SPARSE'
+                                    : 'STRICT_LETTER';
                                 setGroups((gPrev) =>
-                                  gPrev.map((g) => projectGroupToTargetCourses(g, allDet))
+                                  gPrev.map((g) =>
+                                    g.groupId === activeGroup.groupId
+                                      ? projectGroupToTargetCourses(
+                                          { ...g, rowMappingMode: nextMode },
+                                          selectedCourses
+                                        )
+                                      : g
+                                  )
                                 );
                               }}
                               className="px-2 py-0.5 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-300 text-[10.5px] font-black text-emerald-900 cursor-pointer shrink-0"
                             >
-                              전체 {detected.length}개({detected.length * 9}홀) 모두 적용
+                              {activeGroup.rowMappingMode === 'STRICT_LETTER'
+                                ? '🪄 1·2번째 줄 자동 매칭'
+                                : '인쇄 줄 알파벳 그대로 보기'}
                             </button>
-                          )}
-                        </div>
+                          </div>
+                        )}
+
+                        {!isSparseMapped && hasExtraCourses && (
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-xs font-black text-emerald-950">
+                              🎯 카드 내 {detected.length}개 코스({detected.join('·')}) 중 시합 지정{' '}
+                              <span className="text-emerald-700 underline">
+                                [{selectedCourses.join('·')}코스 ({selectedCourses.length * 9}홀)]
+                              </span>
+                              만 발췌됨
+                            </span>
+                            {detected.length > selectedCourses.length && (
+                              <button
+                                type="button"
+                                data-testid="btn-apply-all-detected-courses"
+                                onClick={() => {
+                                  const allDet = [...detected];
+                                  setSelectedCourses(allDet);
+                                  setGroups((gPrev) =>
+                                    gPrev.map((g) => projectGroupToTargetCourses(g, allDet))
+                                  );
+                                }}
+                                className="px-2 py-0.5 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-300 text-[10.5px] font-black text-emerald-900 cursor-pointer shrink-0"
+                              >
+                                전체 {detected.length}개({detected.length * 9}홀) 모두 적용
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        {!isSparseMapped && detected.length > 1 && (
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-[10.5px] font-bold text-stone-600">판독된 코스 선택 전환:</span>
                           {detected.map((code, idx) => {
@@ -2825,6 +2777,7 @@ export function ClubQuickScoringModal({
                             );
                           })}
                         </div>
+                        )}
                       </div>
                     );
                   })()}
@@ -3598,11 +3551,18 @@ export function ClubQuickScoringModal({
                     const nextVal = Math.max(1, Math.min(12, prevVal + delta));
                     const nextScores = { ...(p.scores || {}), [selectedHole]: nextVal };
                     const nextSum = Object.values(nextScores).reduce((a, b) => a + (Number(b) || 0), 0);
+                    const det = editingPlayerData.group.detectedCourses || [];
+                    const grpCourses = editingPlayerData.group.courses || [];
+                    const isSparseEdit =
+                      editingPlayerData.group.rowMappingMode !== 'STRICT_LETTER' &&
+                      !grpCourses.every((tc) => det.includes(tc)) &&
+                      det.length === grpCourses.length;
+                    const rawKey = isSparseEdit ? det[courseIdx] || courseLetter : courseLetter;
                     const nextAllCourseScores = p.allCourseScores
                       ? {
                           ...p.allCourseScores,
-                          [courseLetter]: {
-                            ...(p.allCourseScores[courseLetter] || {}),
+                          [rawKey]: {
+                            ...(p.allCourseScores[rawKey] || {}),
                             [holeInCourse]: nextVal,
                           },
                         }
@@ -3973,6 +3933,282 @@ export function ClubQuickScoringModal({
                 className="px-4 py-3 bg-stone-200 text-stone-800 font-black text-xs rounded-xl cursor-pointer"
               >
                 닫기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* SUB-POPUP 0: 📸 스코어카드 사진 판독(카메라·갤러리) / ✏️ 직접 타수 입력 전용 팝업창 */}
+      {/* ===================================================================== */}
+      {inputPopupMode !== null && (
+        <div
+          data-testid="quick-input-method-popup"
+          className="fixed inset-0 z-[102] bg-black/75 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 animate-fadeIn"
+        >
+          <div className="bg-white w-full max-w-lg max-h-[90vh] rounded-3xl shadow-2xl border-2 border-emerald-500 overflow-hidden flex flex-col">
+            {/* Header with [← 이전] and [✕ 닫기] */}
+            <div className="px-4 py-3 bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-800 text-white flex items-center justify-between gap-2 shrink-0">
+              <button
+                type="button"
+                data-testid="btn-back-from-input-popup"
+                onClick={() => setInputPopupMode(null)}
+                className="px-2.5 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-black cursor-pointer shrink-0 transition"
+              >
+                ← 이전
+              </button>
+              <div className="min-w-0 flex-1 text-center">
+                <h4 className="font-black text-sm truncate">
+                  {inputPopupMode === 'PHOTO' ? '📸 스코어카드 사진 판독' : '✏️ 사진 없이 타수 직접 입력'}
+                </h4>
+                <p className="text-[10.5px] font-bold text-emerald-200 truncate">
+                  {courseName || '파크골프장'} · {selectedCourses.join('·')}코스 ({totalHolesCount}홀)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInputPopupMode(null)}
+                aria-label="닫기"
+                className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer shrink-0 transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Popup Body */}
+            <div className="p-4 overflow-y-auto space-y-3.5 overscroll-contain">
+              {inputPopupMode === 'PHOTO' ? (
+                <div className="space-y-3 text-center">
+                  {/* 📷 카메라 직접 촬영 전용 (모바일 후면 카메라 즉시 실행) */}
+                  <input
+                    ref={cameraInputRef}
+                    data-testid="input-quick-scoring-camera"
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={handleFileChange}
+                    className="hidden"
+                  />
+                  {/* 🖼️ 갤러리(앨범) 다중 선택 전용 */}
+                  <input
+                    ref={fileInputRef}
+                    data-testid="input-quick-scoring-gallery"
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={handleFileChange}
+                    className="hidden"
+                  />
+
+                  <div className="bg-emerald-50/80 border-2 border-dashed border-emerald-400 rounded-2xl p-4 space-y-3">
+                    <div className="space-y-1">
+                      <p className="text-sm font-black text-emerald-950">
+                        {isIndividual
+                          ? '스코어카드 사진을 카메라로 찍거나 갤러리에서 선택하세요'
+                          : '조별 스코어카드 사진을 카메라로 찍거나 갤러리에서 선택하세요'}
+                      </p>
+                      <p className="text-[11px] text-emerald-800 font-bold">
+                        AI가 이름 · 홀별 타수 · 총타수를 판독하고 자동 검산합니다 (원본 사진 자동 보관)
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        data-testid="btn-quick-scoring-camera"
+                        onClick={() => cameraInputRef.current?.click()}
+                        className="py-3.5 px-2.5 bg-gradient-to-r from-emerald-700 to-emerald-800 hover:from-emerald-600 hover:to-emerald-700 text-white font-black text-xs sm:text-sm rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition whitespace-nowrap"
+                      >
+                        <Camera className="w-4 h-4 text-amber-300 shrink-0" />
+                        <span>카메라로 촬영</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="btn-quick-scoring-gallery"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="py-3.5 px-2.5 bg-gradient-to-r from-teal-700 to-cyan-800 hover:from-teal-600 hover:to-cyan-700 text-white font-black text-xs sm:text-sm rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition whitespace-nowrap"
+                      >
+                        <ImageIcon className="w-4 h-4 text-amber-300 shrink-0" />
+                        <span>갤러리에서 선택</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {stagedPhotos.length > 0 && (
+                    <div className="space-y-2.5 pt-1 text-left">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-black text-emerald-900">
+                          선택된 스코어카드 사진 ({stagedPhotos.length}장)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setStagedPhotos([])}
+                          className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                        >
+                          전체 비우기
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                        {stagedPhotos.map((pSrc, idx) => (
+                          <div key={idx} className="relative rounded-xl overflow-hidden border-2 border-emerald-400 bg-white aspect-[4/3]">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={pSrc} alt={`${idx + 1}번`} className="w-full h-full object-cover" />
+                            <span className="absolute top-1 left-1 px-1.5 py-0.5 bg-emerald-900/85 text-white text-[10px] font-black rounded">
+                              {idx + 1}장
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setStagedPhotos((prev) => prev.filter((_, i) => i !== idx))}
+                              className="absolute top-1 right-1 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center text-[10px] cursor-pointer"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        data-testid="btn-run-quick-ocr"
+                        disabled={isParsingOcr}
+                        onClick={handleRunOcr}
+                        className="w-full py-3.5 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 hover:to-teal-600 disabled:opacity-50 text-white font-black text-sm rounded-xl shadow-lg cursor-pointer transition flex items-center justify-center gap-2"
+                      >
+                        <Sparkles className="w-4 h-4 text-amber-300" />
+                        <span>
+                          {isParsingOcr
+                            ? ocrProgress
+                              ? `AI 스코어카드 판독 중... (${ocrProgress.done} / ${ocrProgress.total}장 완료)`
+                              : `AI가 ${stagedPhotos.length}장 스코어카드를 판독 · 검산 중...`
+                            : `⚡ ${stagedPhotos.length}장 AI 자동 판독 & 검산 시작`}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+
+                  {ocrNotice && (
+                    <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-xl text-xs font-bold text-amber-950 text-left">
+                      {ocrNotice}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-stone-900">
+                      ⚡ 참가자 이름 &amp; 최종 타수 빠른 추가 (기본 정회원 · 손님만 게스트 체크)
+                    </span>
+                    <span className="text-[11px] font-black text-emerald-700">현재 {totalPlayersCount}명</span>
+                  </div>
+
+                  {/* Quick Club Member Chips */}
+                  {(club?.members || []) && (club?.members || []).length > 0 && (
+                    <div className="space-y-1">
+                      <span className="text-[10px] font-bold text-stone-500">우리 클럽 회원 원터치 선택:</span>
+                      <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                        {(club?.members || []).slice(0, 24).map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => {
+                              setManualName(m.name);
+                              setManualGender(m.gender || 'M');
+                              setManualIsGuest(false);
+                            }}
+                            className="px-2.5 py-1 bg-stone-100 hover:bg-emerald-100 border border-stone-200 rounded-lg text-[11px] font-bold text-stone-800 cursor-pointer"
+                          >
+                            + {m.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-12 gap-1.5 items-center">
+                    <input
+                      type="text"
+                      data-testid="input-quick-manual-name"
+                      value={manualName}
+                      onChange={(e) => setManualName(e.target.value)}
+                      placeholder="성명 (예: 홍길동)"
+                      className="col-span-5 px-2.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-xs font-black text-stone-900"
+                    />
+                    <input
+                      type="number"
+                      data-testid="input-quick-manual-total"
+                      value={manualTotal}
+                      onChange={(e) => setManualTotal(e.target.value)}
+                      placeholder="타수"
+                      className="col-span-3 px-2 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-xs font-black text-center text-emerald-900"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setManualGender((g) => (g === 'M' ? 'F' : 'M'))}
+                      className={`col-span-2 py-2.5 rounded-xl text-xs font-black border cursor-pointer ${
+                        manualGender === 'F'
+                          ? 'bg-pink-50 border-pink-300 text-pink-700'
+                          : 'bg-blue-50 border-blue-300 text-blue-700'
+                      }`}
+                    >
+                      {manualGender === 'F' ? '여' : '남'}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="btn-quick-manual-guest-toggle"
+                      onClick={() => setManualIsGuest((v) => !v)}
+                      className={`col-span-2 py-2.5 rounded-xl text-[11px] font-black border cursor-pointer ${
+                        manualIsGuest
+                          ? 'bg-amber-400 border-amber-500 text-stone-950'
+                          : 'bg-stone-100 border-stone-300 text-stone-500'
+                      }`}
+                    >
+                      {manualIsGuest ? '게스트✓' : '정회원'}
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    data-testid="btn-quick-manual-add"
+                    onClick={() => {
+                      if (!manualName.trim()) return;
+                      ensureManualGroupAndAddPlayer(
+                        manualName,
+                        manualGender,
+                        manualIsGuest,
+                        parseInt(manualTotal, 10) || 60
+                      );
+                      setManualName('');
+                      setManualIsGuest(false);
+                    }}
+                    className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-black text-xs rounded-xl cursor-pointer flex items-center justify-center gap-1"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>명단에 추가</span>
+                  </button>
+
+                  {totalPlayersCount > 0 && (
+                    <button
+                      type="button"
+                      data-testid="btn-manual-popup-go-review"
+                      onClick={() => {
+                        setInputPopupMode(null);
+                        setStep('REVIEW');
+                      }}
+                      className="w-full py-3 bg-amber-400 hover:bg-amber-300 text-stone-950 font-black text-sm rounded-xl shadow-sm cursor-pointer"
+                    >
+                      ② 입력된 {totalPlayersCount}명 검수 &amp; 등수표 보기 ▶
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setInputPopupMode(null)}
+                className="w-full py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-black text-xs rounded-xl cursor-pointer"
+              >
+                ← 이전 (구장 · 코스 설정 화면)
               </button>
             </div>
           </div>

@@ -16,6 +16,8 @@ export interface ParsedScorecardPlayer {
   mathDiff?: number;
 }
 
+export type ScorecardWritingStyle = 'ARABIC' | 'TALLY_AND_ARABIC_PAIR' | 'TALLY_ONLY';
+
 export interface ParsedScorecardGroup {
   groupId: string;
   groupNumber: string;
@@ -24,6 +26,9 @@ export interface ParsedScorecardGroup {
   courses: string[]; // All courses written on this sheet in order, e.g. ["F", "G", "A", "B", "C"]
   holePars?: Record<number, number>;
   courseHolePars?: Record<string, Record<number, number>>;
+  writingStyle?: ScorecardWritingStyle;
+  rawSheetRowLabels?: string[];
+  ocrPatternNote?: string;
   imageUrl?: string;
   players: ParsedScorecardPlayer[];
 }
@@ -69,8 +74,22 @@ const OCR_SYSTEM_PROMPT = `당신은 대한민국 (사)대한파크골프협회 
    - 예: 종이 한 장에 F, G, A, B, C 5개 코스를 쳤다면 ["F", "G", "A", "B", "C"]로 반환!
    - 예: 종이 한 장에 C코스 1개만 적혀 있다면 ["C"]로 반환!
    - 만약 종이에 코스 알파벳 표시가 전혀 없고 숫자 줄만 여러 줄 적혀 있다면 순서대로 ["ROW1", "ROW2", ...]로 반환하세요.
-5. courseHolePars: 종이 카드 상단에 코스별 홀 기준 파(PAR 3/4/5)가 인쇄되어 보이면 { "F": [4,3,3,4,5,3,4,3,4], "G": [...] } 형태로 추출 (안 보이면 생략)
-6. players: 선수별 데이터 목록 (최대 4~6인, 빈 줄 제외)
+5. [한국 파크골프 4줄(A/B/C/D) 종이카드 특수 판독 규칙 — 매우 중요!]:
+   - 표준 4줄(a/b/c/d 또는 A/B/C/D) 카드에서는 조마다 18홀(2개 코스)만 치고도 편한 줄에만 골라 적습니다 (예: A·C줄만 기입, B·D줄만 기입, C·D줄만 기입 등).
+   - **빈 줄 완전 제외**: 숫자나 정(正)자 획이 전혀 없는 빈 줄(공란)은 절대 courses에 넣지 마세요. 실제로 기록이 있는 줄의 인쇄 알파벳만 담으세요 (예: A와 C만 적혔으면 ["A", "C"], B와 D만 적혔으면 ["B", "D"]).
+   - **바를 정(正)자(Tally) + 아라비아 숫자 쌍(Pair) 판독 (이중 합산 절대 금지!)**:
+     * 한 선수 블록에서 윗줄(A, C 등)에는 바를 정(正)자 정자획(一=1, 丁/ㅜ=2, 干/下/3획=3, 4획=4, 正=5, 正+一=6, 正+丁=7)을 긋고, 바로 아래 짝줄(B, D 등)에 해당 홀의 최종 타수(아라비아 숫자 2, 3, 4, 5...)를 적는 경우가 매우 많습니다! (반대로 윗줄 숫자, 아랫줄 바를 정자일 수도 있음)
+     * 두 줄(예: A줄 정자획 + B줄 숫자, C줄 정자획 + D줄 숫자)이 서로 같은 라운드를 뜻하는 쌍(Pair)이면 **절대 4개 코스(36홀)로 쪼개서 반환하지 마세요!**
+     * 이 경우 **아라비아 숫자가 적힌 줄(["B", "D"] 또는 ["A", "C"])만 대표 코스로 선택**해 2개 코스(18홀)로 출력하세요.
+     * 만약 아라비아 숫자 칸이 흐리거나 비어 있는데 짝이 되는 바를 정(正)자 칸에 획이 보이면, 바를 정자 획수(1~7)로 환산해 해당 아라비아 숫자 타수를 자동 보완하세요!
+     * 만약 아라비아 숫자는 전혀 없고 바를 정(正)자만 단독으로 적혀 있다면, 바를 정자 획수를 아라비아 숫자(1~7)로 변환해 courseScores를 채우세요.
+6. writingStyle: 아래 3가지 중 하나로 반드시 표기
+   - "TALLY_AND_ARABIC_PAIR": 바를 정(正)자 + 아라비아 숫자 쌍으로 적힌 경우
+   - "TALLY_ONLY": 아라비아 숫자 없이 바를 정(正)자만 단독으로 적힌 경우
+   - "ARABIC": 일반 아라비아 숫자만 적힌 경우
+7. ocrPatternNote: 판독 특이사항 한 줄 요약 (예: "A·C줄 바를 정자 + B·D줄 아라비아 숫자 쌍 판독", "A·C줄에만 18홀 기록됨" 등. 일반 카드는 생략 가능)
+8. courseHolePars: 종이 카드 상단에 코스별 홀 기준 파(PAR 3/4/5)가 인쇄되어 보이면 { "F": [4,3,3,4,5,3,4,3,4], "G": [...] } 형태로 추출 (안 보이면 생략)
+9. players: 선수별 데이터 목록 (최대 4~6인, 빈 줄 제외)
    - name: 선수 성명
    - courseScores: 코스 기호별 1~9번 홀 타수 배열(길이 9 숫자 배열 권장, 또는 {"1":3,...} 객체).
      예: { "F": [3, 4, 3, 3, 4, 3, 4, 3, 3], "G": [4, 3, 4, 3, 3, 4, 3, 3, 4], "A": [...] }
@@ -82,15 +101,17 @@ const OCR_SYSTEM_PROMPT = `당신은 대한민국 (사)대한파크골프협회 
   "groupNumber": "1조",
   "courseName": "구미파크골프장",
   "date": "2026-12-04",
-  "courses": ["F", "G", "A", "B", "C"],
+  "courses": ["B", "D"],
+  "writingStyle": "TALLY_AND_ARABIC_PAIR",
+  "ocrPatternNote": "A·C 바를 정자 + B·D 아라비아 숫자 쌍 판독",
   "players": [
     {
       "name": "선수명",
       "courseScores": {
-        "F": [3, 4, 3, 3, 4, 3, 4, 3, 3],
-        "G": [4, 3, 4, 3, 3, 4, 3, 3, 4]
+        "B": [3, 4, 3, 3, 4, 3, 4, 3, 3],
+        "D": [4, 3, 4, 3, 3, 4, 3, 3, 4]
       },
-      "courseTotals": { "F": 30, "G": 31 },
+      "courseTotals": { "B": 30, "D": 31 },
       "reportedTotal": 61
     }
   ]
@@ -202,7 +223,7 @@ export async function POST(req: Request) {
 
     const courseHintText =
       Array.isArray(targetCourses) && targetCourses.length > 0
-        ? `\n[참고 - 구장: ${courseNameHint || '미지정'}, 시합 채점 대상 코스: ${targetCourses.join(', ')}코스. 단, 카드에 적힌 다른 추가 코스(예: A, B, C 등)도 누락하지 말고 기록된 모든 코스를 각각 분리해서 전부 추출하세요!]`
+        ? `\n[참고 - 구장: ${courseNameHint || '미지정'}, 시합 채점 대상: ${targetCourses.join(', ')}코스(${targetCourses.length}개 · ${targetCourses.length * 9}홀). 4줄(A/B/C/D) 양식에서 빈 줄은 제외하고, 바를 정(正)자+숫자 쌍(Pair)이면 숫자 줄만 대표 코스로 취해 ${targetCourses.length}개 코스만 추출하세요. 단, F·G·A·B·C처럼 실제로 서로 다른 숫자 코스를 3~5개 친 경우는 모두 분리 추출하세요!]`
         : '';
 
     const promptText = `이 종이 스코어카드를 판독하여 조 번호, 구장명, 기록된 모든 코스 기호(A~I), 선수별 각 코스의 1~9홀 타수(courseScores)와 코스별 소계(courseTotals), 총타수를 정확히 추출해 주세요.${memberHintText}${courseHintText}`;
@@ -370,6 +391,39 @@ export async function POST(req: Request) {
                 });
               }
 
+              // Drop completely empty course rows (e.g., unused blank rows on a 4-row A/B/C/D sheet)
+              const populatedCourses = normalizedCourses.filter((code) =>
+                players.some(
+                  (pl) =>
+                    (pl.courseScores?.[code] && Object.keys(pl.courseScores[code]).length > 0) ||
+                    (pl.courseTotals?.[code] || 0) > 0
+                )
+              );
+              const effectiveCourses =
+                populatedCourses.length > 0 ? populatedCourses : normalizedCourses;
+
+              const finalPlayers: ParsedScorecardPlayer[] =
+                effectiveCourses.length !== normalizedCourses.length
+                  ? players.map((pl) => {
+                      const nextSeq: Record<number, number> = {};
+                      effectiveCourses.forEach((code, ci) => {
+                        const cMap = pl.courseScores?.[code] || {};
+                        for (let h = 1; h <= 9; h++) {
+                          if (cMap[h] > 0) {
+                            nextSeq[ci * 9 + h] = cMap[h];
+                          }
+                        }
+                      });
+                      return { ...pl, scores: nextSeq };
+                    })
+                  : players;
+
+              const rawStyle = String(parsed.writingStyle || '').trim().toUpperCase();
+              const writingStyle: ScorecardWritingStyle | undefined =
+                rawStyle === 'TALLY_AND_ARABIC_PAIR' || rawStyle === 'TALLY_ONLY' || rawStyle === 'ARABIC'
+                  ? (rawStyle as ScorecardWritingStyle)
+                  : undefined;
+
               const rawGroupLabel = String(parsed.groupNumber || defaultGroupNum).trim();
               const numGroupMatch = rawGroupLabel.match(/(\d+)\s*조/);
               const cleanGroupLabel = numGroupMatch ? `${numGroupMatch[1]}조` : rawGroupLabel || defaultGroupNum;
@@ -381,11 +435,14 @@ export async function POST(req: Request) {
                   groupNumber: cleanGroupLabel,
                   courseName: parsed.courseName || '파크골프장',
                   date: parsed.date || new Date().toISOString().split('T')[0],
-                  courses: normalizedCourses,
+                  courses: effectiveCourses,
                   holePars: Object.keys(holePars).length > 0 ? holePars : undefined,
                   courseHolePars: Object.keys(courseHolePars).length > 0 ? courseHolePars : undefined,
+                  writingStyle,
+                  rawSheetRowLabels: [...effectiveCourses],
+                  ocrPatternNote: parsed.ocrPatternNote ? String(parsed.ocrPatternNote).trim() : undefined,
                   imageUrl: imgData,
-                  players,
+                  players: finalPlayers,
                 },
               };
             }
