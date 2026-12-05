@@ -49,6 +49,8 @@ import { ClubEventRoom, ClubGroup, ClubPlayer, ParkGolfClub, ClubMember, ClubChr
 import { Course } from '@/types/parkon';
 import { ClubStorage } from '@/lib/clubStorage';
 import { ClubQuickScoringModal } from '@/components/ClubQuickScoringModal';
+import { TournamentTieRuleAccordion } from '@/components/BackCountRuleAndModals';
+import { DEFAULT_TIE_RULE, TournamentTieRule } from '@/lib/backCountEngine';
 import { ClubChronicleManageModal } from '@/components/ClubChronicleManageModal';
 import { ClubMagazineTimelineModal } from '@/components/ClubMagazineTimelineModal';
 import { CompanionStorage, Companionship, CompanionLightningRound } from '@/lib/companionStorage';
@@ -293,6 +295,8 @@ export default function ClubGatheringHomePage() {
   const [tournamentWizardStep, setTournamentWizardStep] = useState<1 | 2 | 3>(1);
   const [selectedGroupingMethod, setSelectedGroupingMethod] = useState<'RANDOM' | 'BALANCED_GENDER' | 'BALANCED_TIER'>('RANDOM');
   const [showAdvancedRules, setShowAdvancedRules] = useState<boolean>(false);
+  const [tieRule, setTieRule] = useState<TournamentTieRule>({ ...DEFAULT_TIE_RULE });
+  const [editTieRule, setEditTieRule] = useState<TournamentTieRule>({ ...DEFAULT_TIE_RULE });
 
   // 새 대회 폼 상태
   const [tournamentClubId, setTournamentClubId] = useState<string>('');
@@ -808,6 +812,7 @@ export default function ClubGatheringHomePage() {
       bankAccount: bankAccount.trim(),
       gameMode,
       gameRuleNotes: gameRuleNotes.trim(),
+      tieRule,
       groupingMethod: selectedGroupingMethod,
     });
 
@@ -1774,6 +1779,7 @@ ${shareUrl}`;
     setEditBankAccount(room.bankAccount || '');
     setEditGameMode(room.gameMode || 'STROKE');
     setEditGameRuleNotes(room.gameRuleNotes || '');
+    setEditTieRule(room.tieRule ? { ...DEFAULT_TIE_RULE, ...room.tieRule } : { ...DEFAULT_TIE_RULE });
   };
 
   // 모임 방 정보 수정 저장
@@ -1789,6 +1795,7 @@ ${shareUrl}`;
       bankAccount: editBankAccount.trim(),
       gameMode: editGameMode,
       gameRuleNotes: editGameRuleNotes.trim(),
+      tieRule: editTieRule,
     });
     if (updated) {
       refreshAllData();
@@ -8119,6 +8126,13 @@ ${shareUrl}`;
                     );
                   })}
                 </div>
+
+                {/* 대한파크골프협회 및 클럽 표준 백카운트 기본 안내 + [예외 규정 설정 ▾] 접이식 탭 */}
+                {gameMode === 'STROKE' && (
+                  <div className="pt-2">
+                    <TournamentTieRuleAccordion value={tieRule} onChange={setTieRule} />
+                  </div>
+                )}
               </div>
 
               {/* Step 1 하단 이동 버튼 (터치 영역 min-height 54px 및 여백 14px) */}
@@ -9734,6 +9748,10 @@ ${shareUrl}`;
                   <option value="STABLEFORD">{isJapanese ? '🎖️ ステーブルフォード (ホール別勝点制)' : '🎖️ 스테이블포드 (홀별 승점제)'}</option>
                 </select>
               </div>
+
+              {editGameMode === 'STROKE' && (
+                <TournamentTieRuleAccordion value={editTieRule} onChange={setEditTieRule} compact />
+              )}
 
               <div className="space-y-1">
                 <label className="font-bold text-stone-700">{isJapanese ? '大会ローカルルール・特別表彰 告知' : '대회 로컬 룰 & 특별 시상 공시'}</label>

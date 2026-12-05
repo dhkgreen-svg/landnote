@@ -1,3 +1,13 @@
+import {
+  DEFAULT_TIE_RULE,
+  PlayoffMethod,
+  PlayoffResolution,
+  TournamentTieRule,
+} from '@/lib/backCountEngine';
+
+export type { TournamentTieRule, PlayoffResolution, PlayoffMethod };
+export { DEFAULT_TIE_RULE };
+
 export type ScorePrivacyLevel = 'PUBLIC' | 'TOTAL_ONLY' | 'PRIVATE';
 
 export interface ClubAccountingEntry {
@@ -30,6 +40,9 @@ export interface ClubPlayer {
   netScore?: number; // [NEW] 핸디캡 적용 네트 스코어 (totalStrokes - handicap)
   waitNumber?: number; // [NEW] 정원 초과 시 대기 번호 (예: 1, 2)
   phone?: string; // [NEW] 동명이인 식별 및 연락용 번호
+  birthDate?: string; // [NEW] 생년월일 (예: '1958-03-15') — 동타 시 연장자 우선 판정용
+  playOrder?: Array<string | number | { course: string; hole: number }>; // [NEW] 샷건 동시 출발 시 플레이 순서
+  playedStrokes?: number[]; // [NEW] 샷건 플레이 순서 타수 배열
   scorePrivacy?: ScorePrivacyLevel; // [NEW] 점수 프라이버시 ('PUBLIC' | 'TOTAL_ONLY' | 'PRIVATE')
   isOfflineMember?: boolean; // [NEW] 오프라인(수기) 회원 여부
 }
@@ -74,6 +87,8 @@ export interface ClubEventRoom {
   gameRuleNotes?: string; // [NEW] 대회 요강 및 로컬 룰 공시 (예: 'OB 시 2벌타 특설티, 컨시드 1클럽 샤프트')
   nearPinHole?: number; // [NEW] 니어핀 지정 홀 번호 (선택)
   longestHole?: number; // [NEW] 롱기스트 지정 홀 번호 (선택)
+  tieRule?: TournamentTieRule; // [NEW] 대한파크골프협회 및 클럽 표준 백카운트 & 예외 규정
+  playoffResolution?: PlayoffResolution | null; // [NEW] 1위 동타 연장전(서든데스/니어핀) 수동 확정 결과
   awardConfig?: AwardRuleConfig; // [NEW] 시상 룰 및 행운상 추첨 커스텀 설정
   // 🔒 [NEW] 신페리오 공정성 SHA-256 암호학적 봉인 필드
   hiddenHolesHash?: string; // 사전에 공시되는 위변조 방지 SHA-256 해시값 (예: 'e3b0c442...')
@@ -143,6 +158,7 @@ export interface ClubMember {
   isOfflineMember?: boolean; // [NEW] 오프라인(수기) 등록 회원 여부
   rosterStatus?: 'PROVISIONAL' | 'CONFIRMED'; // [NEW] 가등록(전화번호 미입력) vs 최종 확정(전화번호 등록 완료)
   gender?: 'M' | 'F'; // [NEW] 남/여 구분
+  birthDate?: string; // [NEW] 생년월일 (예: '1958-03-15') — 연장자 우선 판정용
 }
 
 // 🔐 탈퇴 회원 비밀 보관소 (영구 보존 & 복귀 시 원상 회복)
@@ -196,6 +212,8 @@ export interface ClubChronicleTournament {
   quickScoreSettings?: {
     divisionMode?: 'ALL' | 'GENDER';
     useBackcount?: boolean;
+    tieRule?: TournamentTieRule;
+    playoffResolution?: PlayoffResolution | null;
     excludeGuestsFromAwards?: boolean;
     graceWinnerName?: string;
     selectedCourses?: string[];
@@ -296,6 +314,8 @@ export interface ClubLeaderboardTeam {
 
 export interface ClubLeaderboardIndividual {
   rank: number;
+  displayRank?: string; // 공동 순위 시 'T1', 'T2', 단독 시 '1', '2'
+  displayRankLabel?: string; // 한국어 라벨 'T1', '1위' 등
   playerId: string;
   playerName: string;
   groupNumber: number;
@@ -306,7 +326,20 @@ export interface ClubLeaderboardIndividual {
   handicap?: number; // [NEW] 신페리오 핸디캡
   netScore?: number; // [NEW] 핸디캡 적용 네트 스코어
   backCountScore?: number; // [NEW] 파크골프 공식 후반 9홀(10~18홀) 합산 타수
-  tieBreakerReason?: string; // [NEW] 파크골프 공식 동타 판정 근거 (예: 백카운트 24타 우선 등)
+  tieBreakReason?: string; // [NEW] 표준 백카운트 판정 사유 배지 (예: 'D코스 27타 우세', 'B-8번홀 우세', '연장자 우세')
+  tieBreakerReason?: string; // [하위 호환] 동타 판정 근거
+  hasScoreTie?: boolean; // 동일 총타수 동타 그룹 여부
+  isCoRanked?: boolean; // 최종 공동 순위(T1, T2 등) 여부
+  isFirstPlaceTieGroup?: boolean; // 1위(최저타) 동타 그룹 소속 여부
+  isPlayoffWinner?: boolean; // 1위 연장전(서든데스/니어핀) 수동 확정 우승자 여부
+  decidingCourse?: string;
+  decidingHole?: number;
+  courses?: string[];
+  courseSums?: Record<string, number>;
+  fixedCourseHoles?: Record<string, number[]>;
+  back6Sum?: number;
+  back3Sum?: number;
+  birthDate?: string;
   scorePrivacy?: ScorePrivacyLevel; // [NEW] 개인 점수 공개 범위
 }
 

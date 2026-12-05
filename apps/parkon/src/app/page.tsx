@@ -170,6 +170,7 @@ export default function HomePage() {
   // 🎯 [대표님 지시] 개별 스코어보드 클릭 시 2트랙 구분 (① 실시간 입력하기 vs ② 이미지 입력하기)
   const [individualScoreboardTarget, setIndividualScoreboardTarget] = useState<{ courseId: string; courseName: string } | null>(null);
   const [individualImageModalCourse, setIndividualImageModalCourse] = useState<string | null>(null);
+  const [showOpenTournamentScoringModal, setShowOpenTournamentScoringModal] = useState<boolean>(false);
 
   // 스마트폰 뒤로가기 시 홈 화면 인라인 팝업들을 순서대로 닫기
   useBackHandler(Boolean(individualScoreboardTarget), () => setIndividualScoreboardTarget(null));
@@ -1666,6 +1667,56 @@ export default function HomePage() {
           </div>
         </Link>
       </section>
+
+      {/* 4-0. 대문 직행 탭: 이미지로 시합 성적 · 등수 바로 정리 (클럽 개설 없이 다중 조 성적표 산출) */}
+      <button
+        type="button"
+        data-testid="btn-home-open-tournament-scoring"
+        onClick={() => setShowOpenTournamentScoringModal(true)}
+        className="w-full bg-gradient-to-r from-indigo-950 via-indigo-900 to-slate-900 text-white rounded-2xl p-3 shadow-md border-2 border-amber-400/85 hover:border-amber-300 transition active:scale-[0.99] cursor-pointer flex items-center justify-between gap-3 group text-left"
+        title={
+          isJapanese
+            ? '画像で大会成績・順位を自動集計'
+            : isEnglish
+            ? 'Tournament Score & Rank Calculator via Photo'
+            : '이미지로 시합 성적 · 등수 바로 정리'
+        }
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="relative w-12 h-12 rounded-xl overflow-hidden shadow-xs border-2 border-amber-300 shrink-0 bg-gradient-to-br from-amber-300 via-amber-400 to-yellow-500 flex flex-col items-center justify-center group-hover:scale-105 transition-transform">
+            <span className="text-lg leading-none">📸</span>
+            <span className="text-[9px] font-black text-stone-950 mt-0.5 leading-none">1위~N위</span>
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[9.5px] font-black bg-amber-400 text-stone-950 px-2 py-0.5 rounded shadow-2xs tracking-tight">
+                {isJapanese ? '幹事・コンペ必須' : isEnglish ? 'Instant Leaderboard' : '클럽·모임 시합 필수'}
+              </span>
+              <span className="text-[9.5px] font-bold text-amber-200 truncate">
+                {isJapanese ? 'クラブ開設不要' : isEnglish ? 'No Setup Needed' : '개설 없이 바로'}
+              </span>
+            </div>
+            <div className="text-[12.5px] sm:text-[13.5px] font-black text-white tracking-tight truncate mt-0.5">
+              {isJapanese
+                ? '画像で大会成績・順位を自動整理'
+                : isEnglish
+                ? 'Rank Tournament Scores by Photo'
+                : '이미지로 시합 성적 · 등수 정리'}
+            </div>
+            <div className="text-[10px] font-bold text-indigo-200 truncate">
+              {isJapanese
+                ? '複数組のスコアカード撮影 ➔ バックカウント順位表完成'
+                : isEnglish
+                ? 'Multi-group scorecard OCR ➔ Backcount standings'
+                : '여러 조 스코어카드 촬영 ➔ 백카운트 등수표 10초 완성'}
+            </div>
+          </div>
+        </div>
+        <span className="flex items-center gap-1 shrink-0 bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400 text-stone-950 px-3 py-1.5 rounded-xl text-[11px] font-black border border-yellow-200 shadow-md whitespace-nowrap">
+          <span>{isJapanese ? '順位計算' : isEnglish ? 'Rank' : '등수 계산'}</span>
+          <span className="text-[11px] font-black">▶</span>
+        </span>
+      </button>
 
       {/* 4-1. 배너 1: 천기성 사주 오늘의 무료 사주 보러 가기 제휴 배너 */}
       <a
@@ -4665,6 +4716,19 @@ export default function HomePage() {
           </div>
         </div>
       )}
+
+      {/* 🏆 대문 직행 탭: 이미지로 시합 성적 · 등수 바로 정리 전용 모달 (클럽 개설 없이 다중 조 성적 산출) */}
+      <ClubQuickScoringModal
+        isOpen={showOpenTournamentScoringModal}
+        mode="OPEN_TOURNAMENT"
+        defaultCourseName={homeCourse ? `${homeCourse.name.replace(/파크골프장$/, '')}파크골프장` : undefined}
+        onClose={() => setShowOpenTournamentScoringModal(false)}
+        onShowToast={(msg) => {
+          setShareToastMessage(msg);
+          setShowShareToast(true);
+          setTimeout(() => setShowShareToast(false), 3500);
+        }}
+      />
 
       {/* 📸 통합 개인 종이 스코어카드 사진 판독 · 공식 스코어보드(1080×1440) & 연대기 자동 등록 모달 */}
       <ClubQuickScoringModal

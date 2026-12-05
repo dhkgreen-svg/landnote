@@ -116,8 +116,10 @@ export const CourseSearchModal: React.FC<CourseSearchModalProps> = ({
     return courses.filter((c) => {
       const q = trimmedQ.toLowerCase();
       const noSpaceQ = q.replace(/\s+/g, '');
+      const strippedQ = noSpaceQ.replace(/파크골프장|파크골프|구장/g, '');
       const name = (c.name || '').toLowerCase();
       const noSpaceName = name.replace(/\s+/g, '');
+      const strippedName = noSpaceName.replace(/파크골프장|파크골프|구장/g, '');
       const reg = (c.region || '').toLowerCase();
       const addr = (c.address || '').toLowerCase();
       const isYanghoQuery =
@@ -127,9 +129,12 @@ export const CourseSearchModal: React.FC<CourseSearchModalProps> = ({
       return (
         name.includes(q) ||
         noSpaceName.includes(noSpaceQ) ||
+        (strippedQ.length >= 2 && strippedName.includes(strippedQ)) ||
         reg.includes(q) ||
+        (strippedQ.length >= 2 && reg.includes(strippedQ)) ||
         addr.includes(q) ||
         matchesCourseAliases(c.aliases, q) ||
+        (strippedQ.length >= 2 && matchesCourseAliases(c.aliases, strippedQ)) ||
         (isYanghoQuery && isYanghoCourse)
       );
     });

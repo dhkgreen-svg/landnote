@@ -39,6 +39,19 @@ import {
   generateOfficialGroupScoreboardImage,
   getStandardHolePar,
 } from '@/components/OfficialGroupScoreboard';
+import {
+  DEFAULT_TIE_RULE,
+  PlayoffResolution,
+  TournamentTieRule,
+  sortLeaderboardWithBackCount,
+} from '@/lib/backCountEngine';
+import {
+  FirstPlacePlayoffModal,
+  FirstPlaceTieBanner,
+  TieBreakDetailModal,
+  TieComparisonCandidate,
+  TournamentTieRuleAccordion,
+} from '@/components/BackCountRuleAndModals';
 
 export interface QuickScorePlayer {
   id: string;
@@ -52,6 +65,7 @@ export interface QuickScorePlayer {
   rawPaperReportedTotal?: number; // original total written on paper across all played courses
   reportedTotal: number;
   useDirectTotal?: boolean;
+  birthDate?: string;
 }
 
 export interface QuickScoreGroup {
@@ -74,18 +88,31 @@ interface RankedStrokeRow {
   player: QuickScorePlayer;
   totalStrokes: number;
   parDiff: number;
-  backCourseScore: number; // 후반 코스(마지막 9홀) 합계 — 백카운트 동타 판정용
-  lastHoleScores: number[]; // 마지막 홀부터 역순 타수 — 정밀 백카운트용
-  officialRank: number | null; // null이면 게스트 번외
+  backCourseScore: number;
+  lastHoleScores: number[];
+  officialRank: number | null;
+  displayRank: string;
   displayRankLabel: string;
-  isGraceWinner?: boolean; // 독식 방지(직전 우승자 시상 유예)
+  hasScoreTie?: boolean;
+  isCoRanked?: boolean;
+  isFirstPlaceTieGroup?: boolean;
+  isPlayoffWinner?: boolean;
+  tieBreakReason?: string;
+  decidingCourse?: string;
+  decidingHole?: number;
+  courses: string[];
+  courseSums: Record<string, number>;
+  fixedCourseHoles: Record<string, number[]>;
+  back6Sum: number;
+  back3Sum: number;
+  isGraceWinner?: boolean;
   prizeLabel?: string;
   groupImageUrl?: string;
 }
 
 interface ClubQuickScoringModalProps {
   isOpen: boolean;
-  mode?: 'CLUB' | 'INDIVIDUAL';
+  mode?: 'CLUB' | 'INDIVIDUAL' | 'OPEN_TOURNAMENT';
   club?: ParkGolfClub | null;
   defaultCourseName?: string;
   initialChronicle?: ClubChronicleTournament | null;
@@ -93,6 +120,45 @@ interface ClubQuickScoringModalProps {
   onClubUpdated?: (updatedClub: ParkGolfClub) => void;
   onPersonalRoundSaved?: (round: RoundSession) => void;
   onShowToast?: (msg: string) => void;
+}
+
+const OPEN_TOURNAMENTS_STORAGE_KEY = 'parkon_open_tournaments_v1';
+
+function loadOpenTournamentRecords(): ClubChronicleTournament[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(OPEN_TOURNAMENTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function upsertOpenTournamentRecord(rec: ClubChronicleTournament): ClubChronicleTournament[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const existing = loadOpenTournamentRecords();
+    const filtered = existing.filter((x) => x.id !== rec.id);
+    const next = [rec, ...filtered].slice(0, 20);
+    localStorage.setItem(OPEN_TOURNAMENTS_STORAGE_KEY, JSON.stringify(next));
+    return next;
+  } catch {
+    return [];
+  }
+}
+
+function deleteOpenTournamentRecord(id: string): ClubChronicleTournament[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const existing = loadOpenTournamentRecords();
+    const next = existing.filter((x) => x.id !== id);
+    localStorage.setItem(OPEN_TOURNAMENTS_STORAGE_KEY, JSON.stringify(next));
+    return next;
+  } catch {
+    return [];
+  }
 }
 
 const COURSE_LETTERS = ['A', 'B', 'C', 'D'];
@@ -137,7 +203,7 @@ function findBestMatchedCourse(
     const cCore = stripFacilitySuffix(c.name);
     if (!cCore || cCore.length < 2) continue;
     const regTokens = (c.region || '')
-      .replace(/특별자치시|특별자치도|광역시|특별시|[시군구도]/g, ' ')
+      .replace(/(특별자치시|특별자치도|광역시|특별시|[시군구도])(?=\s|$)/g, ' ')
       .split(/\s+/)
       .map((t) => t.trim().toLowerCase())
       .filter((t) => t.length >= 2);
@@ -651,8 +717,14 @@ export function ClubQuickScoringModal({
   onPersonalRoundSaved,
   onShowToast,
 }: ClubQuickScoringModalProps) {
-  const isIndividual = mode === 'INDIVIDUAL' || !club;
-  const [rankingSubView, setRankingSubView] = useState<'GROUPS' | 'OVERALL'>('GROUPS');
+  const isOpenTournament = mode === 'OPEN_TOURNAMENT';
+  const isIndividual = mode === 'INDIVIDUAL' || (!club && !isOpenTournament);
+  const [rankingSubView, setRankingSubView] = useState<'GROUPS' | 'OVERALL'>(
+    mode === 'OPEN_TOURNAMENT' ? 'OVERALL' : 'GROUPS'
+  );
+  const [openTournamentHistory, setOpenTournamentHistory] = useState<ClubChronicleTournament[]>([]);
+  const [myJoinedClubs, setMyJoinedClubs] = useState<ParkGolfClub[]>([]);
+  const [targetSyncClubId, setTargetSyncClubId] = useState<string>('');
   const [cardPreviewTitle, setCardPreviewTitle] = useState<string>('🏆 공식 스코어보드 (1080×1440)');
   const [step, setStep] = useState<'INPUT' | 'REVIEW' | 'RANKING'>('INPUT');
   const [inputMode, setInputMode] = useState<'PHOTO' | 'MANUAL'>('PHOTO');
@@ -687,9 +759,20 @@ export function ClubQuickScoringModal({
   const [manualIsGuest, setManualIsGuest] = useState<boolean>(false);
   const [manualTotal, setManualTotal] = useState<string>('60');
 
-  // Ranking rules (100% Traditional Stroke Standard)
+  // Ranking rules (100% Traditional Stroke Standard + KPGA 4-Stage TieRule)
   const [divisionMode, setDivisionMode] = useState<'ALL' | 'GENDER'>('ALL');
-  const [useBackcount, setUseBackcount] = useState<boolean>(true);
+  const [tieRule, setTieRule] = useState<TournamentTieRule>({ ...DEFAULT_TIE_RULE });
+  const [playoffResolution, setPlayoffResolution] = useState<PlayoffResolution | null>(null);
+  const [tieDetailTargetScore, setTieDetailTargetScore] = useState<number | null>(null);
+  const [showFirstPlacePlayoffModal, setShowFirstPlacePlayoffModal] = useState<boolean>(false);
+  const useBackcount = !tieRule.disableBackCount;
+  const setUseBackcount = (valOrFn: boolean | ((prev: boolean) => boolean)) => {
+    setTieRule((prev) => {
+      const curUse = !prev.disableBackCount;
+      const nextUse = typeof valOrFn === 'function' ? valOrFn(curUse) : valOrFn;
+      return { ...prev, disableBackCount: !nextUse };
+    });
+  };
   const [excludeGuestsFromAwards, setExcludeGuestsFromAwards] = useState<boolean>(true);
   const [graceWinnerName, setGraceWinnerName] = useState<string>('');
   const [autoRegisterProvisional, setAutoRegisterProvisional] = useState<boolean>(true);
@@ -722,11 +805,22 @@ export function ClubQuickScoringModal({
     }
   }, [step]);
 
-  // Reset cleanly when opened for a club or individual game (or hydrate from existing chronicle for edit/update!)
+  // Reset cleanly when opened for a club, open tournament, or individual game (or hydrate from existing chronicle for edit/update!)
   useEffect(() => {
-    if (isOpen && (isIndividual || club)) {
+    if (isOpen && (isIndividual || isOpenTournament || club)) {
       const loadedCourses = ParkOnStorage.getAllCourses();
       setAllCoursesList(loadedCourses);
+      if (isOpenTournament) {
+        setOpenTournamentHistory(loadOpenTournamentRecords());
+        try {
+          const myIds = new Set(ClubStorage.getMyClubIds());
+          const joined = ClubStorage.getAllClubs().filter((c) => myIds.has(c.id));
+          setMyJoinedClubs(joined);
+          setTargetSyncClubId((prev) => (prev && joined.some((c) => c.id === prev) ? prev : joined[0]?.id || ''));
+        } catch {
+          setMyJoinedClubs([]);
+        }
+      }
       isDeletedRef.current = false;
       setConfirmDeleteChronicle(false);
       setShowCourseSearchPopup(false);
@@ -757,7 +851,15 @@ export function ClubQuickScoringModal({
               );
         setSelectedCourses(restoredCourses);
         setDivisionMode(initialChronicle.quickScoreSettings?.divisionMode || 'ALL');
-        setUseBackcount(initialChronicle.quickScoreSettings?.useBackcount ?? true);
+        if (initialChronicle.quickScoreSettings?.tieRule) {
+          setTieRule({ ...DEFAULT_TIE_RULE, ...initialChronicle.quickScoreSettings.tieRule });
+        } else {
+          setTieRule({
+            ...DEFAULT_TIE_RULE,
+            disableBackCount: !(initialChronicle.quickScoreSettings?.useBackcount ?? true),
+          });
+        }
+        setPlayoffResolution(initialChronicle.quickScoreSettings?.playoffResolution || null);
         setExcludeGuestsFromAwards(initialChronicle.quickScoreSettings?.excludeGuestsFromAwards ?? true);
         setGraceWinnerName(initialChronicle.quickScoreSettings?.graceWinnerName || '');
 
@@ -805,8 +907,20 @@ export function ClubQuickScoringModal({
         setStep('RANKING');
       } else {
         const m = new Date().getMonth() + 1;
-        setActiveChronicleId(isIndividual ? `photo_round_${Date.now()}` : `quick_stroke_${Date.now()}`);
-        setEventTitle(isIndividual ? `${m}월 사후 사진 라운드 기록` : `${club?.name || '클럽'} ${m}월 스트로크 채점`);
+        setActiveChronicleId(
+          isIndividual
+            ? `photo_round_${Date.now()}`
+            : isOpenTournament
+            ? `open_tourney_${Date.now()}`
+            : `quick_stroke_${Date.now()}`
+        );
+        setEventTitle(
+          isIndividual
+            ? `${m}월 사후 사진 라운드 기록`
+            : isOpenTournament
+            ? `${m}월 파크골프 시합 성적표`
+            : `${club?.name || '클럽'} ${m}월 스트로크 채점`
+        );
         const savedHomeId = ParkOnStorage.getHomeCourseId();
         const savedHomeCourse = savedHomeId ? loadedCourses.find((c) => c.id === savedHomeId) : null;
         const defaultCourse =
@@ -822,7 +936,7 @@ export function ClubQuickScoringModal({
         );
         setSelectedCourseId(matchedInit?.id || '');
         const initFacilityLetters = getFacilityCourseLetters(matchedInit);
-        setRankingSubView('GROUPS');
+        setRankingSubView(isOpenTournament ? 'OVERALL' : 'GROUPS');
         setHeldDate(new Date().toISOString().split('T')[0]);
         setSelectedCourses(initFacilityLetters.slice(0, Math.min(2, initFacilityLetters.length)));
         setStep('INPUT');
@@ -832,14 +946,15 @@ export function ClubQuickScoringModal({
         setAutoSavedAt('');
         setGraceWinnerName('');
         setExcludeGuestsFromAwards(true);
-        setUseBackcount(true);
+        setTieRule({ ...DEFAULT_TIE_RULE });
+        setPlayoffResolution(null);
         setDivisionMode('ALL');
       }
     }
-  }, [isOpen, isIndividual, club?.id, defaultCourseName, initialChronicle?.id]);
+  }, [isOpen, isIndividual, isOpenTournament, club?.id, defaultCourseName, initialChronicle?.id]);
 
   // 3-Layer Mobile Back Navigation (LIFO: sub-popups close first, then main modal)
-  useBackHandler(Boolean(isOpen && (isIndividual || club)), onClose);
+  useBackHandler(Boolean(isOpen && (isIndividual || isOpenTournament || club)), onClose);
   useBackHandler(Boolean(isOpen && editingPlayerCtx), () => setEditingPlayerCtx(null));
   useBackHandler(Boolean(isOpen && zoomedPhotoUrl), () => setZoomedPhotoUrl(null));
   useBackHandler(Boolean(isOpen && generatedCardUrl), () => setGeneratedCardUrl(null));
@@ -897,9 +1012,32 @@ export function ClubQuickScoringModal({
     return seq.reduce((sum, seqH) => sum + getStandardHolePar(seqH, matchedCourseObj, selectedCourses), 0);
   }, [totalHolesCount, matchedCourseObj, selectedCourses]);
 
-  // Compute Traditional Stroke Rankings
+  // Compute Traditional Stroke Rankings via KPGA 4-Stage sortLeaderboardWithBackCount
   const computeRankings = (filterGender?: 'M' | 'F'): RankedStrokeRow[] => {
-    const flat: RankedStrokeRow[] = [];
+    const memberBirthMap = new Map<string, string>();
+    (club?.members || []).forEach((m) => {
+      if (m.name && m.birthDate) {
+        memberBirthMap.set(m.name.replace(/\(본인\)/g, '').trim(), m.birthDate);
+      }
+    });
+
+    interface ScoringEntry {
+      id: string;
+      name: string;
+      totalScore: number;
+      scores: Record<number, number>;
+      courseScores?: Record<string, Record<number, number>>;
+      courseTotals?: Record<string, number>;
+      birthDate?: string;
+      isGuest: boolean;
+      groupId: string;
+      groupNumber: string;
+      groupPar: number;
+      groupImageUrl?: string;
+      rawPlayer: QuickScorePlayer;
+    }
+
+    const inputs: ScoringEntry[] = [];
     groups.forEach((g) => {
       const gCourses = g.courses && g.courses.length > 0 ? g.courses : selectedCourses;
       const gSeq = Array.from({ length: gCourses.length * 9 }, (_, i) => i + 1);
@@ -911,111 +1049,128 @@ export function ClubQuickScoringModal({
         if (!p.name.trim()) return;
         if (filterGender && p.gender !== filterGender) return;
         const tot = getPlayerCalcTotal(p, gCourses);
-        const { backSum, reverseCourseSums, reverseHoles } = getBackNineScore(p, gCourses);
-        flat.push({
+        const projectedCourseScores: Record<string, Record<number, number>> = {};
+        gCourses.forEach((cCode, ci) => {
+          const fromAll = p.allCourseScores?.[cCode];
+          if (fromAll && Object.keys(fromAll).length > 0) {
+            projectedCourseScores[cCode] = fromAll;
+          } else {
+            const hmap: Record<number, number> = {};
+            for (let h = 1; h <= 9; h++) {
+              const sv = Number(p.scores?.[ci * 9 + h]) || 0;
+              if (sv > 0) hmap[h] = sv;
+            }
+            if (Object.keys(hmap).length > 0) projectedCourseScores[cCode] = hmap;
+          }
+        });
+
+        inputs.push({
+          id: p.id,
+          name: p.name,
+          totalScore: tot,
+          scores: p.scores || {},
+          courseScores: Object.keys(projectedCourseScores).length > 0 ? projectedCourseScores : undefined,
+          courseTotals: p.courseTotals,
+          birthDate: p.birthDate || memberBirthMap.get(p.name.trim()),
+          isGuest: p.isGuest,
           groupId: g.groupId,
           groupNumber: g.groupNumber,
-          player: p,
-          totalStrokes: tot,
-          parDiff: tot - gPar,
-          backCourseScore: backSum >= 999 ? 0 : backSum,
-          lastHoleScores: [...reverseCourseSums, ...reverseHoles],
-          officialRank: null,
-          displayRankLabel: '',
+          groupPar: gPar,
           groupImageUrl: g.imageUrl,
+          rawPlayer: p,
         });
       });
     });
 
-    // Traditional Stroke sort: lowest totalStrokes -> reverse course sums (D->C->B->A) -> reverse hole-by-hole (last->1st)
-    flat.sort((a, b) => {
-      if (a.totalStrokes !== b.totalStrokes) return a.totalStrokes - b.totalStrokes;
-      if (useBackcount) {
-        const maxLen = Math.max(a.lastHoleScores.length, b.lastHoleScores.length);
-        for (let i = 0; i < maxLen; i++) {
-          const ha = a.lastHoleScores[i] ?? 999;
-          const hb = b.lastHoleScores[i] ?? 999;
-          if (ha !== hb) return ha - hb;
-        }
-      }
-      // Official members slightly ahead of guests on exact tie
-      if (a.player.isGuest !== b.player.isGuest) return a.player.isGuest ? 1 : -1;
-      return a.player.name.localeCompare(b.player.name, 'ko');
+    const sorted = sortLeaderboardWithBackCount(inputs, {
+      ...tieRule,
+      courseOrder: selectedCourses,
+      preserveCourseOrder: true,
+      excludeGuestsFromAwards,
+      playoffResolution: !filterGender ? playoffResolution : null,
     });
 
     const graceNameTrim = graceWinnerName.trim();
-    let rankCounter = 0;
     let awardSlot = 0;
-    let prevComparableScore: number | null = null;
-    let prevComparableBack: number | null = null;
 
-    flat.forEach((row) => {
-      const isExcludedGuest = excludeGuestsFromAwards && row.player.isGuest;
-      if (isExcludedGuest) {
-        row.officialRank = null;
-        row.displayRankLabel = '번외(게스트)';
-        return;
+    return sorted.map((r) => {
+      let isGraceWinner = false;
+      let prizeLabel: string | undefined;
+
+      if (r.rank !== null) {
+        if (graceNameTrim && r.player.name.trim() === graceNameTrim && r.rank === 1) {
+          isGraceWinner = true;
+          prizeLabel = '명예 메달리스트 (상품 승계)';
+        } else if (r.isCoRanked) {
+          const effRank = graceNameTrim ? r.rank - 1 : r.rank;
+          if (effRank === 1 || (!graceNameTrim && r.rank === 1)) prizeLabel = '🏆 공동우승';
+          else if (r.rank === 2) prizeLabel = '🥈 준우승';
+          else if (r.rank === 3) prizeLabel = '🥉 3위';
+        } else {
+          awardSlot += 1;
+          if (awardSlot === 1) prizeLabel = '🏆 우승';
+          else if (awardSlot === 2) prizeLabel = '🥈 준우승';
+          else if (awardSlot === 3) prizeLabel = '🥉 3위';
+        }
       }
 
-      rankCounter += 1;
-      if (!useBackcount && prevComparableScore === row.totalStrokes) {
-        // Tied rank when backcount is OFF
-        const prevRow = flat.find((r) => r.officialRank !== null && r.totalStrokes === row.totalStrokes);
-        row.officialRank = prevRow?.officialRank || rankCounter;
-      } else {
-        row.officialRank = rankCounter;
-      }
-      prevComparableScore = row.totalStrokes;
-      prevComparableBack = row.backCourseScore;
-
-      row.displayRankLabel = `${row.officialRank}위`;
-
-      // Winner grace rule (독식 방지) + 백카운트 OFF 시 공동 순위 시상 라벨 정합성 보장
-      if (graceNameTrim && row.player.name.trim() === graceNameTrim && row.officialRank === 1) {
-        row.isGraceWinner = true;
-        row.prizeLabel = '명예 메달리스트 (상품 승계)';
-      } else if (!useBackcount) {
-        const effectivePrizeRank = graceNameTrim && flat.some((r) => r.isGraceWinner) ? (row.officialRank || 99) - 1 : (row.officialRank || 99);
-        if (effectivePrizeRank === 1) row.prizeLabel = '🏆 우승';
-        else if (effectivePrizeRank === 2) row.prizeLabel = '🥈 준우승';
-        else if (effectivePrizeRank === 3) row.prizeLabel = '🥉 3위';
-      } else {
-        awardSlot += 1;
-        if (awardSlot === 1) row.prizeLabel = '🏆 우승';
-        else if (awardSlot === 2) row.prizeLabel = '🥈 준우승';
-        else if (awardSlot === 3) row.prizeLabel = '🥉 3위';
-      }
+      return {
+        groupId: r.player.groupId,
+        groupNumber: r.player.groupNumber,
+        player: r.player.rawPlayer,
+        totalStrokes: r.totalScore,
+        parDiff: r.totalScore - r.player.groupPar,
+        backCourseScore: r.lastCourseSum,
+        lastHoleScores: [],
+        officialRank: r.rank,
+        displayRank: r.displayRank,
+        displayRankLabel: r.displayRankLabel,
+        hasScoreTie: r.hasScoreTie,
+        isCoRanked: r.isCoRanked,
+        isFirstPlaceTieGroup: r.isFirstPlaceTieGroup,
+        isPlayoffWinner: r.isPlayoffWinner,
+        tieBreakReason: r.tieBreakReason,
+        decidingCourse: r.decidingCourse,
+        decidingHole: r.decidingHole,
+        courses: r.courses,
+        courseSums: r.courseSums,
+        fixedCourseHoles: r.fixedCourseHoles,
+        back6Sum: r.back6Sum,
+        back3Sum: r.back3Sum,
+        isGraceWinner,
+        prizeLabel,
+        groupImageUrl: r.player.groupImageUrl,
+      };
     });
-
-    // Place official ranked rows first, then excluded guests neatly at the bottom (still showing their actual score!)
-    const officialRows = flat.filter((r) => r.officialRank !== null);
-    const guestRows = flat.filter((r) => r.officialRank === null);
-    return [...officialRows, ...guestRows];
   };
 
   const allRankings = useMemo(() => computeRankings(), [
     groups,
     selectedCourses,
     matchedCourseObj,
-    useBackcount,
+    tieRule,
+    playoffResolution,
     excludeGuestsFromAwards,
     graceWinnerName,
+    club,
   ]);
   const maleRankings = useMemo(() => computeRankings('M'), [
     groups,
     selectedCourses,
     matchedCourseObj,
-    useBackcount,
+    tieRule,
     excludeGuestsFromAwards,
     graceWinnerName,
+    club,
   ]);
   const femaleRankings = useMemo(() => computeRankings('F'), [
     groups,
     selectedCourses,
     matchedCourseObj,
-    useBackcount,
+    tieRule,
     excludeGuestsFromAwards,
     graceWinnerName,
+    club,
   ]);
 
   const unregisteredRegularPlayers = useMemo(() => {
@@ -1104,8 +1259,8 @@ export function ClubQuickScoringModal({
       return;
     }
 
-    if (!club) return;
-    const cid = activeChronicleId || `quick_stroke_${Date.now()}`;
+    if (!club && !isOpenTournament) return;
+    const cid = activeChronicleId || (isOpenTournament ? `open_tourney_${Date.now()}` : `quick_stroke_${Date.now()}`);
     if (!activeChronicleId) setActiveChronicleId(cid);
 
     const officialTop = allRankings.filter((r) => r.officialRank !== null && !r.isGraceWinner);
@@ -1143,11 +1298,11 @@ export function ClubQuickScoringModal({
 
     const chronicle: ClubChronicleTournament = {
       id: cid,
-      clubId: club.id,
-      clubName: (club?.name || '나의 라운드'),
+      clubId: club?.id || 'open_tournament',
+      clubName: club?.name || '시합 성적 정리',
       title: eventTitle || `${club?.name || '파키'} 스트로크 시합`,
       heldAt: heldDate,
-      courseId: club?.homeCourseId || 'course_custom',
+      courseId: selectedCourseId || club?.homeCourseId || 'course_custom',
       courseName: courseName || club?.homeCourseName || '파크골프장',
       totalHoles: totalHolesCount,
       gameMode: '전통 스트로크',
@@ -1170,6 +1325,8 @@ export function ClubQuickScoringModal({
       quickScoreSettings: {
         divisionMode,
         useBackcount,
+        tieRule,
+        playoffResolution,
         excludeGuestsFromAwards,
         graceWinnerName,
         selectedCourses,
@@ -1192,18 +1349,29 @@ export function ClubQuickScoringModal({
       archivedAt: new Date().toISOString(),
     };
 
-    const updatedClub = ClubStorage.saveQuickStrokeTournamentChronicle(club.id, chronicle);
-    if (updatedClub) {
-      const now = new Date();
-      setAutoSavedAt(
-        `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(
-          now.getSeconds()
-        ).padStart(2, '0')}`
-      );
-      if (onClubUpdated) onClubUpdated(updatedClub);
+    const now = new Date();
+    const savedStamp = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(
+      2,
+      '0'
+    )}:${String(now.getSeconds()).padStart(2, '0')}`;
+
+    if (isOpenTournament && !club) {
+      const nextHistory = upsertOpenTournamentRecord(chronicle);
+      setOpenTournamentHistory(nextHistory);
+      setAutoSavedAt(savedStamp);
+      return;
+    }
+
+    if (club) {
+      const updatedClub = ClubStorage.saveQuickStrokeTournamentChronicle(club.id, chronicle);
+      if (updatedClub) {
+        setAutoSavedAt(savedStamp);
+        if (onClubUpdated) onClubUpdated(updatedClub);
+      }
     }
   }, [
     isOpen,
+    isOpenTournament,
     club,
     step,
     activeChronicleId,
@@ -1222,7 +1390,113 @@ export function ClubQuickScoringModal({
     totalPlayersCount,
   ]);
 
-  if (!isOpen || (!isIndividual && !club)) return null;
+  if (!isOpen || (!isIndividual && !isOpenTournament && !club)) return null;
+
+  const handleLoadSavedOpenTournament = (rec: ClubChronicleTournament) => {
+    isDeletedRef.current = false;
+    setConfirmDeleteChronicle(false);
+    setActiveChronicleId(rec.id);
+    setEventTitle(rec.title || '파크골프 시합 성적표');
+    const cName = rec.courseName || '파크골프장';
+    setCourseName(cName);
+    const matched = findBestMatchedCourse(cName, allCoursesList, rec.courseId);
+    setSelectedCourseId(matched?.id || '');
+    setHeldDate(rec.heldAt || new Date().toISOString().split('T')[0]);
+    const facLetters = getFacilityCourseLetters(matched);
+    const restoredCourses =
+      rec.quickScoreSettings?.selectedCourses && rec.quickScoreSettings.selectedCourses.length > 0
+        ? rec.quickScoreSettings.selectedCourses
+        : facLetters.slice(0, Math.min(2, facLetters.length));
+    setSelectedCourses(restoredCourses);
+    setDivisionMode(rec.quickScoreSettings?.divisionMode || 'ALL');
+    if (rec.quickScoreSettings?.tieRule) {
+      setTieRule({ ...DEFAULT_TIE_RULE, ...rec.quickScoreSettings.tieRule });
+    } else {
+      setTieRule({
+        ...DEFAULT_TIE_RULE,
+        disableBackCount: !(rec.quickScoreSettings?.useBackcount ?? true),
+      });
+    }
+    setPlayoffResolution(rec.quickScoreSettings?.playoffResolution || null);
+    setExcludeGuestsFromAwards(rec.quickScoreSettings?.excludeGuestsFromAwards ?? true);
+    setGraceWinnerName(rec.quickScoreSettings?.graceWinnerName || '');
+    if (Array.isArray(rec.quickScoreGroups) && rec.quickScoreGroups.length > 0) {
+      setGroups(rec.quickScoreGroups as QuickScoreGroup[]);
+    }
+    setActiveGroupIdx(0);
+    setRankingSubView('OVERALL');
+    setAutoSavedAt('불러옴');
+    setStep('RANKING');
+  };
+
+  const handleSyncOpenTournamentToClub = () => {
+    const targetClub = myJoinedClubs.find((c) => c.id === targetSyncClubId) || myJoinedClubs[0];
+    if (!targetClub) {
+      onShowToast?.('연동할 가입 클럽이 없습니다.');
+      return;
+    }
+    const officialTop = allRankings.filter((r) => r.officialRank !== null && !r.isGraceWinner);
+    const winner = officialTop[0] || allRankings[0];
+    if (!winner) return;
+
+    const scorecardPhotos = groups
+      .filter((g) => Boolean(g.imageUrl))
+      .map((g) => ({ groupNumber: g.groupNumber, imageUrl: g.imageUrl! }));
+    const cid = activeChronicleId || `open_tourney_${Date.now()}`;
+    const clubRec: ClubChronicleTournament = {
+      id: cid,
+      clubId: targetClub.id,
+      clubName: targetClub.name,
+      title: eventTitle || `${targetClub.name} 스트로크 시합`,
+      heldAt: heldDate,
+      courseId: selectedCourseId || targetClub.homeCourseId || 'course_custom',
+      courseName: courseName || targetClub.homeCourseName || '파크골프장',
+      totalHoles: totalHolesCount,
+      gameMode: '전통 스트로크',
+      totalParticipants: totalPlayersCount,
+      winnerName: winner.player.name,
+      winnerScore: winner.totalStrokes,
+      runnerUpName: officialTop[1]?.player.name,
+      runnerUpScore: officialTop[1]?.totalStrokes,
+      thirdPlaceName: officialTop[2]?.player.name,
+      thirdPlaceScore: officialTop[2]?.totalStrokes,
+      medalistName: allRankings[0]?.player.name,
+      medalistScore: allRankings[0]?.totalStrokes,
+      awardCardUrl: generatedCardUrl || undefined,
+      scorecardPhotos: scorecardPhotos.length > 0 ? scorecardPhotos : undefined,
+      quickScoreGroups: groups,
+      quickScoreSettings: {
+        divisionMode,
+        useBackcount,
+        tieRule,
+        playoffResolution,
+        excludeGuestsFromAwards,
+        graceWinnerName,
+        selectedCourses,
+      },
+      rankings: allRankings.map((r, i) => ({
+        rank: r.officialRank ?? i + 1,
+        playerId: r.player.id,
+        playerName: r.player.name,
+        groupNumber: parseInt(r.groupNumber.replace(/\D/g, ''), 10) || 1,
+        totalStrokes: r.totalStrokes,
+        parDiff: r.parDiff,
+        isWinner: r.officialRank === 1,
+        isGuest: r.player.isGuest,
+        gender: r.player.gender,
+        awards: r.prizeLabel ? [r.prizeLabel] : undefined,
+      })),
+      notes: `대문 시합 성적 정리에서 연동됨 (${useBackcount ? '백카운트 적용' : '공동순위'})`,
+      archivedAt: new Date().toISOString(),
+    };
+    const updated = ClubStorage.saveQuickStrokeTournamentChronicle(targetClub.id, clubRec);
+    if (updated) {
+      if (onClubUpdated) onClubUpdated(updated);
+      const msg = `✅ '${targetClub.name}' 클럽 연대기에도 공식 성적표가 함께 저장되었습니다!`;
+      setSavedArchiveMsg(msg);
+      onShowToast?.(msg);
+    }
+  };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -1868,6 +2142,8 @@ export function ClubQuickScoringModal({
       quickScoreSettings: {
         divisionMode,
         useBackcount,
+        tieRule,
+        playoffResolution,
         excludeGuestsFromAwards,
         graceWinnerName,
         selectedCourses,
@@ -1927,11 +2203,19 @@ export function ClubQuickScoringModal({
             <div className="flex items-center gap-1.5">
               <Camera className="w-4 h-4 text-amber-300 shrink-0" />
               <h3 className="font-black text-sm sm:text-base truncate">
-                {isIndividual ? '종이 스코어카드 사진 판독 · 연대기 등록' : '사진 판독 · 전통 스트로크 빠른 등수 계산기'}
+                {isIndividual
+                  ? '종이 스코어카드 사진 판독 · 연대기 등록'
+                  : isOpenTournament
+                  ? '이미지로 시합 성적 · 등수 바로 정리'
+                  : '사진 판독 · 전통 스트로크 빠른 등수 계산기'}
               </h3>
             </div>
             <p className="text-[11px] text-emerald-200 font-bold truncate">
-              {isIndividual ? '사진 촬영으로 사후 연대기 자동 등록 · 공식 스코어보드 저장' : `${club?.name || '클럽'} · 공고 없이 바로 채점 · 조별 공식 스코어보드 저장`}
+              {isIndividual
+                ? '사진 촬영으로 사후 연대기 자동 등록 · 공식 스코어보드 저장'
+                : isOpenTournament
+                ? '클럽 개설 없이 여러 조 스코어카드 촬영 ➔ 백카운트 전체 등수표 즉시 완성'
+                : `${club?.name || '클럽'} · 공고 없이 바로 채점 · 조별 공식 스코어보드 저장`}
             </p>
           </div>
           <button
@@ -1995,6 +2279,65 @@ export function ClubQuickScoringModal({
           {/* ================================================================= */}
           {step === 'INPUT' && (
             <div className="space-y-3.5">
+              {/* 📂 최근 정리한 시합 성적 다시 열기 (OPEN_TOURNAMENT 전용 안전 보관함) */}
+              {isOpenTournament && openTournamentHistory.length > 0 && (
+                <div
+                  data-testid="open-tournament-recent-history"
+                  className="bg-indigo-50/90 border border-indigo-200 rounded-2xl p-2.5 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between px-0.5">
+                    <span className="text-[11px] font-black text-indigo-950">
+                      📂 최근 정리한 시합 성적 다시 보기 ({openTournamentHistory.length}건 자동 보관 중)
+                    </span>
+                    {groups.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const m = new Date().getMonth() + 1;
+                          setActiveChronicleId(`open_tourney_${Date.now()}`);
+                          setEventTitle(`${m}월 파크골프 시합 성적표`);
+                          setGroups([]);
+                          setStagedPhotos([]);
+                          setAutoSavedAt('');
+                        }}
+                        className="px-2 py-0.5 rounded-lg bg-white border border-indigo-300 text-[10px] font-black text-indigo-800 cursor-pointer"
+                      >
+                        + 새 시합 새로 시작
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-col gap-1 max-h-28 overflow-y-auto">
+                    {openTournamentHistory.slice(0, 5).map((rec, idx) => (
+                      <div
+                        key={rec.id}
+                        className="flex items-center justify-between gap-2 bg-white border border-indigo-100 rounded-xl px-2.5 py-1.5"
+                      >
+                        <button
+                          type="button"
+                          data-testid={`btn-load-open-tournament-${idx}`}
+                          onClick={() => handleLoadSavedOpenTournament(rec)}
+                          className="flex-1 min-w-0 text-left cursor-pointer"
+                        >
+                          <div className="text-[11px] font-black text-stone-900 truncate">
+                            {rec.title} · <span className="text-emerald-800">🏆 {rec.winnerName} {rec.winnerScore}타</span>
+                          </div>
+                          <div className="text-[10px] font-bold text-stone-500 truncate">
+                            {rec.heldAt} · {rec.courseName} · 참가 {rec.totalParticipants}명
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleLoadSavedOpenTournament(rec)}
+                          className="px-2 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-[10px] font-black shrink-0 cursor-pointer"
+                        >
+                          열기 ▶
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* 시합 제목 / 구장 / 코스 선택 */}
               <div className="bg-stone-50 border border-stone-200 rounded-2xl p-3 space-y-2.5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -2658,7 +3001,12 @@ export function ClubQuickScoringModal({
                 <div className="flex items-center gap-1.5 text-xs font-black text-emerald-950">
                   <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
                   <span>
-                    {isIndividual ? '나의 파크골프 연대기에 자동 등록됨' : '클럽 연대기에 자동 등록됨'}{autoSavedAt ? ` (${autoSavedAt})` : ''} · 탭하여 수정 시 실시간 반영
+                    {isIndividual
+                      ? '나의 파크골프 연대기에 자동 등록됨'
+                      : isOpenTournament
+                      ? '시합 성적 보관함에 자동 저장됨'
+                      : '클럽 연대기에 자동 등록됨'}
+                    {autoSavedAt ? ` (${autoSavedAt})` : ''} · 탭하여 수정 시 실시간 반영
                   </span>
                 </div>
                 {!confirmDeleteChronicle ? (
@@ -2669,7 +3017,7 @@ export function ClubQuickScoringModal({
                     className="px-2.5 py-1 bg-white hover:bg-rose-50 text-rose-600 border border-rose-300 rounded-lg text-[11px] font-black flex items-center gap-1 cursor-pointer shrink-0"
                   >
                     <Trash2 className="w-3 h-3" />
-                    <span>연대기 삭제</span>
+                    <span>{isOpenTournament ? '기록 삭제' : '연대기 삭제'}</span>
                   </button>
                 ) : (
                   <div className="flex items-center gap-1 shrink-0">
@@ -2683,6 +3031,9 @@ export function ClubQuickScoringModal({
                           ParkOnStorage.deleteCompletedRound(activeChronicleId);
                           window.dispatchEvent(new Event('storage'));
                           onShowToast?.('🗑️ 해당 라운드가 나의 연대기에서 삭제되었습니다.');
+                        } else if (isOpenTournament && !club) {
+                          setOpenTournamentHistory(deleteOpenTournamentRecord(activeChronicleId));
+                          onShowToast?.('🗑️ 정리한 시합 성적 기록이 삭제되었습니다.');
                         } else if (club) {
                           const updated = ClubStorage.deleteClubChronicle(club.id, activeChronicleId);
                           if (updated && onClubUpdated) onClubUpdated(updated);
@@ -2809,18 +3160,9 @@ export function ClubQuickScoringModal({
                   </div>
                 </div>
 
+                <TournamentTieRuleAccordion value={tieRule} onChange={setTieRule} compact />
+
                 <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setUseBackcount((v) => !v)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer ${
-                      useBackcount
-                        ? 'bg-emerald-700 text-white border-emerald-700'
-                        : 'bg-white text-stone-600 border-stone-300'
-                    }`}
-                  >
-                    {useBackcount ? '✓ 동타: 백카운트(후반 저타수)' : '동타: 공동 순위'}
-                  </button>
                   <button
                     type="button"
                     data-testid="btn-toggle-exclude-guests"
@@ -2828,7 +3170,7 @@ export function ClubQuickScoringModal({
                     className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer ${
                       excludeGuestsFromAwards
                         ? 'bg-amber-400 text-stone-950 border-amber-500'
-                        : 'bg-white text-stone-600 border-stone-300'
+                        : 'bg-white text-stone-600 border border-stone-300'
                     }`}
                   >
                     {excludeGuestsFromAwards ? '✓ 게스트 시상 제외 (번외 표시)' : '게스트 포함 전체 등수'}
@@ -2847,6 +3189,39 @@ export function ClubQuickScoringModal({
                   />
                 </div>
               </div>
+
+              {/* 🏆 1위 동타 발생 시 안내 배너 & [1위 연장전 결과 입력] */}
+              {divisionMode === 'ALL' &&
+                (() => {
+                  const firstTies = allRankings.filter((r) => r.isFirstPlaceTieGroup && r.totalStrokes > 0);
+                  if (firstTies.length < 2) return null;
+                  const candidates: TieComparisonCandidate[] = firstTies.map((ft) => ({
+                    playerId: ft.player.id,
+                    playerName: ft.player.name,
+                    groupLabel: ft.groupNumber,
+                    totalScore: ft.totalStrokes,
+                    displayRankLabel: ft.displayRankLabel,
+                    tieBreakReason: ft.tieBreakReason,
+                    decidingCourse: ft.decidingCourse,
+                    decidingHole: ft.decidingHole,
+                    courses: ft.courses,
+                    courseSums: ft.courseSums,
+                    fixedCourseHoles: ft.fixedCourseHoles,
+                    back6Sum: ft.back6Sum,
+                    back3Sum: ft.back3Sum,
+                    birthDate: ft.player.birthDate,
+                    isPlayoffWinner: ft.isPlayoffWinner,
+                  }));
+                  return (
+                    <FirstPlaceTieBanner
+                      tiedScore={firstTies[0].totalStrokes}
+                      tiedCandidates={candidates}
+                      playoffResolution={playoffResolution}
+                      canManage={true}
+                      onOpenPlayoffModal={() => setShowFirstPlacePlayoffModal(true)}
+                    />
+                  );
+                })()}
 
               {/* Ranking Tables (with 1-tap post-ranking edit!) */}
               {(divisionMode === 'ALL'
@@ -2921,6 +3296,20 @@ export function ClubQuickScoringModal({
                                 {row.totalStrokes}타
                               </div>
                               <div className="text-[10px] font-bold text-stone-500">({diffStr})</div>
+                              {row.tieBreakReason && (
+                                <button
+                                  type="button"
+                                  data-testid={`quick-tie-badge-${row.player.name}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setTieDetailTargetScore(row.totalStrokes);
+                                  }}
+                                  className="mt-0.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 text-[9.5px] font-black cursor-pointer"
+                                >
+                                  <span>{row.tieBreakReason}</span>
+                                  <span>🔍</span>
+                                </button>
+                              )}
                             </div>
                             <button
                               type="button"
@@ -2947,8 +3336,8 @@ export function ClubQuickScoringModal({
                 </>
               )}
 
-              {/* Unregistered Regular Members Provisional Auto-Add Notice */}
-              {!isIndividual && unregisteredRegularPlayers.length > 0 && (
+              {/* Unregistered Regular Members Provisional Auto-Add Notice (Only when inside a specific Club) */}
+              {Boolean(club) && !isOpenTournament && !isIndividual && unregisteredRegularPlayers.length > 0 && (
                 <div className="p-3 bg-indigo-50 border-2 border-indigo-200 rounded-2xl space-y-1.5">
                   <label className="flex items-start gap-2 cursor-pointer">
                     <input
@@ -3007,7 +3396,48 @@ export function ClubQuickScoringModal({
                   <span>{copiedSummary ? '복사 완료!' : '📋 카톡 · 밴드 순위표 1초 복사'}</span>
                 </button>
 
-                {!isIndividual ? (
+                {isOpenTournament && !club ? (
+                  <div className="sm:col-span-2 space-y-2">
+                    {myJoinedClubs.length > 0 && (
+                      <div className="p-2.5 bg-indigo-50 border border-indigo-200 rounded-2xl flex items-center justify-between gap-2 flex-wrap">
+                        {myJoinedClubs.length > 1 ? (
+                          <select
+                            value={targetSyncClubId}
+                            onChange={(e) => setTargetSyncClubId(e.target.value)}
+                            className="px-2.5 py-1.5 bg-white border border-indigo-300 rounded-xl text-xs font-black text-indigo-950"
+                          >
+                            {myJoinedClubs.map((mc) => (
+                              <option key={mc.id} value={mc.id}>
+                                {mc.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="text-xs font-black text-indigo-950 px-1">
+                            ⛳ 내 클럽 연동: {myJoinedClubs[0].name}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          data-testid="btn-sync-open-to-club"
+                          onClick={handleSyncOpenTournamentToClub}
+                          className="px-3 py-1.5 bg-indigo-700 hover:bg-indigo-800 text-white rounded-xl text-xs font-black cursor-pointer shrink-0"
+                        >
+                          📜 내 클럽 연대기에도 함께 저장
+                        </button>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="btn-finish-open-tournament"
+                      onClick={onClose}
+                      className="w-full py-3.5 px-4 bg-stone-900 hover:bg-black text-white font-black text-sm rounded-2xl shadow-lg flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                      <span>✓ 시합 성적 · 등수 정리 완료 (자동 보관됨 · 닫기)</span>
+                    </button>
+                  </div>
+                ) : !isIndividual ? (
                   <button
                     type="button"
                     data-testid="btn-save-club-chronicle"
@@ -3122,6 +3552,24 @@ export function ClubQuickScoringModal({
                     {editingPlayerData.player.isGuest ? '게스트✓' : '정회원'}
                   </button>
                 </div>
+              </div>
+
+              {/* Optional BirthDate for Senior Tie-Break */}
+              <div className="flex items-center justify-between gap-2 bg-stone-50 border border-stone-200 rounded-xl px-3 py-2">
+                <span className="text-[11px] font-black text-stone-700 shrink-0">🎂 생년월일 (동타 시 연장자 판정)</span>
+                <input
+                  type="text"
+                  data-testid="input-editor-player-birthdate"
+                  value={editingPlayerData.player.birthDate || ''}
+                  onChange={(e) =>
+                    updatePlayer(editingPlayerData.group.groupId, editingPlayerData.player.id, (p) => ({
+                      ...p,
+                      birthDate: e.target.value,
+                    }))
+                  }
+                  placeholder="예: 1958-03-15"
+                  className="w-32 px-2 py-1 bg-white border border-stone-300 rounded-lg text-xs font-bold text-stone-900 text-right"
+                />
               </div>
 
               {/* 상단: 홀별 합계 vs 기준 총타수(종이 카드) 실시간 비교 관리 */}
@@ -3539,6 +3987,68 @@ export function ClubQuickScoringModal({
           const updatedCourses = ParkOnStorage.getAllCourses();
           setAllCoursesList(updatedCourses);
           handleSelectFacilityCourse(c);
+        }}
+      />
+
+      {/* SUB-POPUP: 동타자 코스별 합계 & 역순 홀 상세 비교 팝업 */}
+      <TieBreakDetailModal
+        isOpen={tieDetailTargetScore !== null}
+        onClose={() => setTieDetailTargetScore(null)}
+        tiedScore={tieDetailTargetScore || 0}
+        tieRule={tieRule}
+        candidates={allRankings
+          .filter((r) => r.totalStrokes === tieDetailTargetScore)
+          .map((ft) => ({
+            playerId: ft.player.id,
+            playerName: ft.player.name,
+            groupLabel: ft.groupNumber,
+            totalScore: ft.totalStrokes,
+            displayRankLabel: ft.displayRankLabel,
+            tieBreakReason: ft.tieBreakReason,
+            decidingCourse: ft.decidingCourse,
+            decidingHole: ft.decidingHole,
+            courses: ft.courses,
+            courseSums: ft.courseSums,
+            fixedCourseHoles: ft.fixedCourseHoles,
+            back6Sum: ft.back6Sum,
+            back3Sum: ft.back3Sum,
+            birthDate: ft.player.birthDate,
+            isPlayoffWinner: ft.isPlayoffWinner,
+          }))}
+      />
+
+      {/* SUB-POPUP: 1위 동타 연장전(서든데스/니어핀) 결과 입력 모달 */}
+      <FirstPlacePlayoffModal
+        isOpen={showFirstPlacePlayoffModal}
+        onClose={() => setShowFirstPlacePlayoffModal(false)}
+        tiedScore={allRankings.find((r) => r.isFirstPlaceTieGroup && r.totalStrokes > 0)?.totalStrokes || 0}
+        currentResolution={playoffResolution}
+        candidates={allRankings
+          .filter((r) => r.isFirstPlaceTieGroup && r.totalStrokes > 0)
+          .map((ft) => ({
+            playerId: ft.player.id,
+            playerName: ft.player.name,
+            groupLabel: ft.groupNumber,
+            totalScore: ft.totalStrokes,
+            displayRankLabel: ft.displayRankLabel,
+            tieBreakReason: ft.tieBreakReason,
+            decidingCourse: ft.decidingCourse,
+            decidingHole: ft.decidingHole,
+            courses: ft.courses,
+            courseSums: ft.courseSums,
+            fixedCourseHoles: ft.fixedCourseHoles,
+            back6Sum: ft.back6Sum,
+            back3Sum: ft.back3Sum,
+            birthDate: ft.player.birthDate,
+            isPlayoffWinner: ft.isPlayoffWinner,
+          }))}
+        onConfirmWinner={(res) => {
+          setPlayoffResolution(res);
+          onShowToast?.(`🏆 1위 연장전 결과 '${res.winnerName}' 단독 우승으로 확정되었습니다!`);
+        }}
+        onResetPlayoff={() => {
+          setPlayoffResolution(null);
+          onShowToast?.('표준 백카운트 기준 순위로 복원되었습니다.');
         }}
       />
 

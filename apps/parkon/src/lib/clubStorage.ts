@@ -17,7 +17,11 @@ import {
   ClubRecruitStatus,
   ScorePrivacyLevel,
   ClubAccountingEntry,
+  TournamentTieRule,
+  PlayoffResolution,
+  DEFAULT_TIE_RULE,
 } from '@/types/club';
+import { sortLeaderboardWithBackCount } from './backCountEngine';
 import { supabase } from './supabase';
 import { calculateTier, getUserCompleted9Holes, UserDiamondTier } from './courseBlockTier';
 import {
@@ -1103,6 +1107,7 @@ export const ClubStorage = {
     gameRuleNotes?: string;
     nearPinHole?: number;
     longestHole?: number;
+    tieRule?: TournamentTieRule;
     groupingMethod?: 'RANDOM' | 'BALANCED_GENDER' | 'BALANCED_TIER' | 'KEEP_LEADERS' | 'ASSIGN_LEADERS' | 'PARTIAL_ASSIGN' | 'MANUAL';
   }): ClubEventRoom {
     const id = `club-${Date.now().toString(36)}`;
@@ -1156,6 +1161,8 @@ export const ClubStorage = {
       gameRuleNotes: params.gameRuleNotes?.trim() || defaultRuleNotes,
       nearPinHole: params.nearPinHole,
       longestHole: params.longestHole,
+      tieRule: params.tieRule ? { ...DEFAULT_TIE_RULE, ...params.tieRule } : { ...DEFAULT_TIE_RULE },
+      playoffResolution: null,
       // 🔒 [NEW] 신페리오 사전 무작위 봉인 필드 자동 생성 (동일 봉인 인스턴스 보장)
       hiddenHolesHash: sealedPerio?.hiddenHolesHash,
       sealedSecret: sealedPerio?.sealedSecret,
@@ -1427,28 +1434,59 @@ export const ClubStorage = {
     }
   },
 
-  // 10. 개인별 실시간 리더보드 계산 (신페리오 핸디캡 및 정통 스트로크 지원)
+  // 9-2. 1위 동타 연장전(서든데스/니어핀) 수동 확정 결과 저장/초기화
+  savePlayoffResolution(roomId: string, resolution: PlayoffResolution | null): ClubEventRoom | null {
+    return this.updateRoom(roomId, { playoffResolution: resolution });
+  },
+
+  // 10. 개인별 실시간 리더보드 계산 (대한파크골프협회 표준 4단계 백카운트 + 예외 규정 + 샷건 정규화 + 신페리오 지원)
   getIndividualLeaderboard(room: ClubEventRoom): ClubLeaderboardIndividual[] {
-    const list: ClubLeaderboardIndividual[] = [];
     const isNewPerio = room.gameMode === 'NEW_PERIO';
     const isUnsealed = !!room.isUnsealed;
-    const activeHiddenHoles = (isUnsealed && room.unsealedHoles && room.unsealedHoles.length > 0)
-      ? room.unsealedHoles
-      : [];
+    const activeHiddenHoles =
+      isUnsealed && room.unsealedHoles && room.unsealedHoles.length > 0 ? room.unsealedHoles : [];
 
     const designatedBlocks = getDesignatedCourseHoleBlocks(
       room.selectedCourseLetters,
       room.totalHoles || 18
     );
     const designatedFlatHoles = designatedBlocks.flat();
+    const targetFinishHoles = designatedFlatHoles.length || room.totalHoles || 18;
     const STANDARD_9_PARS = [4, 3, 4, 3, 4, 4, 3, 3, 5];
+
+    // 클럽 회원 명부에서 생년월일(birthDate) 자동 매칭
+    const clubObj = room.clubId ? this.getClubById(room.clubId) : null;
+    const memberBirthMap = new Map<string, string>();
+    (clubObj?.members || []).forEach((m) => {
+      if (m.name && m.birthDate) {
+        memberBirthMap.set(m.name.replace(/\(본인\)/g, '').trim(), m.birthDate);
+      }
+    });
+
+    interface PreparedRoomPlayer {
+      id: string;
+      name: string;
+      groupNumber: number;
+      isLeader: boolean;
+      scores: Record<number, number>;
+      playOrder?: Array<string | number | { course: string; hole: number }>;
+      playedStrokes?: number[];
+      birthDate?: string;
+      totalScore: number;
+      parDiff: number;
+      holesCompleted: number;
+      handicap?: number;
+      netScore?: number;
+      scorePrivacy: ScorePrivacyLevel;
+    }
+
+    const preparedPlayers: PreparedRoomPlayer[] = [];
 
     room.groups.forEach((g) => {
       g.players.forEach((p) => {
         let handicap: number | undefined;
         let netScore: number | undefined;
 
-        // 3~4개 코스를 라운드하더라도 시합 지정 코스(예: ['C','D'] 또는 ['A','C'] 또는 ['B'])의 점수만 핀셋 추출 지원
         let designatedStrokes = 0;
         let designatedParSum = 0;
         let designatedCompleted = 0;
@@ -1461,120 +1499,191 @@ export const ClubStorage = {
           }
         });
 
-        const effectiveStrokes = designatedCompleted > 0 ? designatedStrokes : (p.totalStrokes || 0);
-        const effectiveParDiff = designatedCompleted > 0 ? (designatedStrokes - designatedParSum) : (p.parDiff || 0);
-        const effectiveCompleted = designatedCompleted > 0 ? designatedCompleted : (p.holesCompleted || 0);
+        const effectiveStrokes = designatedCompleted > 0 ? designatedStrokes : p.totalStrokes || 0;
+        const effectiveParDiff =
+          designatedCompleted > 0 ? designatedStrokes - designatedParSum : p.parDiff || 0;
+        const effectiveCompleted = designatedCompleted > 0 ? designatedCompleted : p.holesCompleted || 0;
 
-        if (isNewPerio && effectiveCompleted > 0) {
-          if (isUnsealed && activeHiddenHoles.length > 0) {
-            // 🔓 [공개 완료] 암호 해제된 숨은 홀 기반 공정 정밀 계산 (지정 시합 코스 매핑 포함)
-            const calc = calculateDynamicNewPerio(
-              p.scores,
-              effectiveStrokes,
-              activeHiddenHoles,
-              room.totalHoles || designatedFlatHoles.length || 18,
-              room.selectedCourseLetters
-            );
-            handicap = calc.handicap;
-            netScore = calc.netScore;
-          } else {
-            // 🔒 [봉인 진행 중] 경기 마감 전까지는 블라인드 처리 (사전 타수 조작 원천 차단)
-            handicap = undefined;
-            netScore = undefined;
-          }
+        if (isNewPerio && effectiveCompleted > 0 && isUnsealed && activeHiddenHoles.length > 0) {
+          const calc = calculateDynamicNewPerio(
+            p.scores,
+            effectiveStrokes,
+            activeHiddenHoles,
+            room.totalHoles || designatedFlatHoles.length || 18,
+            room.selectedCourseLetters
+          );
+          handicap = calc.handicap;
+          netScore = calc.netScore;
         }
 
-        // 파크골프 공식 백카운트: 지정된 시합 코스 중 마지막 코스(9홀 시합은 후반 3홀, 18/27/36홀 시합은 마지막 지정 9홀 코스) 합계 산출
-        let backCountScore = 0;
-        const lastBlock = designatedBlocks[designatedBlocks.length - 1] || [];
-        const backCountHoles = designatedBlocks.length === 1 ? lastBlock.slice(-3) : lastBlock;
-        backCountHoles.forEach((hNum) => {
-          const seqIdx = designatedFlatHoles.indexOf(hNum);
-          const val = typeof p.scores[hNum] === 'number'
-            ? p.scores[hNum]
-            : (seqIdx >= 0 ? p.scores[seqIdx + 1] : undefined);
-          if (typeof val === 'number') {
-            backCountScore += val;
-          }
-        });
+        const cleanName = p.name.replace(/\(본인\)/g, '').trim();
+        const birthDate = p.birthDate || memberBirthMap.get(cleanName);
 
-        list.push({
-          rank: 0,
-          playerId: p.id,
-          playerName: p.name,
+        const effectivePlayOrder = p.playOrder;
+
+        preparedPlayers.push({
+          id: p.id,
+          name: p.name,
           groupNumber: g.groupNumber,
-          totalStrokes: effectiveStrokes,
+          isLeader: p.isLeader,
+          scores: p.scores || {},
+          playOrder: effectivePlayOrder,
+          playedStrokes: p.playedStrokes,
+          birthDate,
+          totalScore: effectiveStrokes,
           parDiff: effectiveParDiff,
           holesCompleted: effectiveCompleted,
-          isLeader: p.isLeader,
           handicap,
           netScore,
-          backCountScore,
           scorePrivacy: p.scorePrivacy || this.getPlayerScorePrivacy(p.name),
         });
       });
     });
 
-    const targetFinishHoles = designatedFlatHoles.length || room.totalHoles || 18;
+    const finished = preparedPlayers.filter((p) => p.holesCompleted >= targetFinishHoles && p.totalScore > 0);
+    const inProgress = preparedPlayers.filter((p) => p.holesCompleted > 0 && p.holesCompleted < targetFinishHoles);
+    const notStarted = preparedPlayers.filter((p) => p.holesCompleted === 0 || p.totalScore <= 0);
 
-    // 정렬: 완주자 우선 -> 미완주 진행 중 선수는 Par 대비(parDiff) 오름차순 -> 완주자 간 전통 스트로크 최저타 -> 백카운트 최저타
-    list.sort((a, b) => {
-      if (a.holesCompleted === 0 && b.holesCompleted === 0) return 0;
-      if (a.holesCompleted === 0) return 1;
-      if (b.holesCompleted === 0) return -1;
+    const finalList: ClubLeaderboardIndividual[] = [];
 
-      const aFinished = (a.holesCompleted || 0) >= targetFinishHoles;
-      const bFinished = (b.holesCompleted || 0) >= targetFinishHoles;
-      if (aFinished !== bFinished) return aFinished ? -1 : 1;
+    // 1) 완주 선수: 신페리오 해제 모드가 아니면 대한파크골프협회 표준 4단계 백카운트 엔진 가동!
+    if (!isNewPerio || !isUnsealed) {
+      const bcRanked = sortLeaderboardWithBackCount(finished, {
+        ...(room.tieRule || DEFAULT_TIE_RULE),
+        courseOrder: room.selectedCourseLetters,
+        totalHoles: room.totalHoles || 18,
+        playoffResolution: room.playoffResolution,
+      });
 
-      // 아직 라운드 진행 중인 미완주자끼리는 공정하게 Par 대비 타수(parDiff) -> 진행 홀수 순 비교
-      if (!aFinished && !bFinished) {
-        if (a.parDiff !== b.parDiff) return a.parDiff - b.parDiff;
-        if (a.holesCompleted !== b.holesCompleted) return (b.holesCompleted || 0) - (a.holesCompleted || 0);
-        return a.totalStrokes - b.totalStrokes;
-      }
+      bcRanked.forEach((r) => {
+        finalList.push({
+          rank: r.rank || 1,
+          displayRank: r.displayRank,
+          displayRankLabel: r.displayRankLabel,
+          playerId: r.player.id,
+          playerName: r.player.name,
+          groupNumber: r.player.groupNumber,
+          totalStrokes: r.totalScore,
+          parDiff: r.player.parDiff,
+          holesCompleted: r.player.holesCompleted,
+          isLeader: r.player.isLeader,
+          handicap: r.player.handicap,
+          netScore: r.player.netScore,
+          backCountScore: r.lastCourseSum,
+          tieBreakReason: r.tieBreakReason,
+          tieBreakerReason: r.tieBreakReason,
+          hasScoreTie: r.hasScoreTie,
+          isCoRanked: r.isCoRanked,
+          isFirstPlaceTieGroup: r.isFirstPlaceTieGroup,
+          isPlayoffWinner: r.isPlayoffWinner,
+          decidingCourse: r.decidingCourse,
+          decidingHole: r.decidingHole,
+          courses: r.courses,
+          courseSums: r.courseSums,
+          fixedCourseHoles: r.fixedCourseHoles,
+          back6Sum: r.back6Sum,
+          back3Sum: r.back3Sum,
+          birthDate: r.player.birthDate,
+          scorePrivacy: r.player.scorePrivacy,
+        });
+      });
+    } else {
+      // 신페리오 봉인 해제 시: 네트 스코어 우선 -> 동점 시 표준 백카운트 보조 정렬
+      const bcAux = sortLeaderboardWithBackCount(finished, {
+        ...(room.tieRule || DEFAULT_TIE_RULE),
+        courseOrder: room.selectedCourseLetters,
+        totalHoles: room.totalHoles || 18,
+      });
+      const auxOrderMap = new Map<string, (typeof bcAux)[number]>();
+      bcAux.forEach((item) => auxOrderMap.set(item.player.id, item));
 
-      const aBc = a.backCountScore && a.backCountScore > 0 ? a.backCountScore : 999;
-      const bBc = b.backCountScore && b.backCountScore > 0 ? b.backCountScore : 999;
+      const perioSorted = [...finished].sort((a, b) => {
+        const na = typeof a.netScore === 'number' ? a.netScore : 999;
+        const nb = typeof b.netScore === 'number' ? b.netScore : 999;
+        if (na !== nb) return na - nb;
+        const idxA = bcAux.findIndex((x) => x.player.id === a.id);
+        const idxB = bcAux.findIndex((x) => x.player.id === b.id);
+        return idxA - idxB;
+      });
 
-      if (isNewPerio && isUnsealed && typeof a.netScore === 'number' && typeof b.netScore === 'number') {
-        const diff = a.netScore - b.netScore;
-        if (diff !== 0) return diff;
-        if (aBc !== bBc) return aBc - bBc;
-        return a.totalStrokes - b.totalStrokes;
-      }
+      perioSorted.forEach((p, idx) => {
+        const aux = auxOrderMap.get(p.id);
+        const sameNet =
+          (idx > 0 && perioSorted[idx - 1].netScore === p.netScore) ||
+          (idx < perioSorted.length - 1 && perioSorted[idx + 1].netScore === p.netScore);
+        const reason = sameNet
+          ? `신페리오 -${p.handicap ?? 0} (${aux?.tieBreakReason || `후반 ${aux?.lastCourseSum || 0}타`})`
+          : undefined;
+        finalList.push({
+          rank: idx + 1,
+          displayRank: `${idx + 1}`,
+          displayRankLabel: `${idx + 1}위`,
+          playerId: p.id,
+          playerName: p.name,
+          groupNumber: p.groupNumber,
+          totalStrokes: p.totalScore,
+          parDiff: p.parDiff,
+          holesCompleted: p.holesCompleted,
+          isLeader: p.isLeader,
+          handicap: p.handicap,
+          netScore: p.netScore,
+          backCountScore: aux?.lastCourseSum || 0,
+          tieBreakReason: reason,
+          tieBreakerReason: reason,
+          hasScoreTie: sameNet,
+          courses: aux?.courses,
+          courseSums: aux?.courseSums,
+          fixedCourseHoles: aux?.fixedCourseHoles,
+          back6Sum: aux?.back6Sum,
+          back3Sum: aux?.back3Sum,
+          birthDate: p.birthDate,
+          scorePrivacy: p.scorePrivacy,
+        });
+      });
+    }
 
-      const strokeDiff = a.totalStrokes - b.totalStrokes;
-      if (strokeDiff !== 0) return strokeDiff;
-
-      // 스트로크 동타 시: 백카운트(후반 코스) 적은 선수 우선 (미기입 0타 역전 방지)
-      if (aBc !== bBc) return aBc - bBc;
-
-      return (b.holesCompleted || 0) - (a.holesCompleted || 0);
+    // 2) 라운드 진행 중인 미완주 선수: Par 대비(parDiff) -> 진행 홀수 순
+    inProgress.sort((a, b) => {
+      if (a.parDiff !== b.parDiff) return a.parDiff - b.parDiff;
+      if (a.holesCompleted !== b.holesCompleted) return b.holesCompleted - a.holesCompleted;
+      return a.totalScore - b.totalScore;
+    });
+    const baseNextRank = finalList.length + 1;
+    inProgress.forEach((p, idx) => {
+      finalList.push({
+        rank: baseNextRank + idx,
+        displayRank: `${baseNextRank + idx}`,
+        displayRankLabel: `${baseNextRank + idx}위`,
+        playerId: p.id,
+        playerName: p.name,
+        groupNumber: p.groupNumber,
+        totalStrokes: p.totalScore,
+        parDiff: p.parDiff,
+        holesCompleted: p.holesCompleted,
+        isLeader: p.isLeader,
+        scorePrivacy: p.scorePrivacy,
+      });
     });
 
-    list.forEach((item, idx) => {
-      item.rank = idx + 1;
-      // 동타 발생 여부 감지 및 판정 근거 부여
-      const sameScoreWithNext = idx < list.length - 1 && (
-        (isNewPerio && list[idx + 1].netScore === item.netScore) ||
-        (!isNewPerio && list[idx + 1].totalStrokes === item.totalStrokes)
-      );
-      const sameScoreWithPrev = idx > 0 && (
-        (isNewPerio && list[idx - 1].netScore === item.netScore) ||
-        (!isNewPerio && list[idx - 1].totalStrokes === item.totalStrokes)
-      );
-
-      if (sameScoreWithNext || sameScoreWithPrev) {
-        if (isNewPerio && typeof item.handicap === 'number') {
-          item.tieBreakerReason = `신페리오 -${item.handicap} (백카운트 ${item.backCountScore || 0}타)`;
-        } else if (item.backCountScore && item.backCountScore > 0) {
-          item.tieBreakerReason = `백카운트 우선 (후반 9홀 ${item.backCountScore}타)`;
-        }
-      }
+    // 3) 출발 대기 선수
+    const waitBaseRank = finalList.length + 1;
+    notStarted.forEach((p, idx) => {
+      finalList.push({
+        rank: waitBaseRank + idx,
+        displayRank: '-',
+        displayRankLabel: '대기',
+        playerId: p.id,
+        playerName: p.name,
+        groupNumber: p.groupNumber,
+        totalStrokes: 0,
+        parDiff: 0,
+        holesCompleted: 0,
+        isLeader: p.isLeader,
+        scorePrivacy: p.scorePrivacy,
+      });
     });
 
-    return list;
+    return finalList;
   },
 
   // 11. 카카오톡 / LINE 공유 링크 및 초대 메시지 생성

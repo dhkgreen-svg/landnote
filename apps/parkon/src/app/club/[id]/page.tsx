@@ -60,6 +60,14 @@ import { DEFAULT_COURSES } from '@/lib/defaultCourses';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { generateClubAwardCardImage, downloadClubAwardCard } from '@/lib/clubAwardImageGenerator';
 import { ClubAnalyticsHub } from '@/components/ClubAnalyticsHub';
+import {
+  FirstPlacePlayoffModal,
+  FirstPlaceTieBanner,
+  TieBreakDetailModal,
+  TieComparisonCandidate,
+  TournamentTieRuleAccordion,
+} from '@/components/BackCountRuleAndModals';
+import { DEFAULT_TIE_RULE, PlayoffResolution, TournamentTieRule } from '@/lib/backCountEngine';
 
 const MEMBERS_10P: ClubPlayer[] = [
   { id: 'mem_1', name: '김총무', isLeader: false, scores: {}, totalStrokes: 0, parDiff: 0, holesCompleted: 0, gender: 'M', handicapTier: 'ADVANCED' },
@@ -238,6 +246,9 @@ function ClubRoomDetailContent() {
   const [cfgLastWinnerNames, setCfgLastWinnerNames] = useState<string>('');
   const [cfgEnableLuckyDraw, setCfgEnableLuckyDraw] = useState<boolean>(true);
   const [cfgEnableSpecialAwards, setCfgEnableSpecialAwards] = useState<boolean>(true);
+  const [cfgTieRule, setCfgTieRule] = useState<TournamentTieRule>({ ...DEFAULT_TIE_RULE });
+  const [tieDetailTargetScore, setTieDetailTargetScore] = useState<number | null>(null);
+  const [showFirstPlacePlayoffModal, setShowFirstPlacePlayoffModal] = useState<boolean>(false);
 
   // 🎰 현장 실시간 행운상 룰렛 추첨 모달 상태
   const [showLuckyDrawModal, setShowLuckyDrawModal] = useState<boolean>(false);
@@ -431,14 +442,14 @@ function ClubRoomDetailContent() {
     return ClubStorage.getIndividualLeaderboard(room);
   }, [room]);
 
-  // [3단계] 듀얼 탭(그로스 vs 신페리오)에 따른 실시간 순위 정렬 (최상위 Hook)
+  // [3단계] 듀얼 탭(그로스 vs 신페리오)에 따른 실시간 순위 정렬 (표준 4단계 백카운트 및 T1/T2 공동순위 보존)
   const displayIndividuals = React.useMemo(() => {
-    if (leaderboardViewMode === 'GROSS') {
-      const list = [...rawIndividuals].sort((a, b) => a.totalStrokes - b.totalStrokes || a.parDiff - b.parDiff);
-      return list.map((item, idx) => ({ ...item, rank: idx + 1 }));
+    if (!room) return [];
+    if (room.gameMode === 'NEW_PERIO' && leaderboardViewMode === 'GROSS') {
+      return ClubStorage.getIndividualLeaderboard({ ...room, gameMode: 'STROKE' });
     }
     return rawIndividuals;
-  }, [rawIndividuals, leaderboardViewMode]);
+  }, [room, rawIndividuals, leaderboardViewMode]);
 
   if (!room) {
     return (
@@ -664,6 +675,7 @@ function ClubRoomDetailContent() {
     ClubStorage.updateRoom(room.id, {
       gameMode: cfgGameMode,
       gameRuleNotes: cfgRuleNotes.trim(),
+      tieRule: cfgTieRule,
     });
 
     const updatedWithAwards = ClubStorage.saveAwardConfig(room.id, {
@@ -2836,13 +2848,47 @@ ${origin}/club/${room.id}`;
                   </button>
                 </div>
 
+                {/* 🏆 1위(우승) 동타 발생 안내 배너 & [1위 연장전 결과 입력] */}
+                {(() => {
+                  const firstTiePlayers = displayIndividuals.filter(
+                    (item) => item.isFirstPlaceTieGroup && item.totalStrokes > 0
+                  );
+                  if (firstTiePlayers.length < 2) return null;
+                  const candidates: TieComparisonCandidate[] = firstTiePlayers.map((fp) => ({
+                    playerId: fp.playerId,
+                    playerName: fp.playerName,
+                    groupLabel: `${fp.groupNumber}조`,
+                    totalScore: fp.totalStrokes,
+                    displayRankLabel: fp.displayRankLabel || `${fp.rank}위`,
+                    tieBreakReason: fp.tieBreakReason || fp.tieBreakerReason,
+                    decidingCourse: fp.decidingCourse,
+                    decidingHole: fp.decidingHole,
+                    courses: fp.courses || room.selectedCourseLetters || ['A', 'B'],
+                    courseSums: fp.courseSums || {},
+                    fixedCourseHoles: fp.fixedCourseHoles || {},
+                    back6Sum: fp.back6Sum || 0,
+                    back3Sum: fp.back3Sum || 0,
+                    birthDate: fp.birthDate,
+                    isPlayoffWinner: fp.isPlayoffWinner,
+                  }));
+                  return (
+                    <FirstPlaceTieBanner
+                      tiedScore={firstTiePlayers[0].totalStrokes}
+                      tiedCandidates={candidates}
+                      playoffResolution={room.playoffResolution}
+                      canManage={isManager}
+                      onOpenPlayoffModal={() => setShowFirstPlacePlayoffModal(true)}
+                    />
+                  );
+                })()}
+
                 {/* 순위 테이블 헤더 */}
                 <div className="bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
                   <div className="bg-stone-100/80 px-3 py-2 text-[11px] font-black text-stone-600 flex items-center justify-between border-b border-stone-200">
-                    <span className="w-8 text-center">{isJapanese ? '順位' : '순위'}</span>
+                    <span className="w-10 text-center">{isJapanese ? '順位' : '순위'}</span>
                     <span className="flex-1 pl-2">{isJapanese ? '選手名 / 所属組' : '선수명 / 소속조'}</span>
                     <span className="text-right">
-                      {room.gameMode === 'NEW_PERIO' ? (isJapanese ? 'ネット打数 / ハンディ' : '네트점수 / 핸디') : (isJapanese ? '総打数 / 基準打比' : '총 타수 / 기준타 대비')}
+                      {room.gameMode === 'NEW_PERIO' ? (isJapanese ? 'ネット打数 / ハンディ' : '네트점수 / 핸디') : (isJapanese ? '総打数 / 判定根拠' : '총 타수 / 판정 근거')}
                     </span>
                   </div>
 
@@ -2853,24 +2899,47 @@ ${origin}/club/${room.id}`;
                       </div>
                     ) : (
                       filteredIndividuals.map((p) => {
-                        const medal =
-                          p.rank === 1 ? '🥇' : p.rank === 2 ? '🥈' : p.rank === 3 ? '🥉' : `${p.rank}${isJapanese ? '位' : '위'}`;
+                        const medal = p.isCoRanked
+                          ? p.displayRank || `T${p.rank}`
+                          : p.displayRank === '-'
+                          ? '-'
+                          : p.rank === 1
+                          ? '🥇'
+                          : p.rank === 2
+                          ? '🥈'
+                          : p.rank === 3
+                          ? '🥉'
+                          : `${p.rank}${isJapanese ? '位' : '위'}`;
                         const diffStr =
                           p.parDiff < 0 ? `${p.parDiff}` : p.parDiff > 0 ? `+${p.parDiff}` : 'E';
                         const isHighlighted = highlightedPlayerId === p.playerId;
+                        const canOpenTieDetail = Boolean(p.hasScoreTie && p.totalStrokes > 0);
 
                         return (
                           <div
                             key={p.playerId}
                             id={`player-row-${p.playerId}`}
+                            data-testid={`leaderboard-row-${p.playerName}`}
+                            onClick={() => {
+                              if (canOpenTieDetail) {
+                                setTieDetailTargetScore(p.totalStrokes);
+                              }
+                            }}
                             className={`p-3 flex items-center justify-between gap-2 transition duration-300 ${
+                              canOpenTieDetail ? 'cursor-pointer' : ''
+                            } ${
                               isHighlighted
                                 ? 'bg-purple-50 ring-2 ring-purple-500 ring-inset'
                                 : 'hover:bg-stone-50'
                             }`}
                           >
                             <div className="flex items-center gap-2.5">
-                              <div className="w-8 text-center font-black text-xs text-stone-700">
+                              <div
+                                data-testid={`leaderboard-rank-${p.playerName}`}
+                                className={`w-10 text-center font-black text-xs ${
+                                  p.isCoRanked ? 'text-indigo-800 bg-indigo-50 px-1 py-0.5 rounded-md border border-indigo-200' : 'text-stone-700'
+                                }`}
+                              >
                                 {medal}
                               </div>
                               <div>
@@ -2887,7 +2956,7 @@ ${origin}/club/${room.id}`;
                                 </div>
                                 <div className="text-[10px] text-stone-400 font-bold mt-0.5 flex items-center gap-1.5 flex-wrap">
                                   <span>{p.holesCompleted > 0 ? (isJapanese ? `${p.holesCompleted}ホール進行` : `${p.holesCompleted}홀 진행`) : (isJapanese ? 'スタート前' : '시작 전')}</span>
-                                  {p.tieBreakerReason && (
+                                  {room.gameMode === 'NEW_PERIO' && p.tieBreakerReason && (
                                     <span className="bg-amber-100 text-amber-900 border border-amber-300 px-1.5 py-0.2 rounded font-black text-[9px] shadow-2xs">
                                       🎯 {p.tieBreakerReason}
                                     </span>
@@ -2946,6 +3015,22 @@ ${origin}/club/${room.id}`;
                                         >
                                           {p.totalStrokes > 0 ? diffStr : ''}
                                         </div>
+                                        {(p.tieBreakReason || p.tieBreakerReason) && (
+                                          <button
+                                            type="button"
+                                            data-testid={`tie-reason-badge-${p.playerName}`}
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              if (p.totalStrokes > 0) {
+                                                setTieDetailTargetScore(p.totalStrokes);
+                                              }
+                                            }}
+                                            className="mt-0.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-[9.5px] font-black cursor-pointer shadow-2xs"
+                                          >
+                                            <span>{p.tieBreakReason || p.tieBreakerReason}</span>
+                                            <span>🔍</span>
+                                          </button>
+                                        )}
                                       </>
                                     )}
                                     {isMaskedTotalOnly && (
@@ -6205,6 +6290,11 @@ ${origin}/club/${room.id}`;
                 </div>
               </div>
 
+              {/* [STEP 1-2] 동타 백카운트 기준 & [예외 규정 설정 ▾] */}
+              {cfgGameMode === 'STROKE' && (
+                <TournamentTieRuleAccordion value={cfgTieRule} onChange={setCfgTieRule} compact />
+              )}
+
               {/* [STEP 2] 우승자 독식 방지 (시상 유예) 규정 */}
               <div className="bg-purple-50/70 p-3 rounded-2xl border border-purple-200/80 space-y-2.5">
                 <div className="flex items-center gap-1.5 text-xs font-black text-purple-950">
@@ -6864,6 +6954,76 @@ ${origin}/club/${room.id}`;
           </div>
         </div>
       )}
+
+      {/* 🔍 동타자 코스별 합계 & 역순 홀 상세 비교 모달 */}
+      <TieBreakDetailModal
+        isOpen={tieDetailTargetScore !== null}
+        onClose={() => setTieDetailTargetScore(null)}
+        tiedScore={tieDetailTargetScore || 0}
+        tieRule={room.tieRule || DEFAULT_TIE_RULE}
+        candidates={displayIndividuals
+          .filter((item) => item.totalStrokes === tieDetailTargetScore)
+          .map((fp) => ({
+            playerId: fp.playerId,
+            playerName: fp.playerName,
+            groupLabel: `${fp.groupNumber}조`,
+            totalScore: fp.totalStrokes,
+            displayRankLabel: fp.displayRankLabel || `${fp.rank}위`,
+            tieBreakReason: fp.tieBreakReason || fp.tieBreakerReason,
+            decidingCourse: fp.decidingCourse,
+            decidingHole: fp.decidingHole,
+            courses: fp.courses || room.selectedCourseLetters || ['A', 'B'],
+            courseSums: fp.courseSums || {},
+            fixedCourseHoles: fp.fixedCourseHoles || {},
+            back6Sum: fp.back6Sum || 0,
+            back3Sum: fp.back3Sum || 0,
+            birthDate: fp.birthDate,
+            isPlayoffWinner: fp.isPlayoffWinner,
+          }))}
+      />
+
+      {/* 🏆 1위 동타 연장전(서든데스/니어핀) 수동 확정 모달 */}
+      <FirstPlacePlayoffModal
+        isOpen={showFirstPlacePlayoffModal}
+        onClose={() => setShowFirstPlacePlayoffModal(false)}
+        tiedScore={
+          displayIndividuals.find((item) => item.isFirstPlaceTieGroup && item.totalStrokes > 0)?.totalStrokes || 0
+        }
+        currentResolution={room.playoffResolution}
+        candidates={displayIndividuals
+          .filter((item) => item.isFirstPlaceTieGroup && item.totalStrokes > 0)
+          .map((fp) => ({
+            playerId: fp.playerId,
+            playerName: fp.playerName,
+            groupLabel: `${fp.groupNumber}조`,
+            totalScore: fp.totalStrokes,
+            displayRankLabel: fp.displayRankLabel || `${fp.rank}위`,
+            tieBreakReason: fp.tieBreakReason || fp.tieBreakerReason,
+            decidingCourse: fp.decidingCourse,
+            decidingHole: fp.decidingHole,
+            courses: fp.courses || room.selectedCourseLetters || ['A', 'B'],
+            courseSums: fp.courseSums || {},
+            fixedCourseHoles: fp.fixedCourseHoles || {},
+            back6Sum: fp.back6Sum || 0,
+            back3Sum: fp.back3Sum || 0,
+            birthDate: fp.birthDate,
+            isPlayoffWinner: fp.isPlayoffWinner,
+          }))}
+        onConfirmWinner={(resolution: PlayoffResolution) => {
+          const updated = ClubStorage.savePlayoffResolution(room.id, resolution);
+          if (updated) {
+            setRoom(updated);
+            showToast(`🏆 1위 연장전 결과 '${resolution.winnerName}' 단독 우승으로 확정되었습니다!`);
+          }
+        }}
+        onResetPlayoff={() => {
+          const updated = ClubStorage.savePlayoffResolution(room.id, null);
+          if (updated) {
+            setRoom(updated);
+            showToast('표준 백카운트 기준 순위로 복원되었습니다.');
+          }
+        }}
+      />
     </div>
   );
 }
