@@ -103,11 +103,25 @@ export const CourseSearchModal: React.FC<CourseSearchModalProps> = ({
   isJapanese = false,
 }) => {
   const [query, setQuery] = useState<string>('');
+  const [jpTick, setJpTick] = useState<number>(0);
+
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const needsJp =
+      isJapanese ||
+      /[\u3040-\u30ff]|일본|홋카이도|삿포로|마쿠베츠|도쿄|오사카|후쿠오카|오키나와|jp-/i.test(query);
+    if (needsJp) {
+      ParkOnStorage.ensureJapanCourses(true).then((ready) => {
+        if (ready) setJpTick((t) => t + 1);
+      });
+    }
+  }, [isOpen, isJapanese, query]);
 
   const courses = useMemo(() => {
     if (!isOpen) return [];
+    void jpTick;
     return ParkOnStorage.getAllCourses();
-  }, [isOpen]);
+  }, [isOpen, jpTick]);
 
   const trimmedQ = query.trim();
 

@@ -4696,32 +4696,38 @@ ${shareUrl}`;
       clubs[idx] = club;
 
       const stripGroupImages = (groups?: any[]) =>
-        Array.isArray(groups) ? groups.map((g) => ({ ...g, imageUrl: undefined })) : undefined;
+        Array.isArray(groups)
+          ? groups.map((g) => ({ ...g, imageUrl: undefined, imageUrls: undefined }))
+          : undefined;
+
+      const stripOldChroniclePhotos = (ch: ClubChronicleTournament): ClubChronicleTournament => ({
+        ...ch,
+        awardCardUrl: undefined,
+        scorecardPhotos: undefined,
+        quickScoreGroups: stripGroupImages(ch.quickScoreGroups),
+      });
 
       try {
         localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(clubs));
       } catch {
-        const lightChronicle: ClubChronicleTournament = {
-          ...chronicle,
-          awardCardUrl: undefined,
-          scorecardPhotos: (chronicle.scorecardPhotos || []).slice(0, 2),
-          quickScoreGroups: stripGroupImages(chronicle.quickScoreGroups),
-        };
-        const rest = existing.filter((ch) => ch.id !== chronicle.id);
-        club.chronicles = [lightChronicle, ...rest].slice(0, 40);
+        // 1차 자동 정리: 과거 대회(2번째 이전)의 무거운 사진만 먼저 비우고 최신 대회 사진 + 전 대회 등수·타수는 100% 보존!
+        const restTrimmed = existing
+          .filter((ch) => ch.id !== chronicle.id)
+          .map((ch, rIdx) => (rIdx >= 1 ? stripOldChroniclePhotos(ch) : ch));
+        club.chronicles = [chronicle, ...restTrimmed].slice(0, 50);
         clubs[idx] = club;
         try {
           localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(clubs));
         } catch {
-          const minimalChronicle: ClubChronicleTournament = {
-            ...chronicle,
-            awardCardUrl: undefined,
-            scorecardPhotos: undefined,
-            quickScoreGroups: stripGroupImages(chronicle.quickScoreGroups),
-          };
-          club.chronicles = [minimalChronicle, ...rest].slice(0, 40);
+          // 2차 최종 안전망: 모든 연대기의 이미지만 비우고 대회 점수·등수 기록은 100% 영구 보존
+          const allScoresPreserved = [chronicle, ...existing.filter((ch) => ch.id !== chronicle.id)]
+            .slice(0, 50)
+            .map((ch) => stripOldChroniclePhotos(ch));
+          club.chronicles = allScoresPreserved;
           clubs[idx] = club;
-          localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(clubs));
+          try {
+            localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(clubs));
+          } catch {}
         }
       }
       try {

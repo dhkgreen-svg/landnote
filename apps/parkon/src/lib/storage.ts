@@ -37,9 +37,64 @@ import {
 import { DEFAULT_COURSES, generateStandardHoles } from './defaultCourses';
 import { getCachedMasterCourseSpecs } from './courseSpecClient';
 import { isDummyTemplateCourse, sanitizeLegacyDummyCourse, sanitizeLegacyCrowdSpecsMap, PRE_VERIFIED_REAL_COURSE_NAMES } from './courseSpecShared';
-import { JAPAN_DEFAULT_COURSES } from './courseLocalization';
+import { JAPAN_DEFAULT_COURSES, loadJapanCoursesOnDemand } from './courseLocalization';
 
-export const ALL_BASE_COURSES: Course[] = [...DEFAULT_COURSES, ...JAPAN_DEFAULT_COURSES];
+export const ALL_BASE_COURSES: Course[] = [...DEFAULT_COURSES];
+
+let japanAppendedToBase = false;
+let japanSyncInFlight: Promise<boolean> | null = null;
+
+function shouldAutoLoadJapanCourses(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (localStorage.getItem('parkon_service_country_v1') === 'JP') return true;
+    if (localStorage.getItem('parky_user_selected_country') === 'JP') return true;
+    if (localStorage.getItem('parkon_language_preference') === 'ja') return true;
+    if (localStorage.getItem('parky_lang') === 'ja') return true;
+    const homeId = localStorage.getItem('parkon_home_course_id_v1') || '';
+    if (homeId.startsWith('jp-')) return true;
+    const mockLoc = localStorage.getItem('parky_mock_location') || '';
+    if (mockLoc.includes('JP_')) return true;
+    if (typeof navigator !== 'undefined' && (navigator.language || '').toLowerCase().startsWith('ja')) {
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+export function ensureJapanBaseCourses(force = false): Promise<boolean> {
+  if (japanAppendedToBase && JAPAN_DEFAULT_COURSES.length > 0) {
+    return Promise.resolve(true);
+  }
+  if (!force && !shouldAutoLoadJapanCourses()) {
+    return Promise.resolve(false);
+  }
+  if (!japanSyncInFlight) {
+    japanSyncInFlight = loadJapanCoursesOnDemand()
+      .then((jpCourses) => {
+        if (!japanAppendedToBase && jpCourses.length > 0) {
+          const existingIds = new Set(ALL_BASE_COURSES.map((c) => c.id));
+          for (const jc of jpCourses) {
+            if (!existingIds.has(jc.id)) {
+              ALL_BASE_COURSES.push(jc);
+              existingIds.add(jc.id);
+            }
+          }
+          japanAppendedToBase = true;
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('parkon_country_changed', { detail: { japanLoaded: true } }));
+            window.dispatchEvent(new Event('storage'));
+          }
+          return true;
+        }
+        return false;
+      })
+      .finally(() => {
+        japanSyncInFlight = null;
+      });
+  }
+  return japanSyncInFlight;
+}
 
 export interface CourseConditionEvaluation {
   state: CourseConditionState;
@@ -521,10 +576,23 @@ export const ParkOnStorage = {
   // 0. 서비스 국가 (한국 KR / 일본 JP) 관리 및 가상 GPS
   getServiceCountry(): 'KR' | 'JP' {
     if (typeof window === 'undefined') return 'KR';
-    const saved = localStorage.getItem(STORAGE_KEYS.SERVICE_COUNTRY);
+    const saved =
+      localStorage.getItem(STORAGE_KEYS.SERVICE_COUNTRY) ||
+      localStorage.getItem('parky_user_selected_country');
     if (saved === 'JP' || saved === 'KR') return saved;
-    const lang = localStorage.getItem('parkon_language_preference');
-    return lang === 'ja' ? 'JP' : 'KR';
+    const lang =
+      localStorage.getItem('parkon_language_preference') ||
+      localStorage.getItem('parky_lang');
+    if (lang === 'ja') return 'JP';
+    if (lang === 'ko') return 'KR';
+    if (typeof navigator !== 'undefined' && (navigator.language || '').toLowerCase().startsWith('ja')) {
+      return 'JP';
+    }
+    return 'KR';
+  },
+
+  ensureJapanCourses(force = true): Promise<boolean> {
+    return ensureJapanBaseCourses(force);
   },
 
   setServiceCountry(country: 'KR' | 'JP'): void {
@@ -533,6 +601,7 @@ export const ParkOnStorage = {
     if (country === 'JP') {
       localStorage.setItem('parkon_language_preference', 'ja');
       this.setHomeCourseId('jp-course-makubetsu-tsutsujigaoka');
+      void ensureJapanBaseCourses(true);
     } else {
       localStorage.setItem('parkon_language_preference', 'ko');
       this.setHomeCourseId('course-gumi-dongrak');
@@ -1134,6 +1203,9 @@ export const ParkOnStorage = {
   // 4. Courses (Defaults + Custom Created / Modified + Crowdsourced Specs)
   getAllCourses(): Course[] {
     if (typeof window === 'undefined') return ALL_BASE_COURSES;
+    if (!japanAppendedToBase && shouldAutoLoadJapanCourses()) {
+      void ensureJapanBaseCourses(true);
+    }
     try {
       const customData = localStorage.getItem(STORAGE_KEYS.CUSTOM_COURSES);
       let customCourses: Course[] = customData ? JSON.parse(customData) : [];

@@ -7842,7 +7842,7 @@ ${shareUrl}`;
                       </div>
                       <p className="text-[11px] text-stone-700 font-medium leading-relaxed">
                         {isJapanese ? (
-                          <>ルーム開設時にParkOn全国ラウンジに<strong>「[挑戦チーム募集] 親善交流戦」</strong>告知が自動登録され、他クラブが[挑戦申請]を押し主催者が承認すると対抗戦が成立します！</>
+                          <>ルーム開設時にPARKY APP全国ラウンジに<strong>「[挑戦チーム募集] 親善交流戦」</strong>告知が自動登録され、他クラブが[挑戦申請]を押し主催者が承認すると対抗戦が成立します！</>
                         ) : (
                           <>방 개설 시 파키 앱 (PARKY APP) 전국 라운지에 <strong>'[도전팀 구함] 친선 교류전'</strong> 공지가 자동 등록되며, 다른 클럽이 [도전 신청]을 누르고 주최자가 승낙하면 대항전이 성립됩니다!</>
                         )}
@@ -10883,7 +10883,7 @@ ${shareUrl}`;
                 <ul className="text-[11px] text-stone-700 space-y-1 list-disc list-inside leading-relaxed font-medium">
                   {isJapanese ? (
                     <>
-                      <li><strong>会員申込</strong>: 会員がLINEリンクをタップするかParkOnに接続すると、本人の名前で1秒で申込完了し待機リストに登録されます。</li>
+                      <li><strong>会員申込</strong>: 会員がLINEリンクをタップするかPARKY APPに接続すると、本人の名前で1秒で申込完了し待機リストに登録されます。</li>
                       <li><strong>ゲスト追加</strong>: 管理室で <code>[➕ ゲスト/現場追加]</code> から外部招待客や当日来場者を即座に追加できます。</li>
                       <li><strong>組編成</strong>: 受付締切後、管理室で <code>[🎲 スマート組編成]</code> を押すと最も公平に自動組分けされます。</li>
                     </>

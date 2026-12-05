@@ -79,6 +79,14 @@ export default function HomePage() {
   const [showPaperScorecardModal, setShowPaperScorecardModal] = useState<boolean>(false);
   const [medalsViewSubTab, setMedalsViewSubTab] = useState<'COURSES_TOUR' | 'MEDALS_RANK'>('COURSES_TOUR');
   const [courseRegionFilter, setCourseRegionFilter] = useState<'ALL' | 'KR' | 'OVERSEAS'>('ALL');
+
+  useEffect(() => {
+    if (isJapanese || serviceCountry === 'JP' || courseRegionFilter === 'OVERSEAS') {
+      ParkOnStorage.ensureJapanCourses(true).then((ready) => {
+        if (ready) setCourses(ParkOnStorage.getAllCourses());
+      });
+    }
+  }, [isJapanese, serviceCountry, courseRegionFilter]);
   const [showNationalStatsModal, setShowNationalStatsModal] = useState<boolean>(false);
   const [showRulesWebtoonModal, setShowRulesWebtoonModal] = useState<boolean>(false);
   const [showRulesSolomonPopup, setShowRulesSolomonPopup] = useState<boolean>(false);

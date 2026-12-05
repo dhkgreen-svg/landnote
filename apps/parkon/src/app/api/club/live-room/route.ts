@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { supabase } from '@/lib/supabase';
 import { ClubEventRoom, ClubPlayer, ClubGroup } from '@/types/club';
 
 // 10인 모의 정기전 데이터
@@ -177,8 +178,14 @@ function getRoomStateForStep(step: number): ClubEventRoom {
   return baseRoom;
 }
 
-// 글로벌 인메모리 보관소
-const getLiveMap = (): Map<string, { room: ClubEventRoom; step: number }> => {
+interface LiveClubEntry {
+  room: ClubEventRoom;
+  step: number;
+  updatedAt?: number;
+}
+
+// 글로벌 인메모리 보관소 (오프라인/로컬 폴백 겸용)
+const getLiveMap = (): Map<string, LiveClubEntry> => {
   const g = globalThis as any;
   if (!g.__pakiLiveClubRooms) {
     g.__pakiLiveClubRooms = new Map();
@@ -186,20 +193,81 @@ const getLiveMap = (): Map<string, { room: ClubEventRoom; step: number }> => {
   return g.__pakiLiveClubRooms;
 };
 
+async function loadClubLiveEntry(id: string): Promise<LiveClubEntry | undefined> {
+  const liveMap = getLiveMap();
+  const mem = liveMap.get(id);
+  if (id.startsWith('sim_')) return mem;
+
+  try {
+    const dbKey = `clublive_${id}`;
+    const { data, error } = await supabase
+      .from('round_rooms')
+      .select('round_session, updated_at')
+      .eq('room_id', dbKey)
+      .maybeSingle();
+
+    if (data && !error && data.round_session && data.round_session.room) {
+      const dbTs = Number(data.updated_at || data.round_session.updatedAt || 0);
+      if (mem && (mem.updatedAt || 0) > dbTs) {
+        return mem;
+      }
+      const loaded: LiveClubEntry = {
+        room: data.round_session.room,
+        step: Number(data.round_session.step ?? 0),
+        updatedAt: dbTs || Date.now(),
+      };
+      liveMap.set(id, loaded);
+      return loaded;
+    }
+  } catch {
+    // Fallback to memory if Supabase unreachable
+  }
+  return mem;
+}
+
+async function saveClubLiveEntry(id: string, entry: LiveClubEntry): Promise<void> {
+  const liveMap = getLiveMap();
+  const now = Date.now();
+  const stamped: LiveClubEntry = { ...entry, updatedAt: now };
+  liveMap.set(id, stamped);
+  if (id.startsWith('sim_')) return;
+
+  try {
+    const dbKey = `clublive_${id}`;
+    await supabase.from('round_rooms').upsert(
+      {
+        room_id: dbKey,
+        leader_name: stamped.room.hostName || '총무',
+        course_id: stamped.room.courseId || 'course-gumi-dongrak',
+        course_name: stamped.room.courseName || '파크골프장',
+        course_letter: (stamped.room.selectedCourseLetters && stamped.room.selectedCourseLetters[0]) || 'A',
+        start_hole_index: 1,
+        player_count: stamped.room.targetTotalPlayers || 10,
+        players: [],
+        status: stamped.room.status === 'FINISHED' ? 'COMPLETED' : stamped.room.status === 'PLAYING' ? 'STARTED' : 'WAITING',
+        round_session: stamped,
+        updated_at: now,
+      },
+      { onConflict: 'room_id' }
+    );
+  } catch {
+    // Keep memory copy if Supabase write fails
+  }
+}
+
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const id = searchParams.get('id') || 'tourney-10p-live';
   const stepParam = searchParams.get('step');
-  const liveMap = getLiveMap();
 
-  let entry = liveMap.get(id);
+  let entry = await loadClubLiveEntry(id);
 
   if (stepParam !== null && stepParam !== undefined) {
     const stepNum = parseInt(stepParam, 10);
     if (!isNaN(stepNum) && stepNum >= 0 && stepNum <= 5) {
       const room = getRoomStateForStep(stepNum);
       entry = { room, step: stepNum };
-      liveMap.set(id, entry);
+      await saveClubLiveEntry(id, entry);
       return NextResponse.json({ success: true, room, step: stepNum });
     }
   }
@@ -208,7 +276,7 @@ export async function GET(req: NextRequest) {
     // 기본적으로 0단계(대회 공지 전 / 초대 대기) 상태로 시작
     const room = getRoomStateForStep(0);
     entry = { room, step: 0 };
-    liveMap.set(id, entry);
+    await saveClubLiveEntry(id, entry);
   }
 
   return NextResponse.json({ success: true, room: entry.room, step: entry.step });
@@ -217,8 +285,12 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const liveMap = getLiveMap();
     const roomId = body.roomId || (body.room && body.room.id) || 'tourney-10p-live';
+    const existingEntry = await loadClubLiveEntry(roomId);
+    const liveMap = {
+      get: (k: string) => (k === roomId ? existingEntry : getLiveMap().get(k)),
+      set: (k: string, val: LiveClubEntry) => saveClubLiveEntry(k, val),
+    };
 
     if (body.action === 'START_MATCH') {
       let entry = liveMap.get(roomId);
@@ -242,7 +314,7 @@ export async function POST(req: NextRequest) {
         g.status = 'WAITING';
       });
       entry.step = 3;
-      liveMap.set(roomId, entry);
+      await liveMap.set(roomId, entry);
       return NextResponse.json({ success: true, room: entry.room, message: '대회 출발 준비 완료! 전 조 대기실 가동' });
     }
 
@@ -257,7 +329,7 @@ export async function POST(req: NextRequest) {
         grp.status = 'PLAYING';
         (grp as any).startedAt = body.startedAt || Date.now();
       }
-      liveMap.set(roomId, entry);
+      await liveMap.set(roomId, entry);
       return NextResponse.json({ success: true, room: entry.room, message: `${body.groupNumber}조 경기 시작!` });
     }
 
@@ -283,7 +355,7 @@ export async function POST(req: NextRequest) {
         delete (g as any).startedAt;
       });
       entry.step = 3;
-      liveMap.set(roomId, entry);
+      await liveMap.set(roomId, entry);
       return NextResponse.json({ success: true, room: entry.room, message: '조 편성 확정 및 회원들에게 전송 완료!' });
     }
 
@@ -303,13 +375,13 @@ export async function POST(req: NextRequest) {
         entry.room.startMode = body.startMode;
       }
       entry.step = 2;
-      liveMap.set(roomId, entry);
+      await liveMap.set(roomId, entry);
       return NextResponse.json({ success: true, room: entry.room, message: '가편성 결과 생성 완료' });
     }
 
     if (body.action === 'RESET_TO_STAGE0') {
       const room = getRoomStateForStep(0);
-      liveMap.set(roomId, { room, step: 0 });
+      await liveMap.set(roomId, { room, step: 0 });
       return NextResponse.json({ success: true, room, message: '대회 공지 전(초기 초대 대기) 상태로 초기화되었습니다.' });
     }
 
@@ -338,7 +410,7 @@ export async function POST(req: NextRequest) {
         });
       }
       entry.step = 1;
-      liveMap.set(roomId, entry);
+      await liveMap.set(roomId, entry);
       return NextResponse.json({ success: true, room: entry.room, message: '대회가 공식 공지되고 클럽원들에게 초대장이 전송되었습니다!' });
     }
 
@@ -368,7 +440,7 @@ export async function POST(req: NextRequest) {
         entry.room.waitingPool.push(newPlayer);
       }
       entry.step = 1;
-      liveMap.set(roomId, entry);
+      await liveMap.set(roomId, entry);
       return NextResponse.json({ success: true, room: entry.room, message: `${userName} 님 참가 신청 완료!` });
     }
 
@@ -391,13 +463,13 @@ export async function POST(req: NextRequest) {
         handicapTier: 'INTERMEDIATE'
       }));
       entry.step = 1;
-      liveMap.set(roomId, entry);
+      await liveMap.set(roomId, entry);
       return NextResponse.json({ success: true, room: entry.room, message: '클럽원 9명이 전원 초대장을 수락하고 출석을 완료했습니다!' });
     }
 
     if (body.action === 'RESET_TO_STAGE1') {
       const room = getRoomStateForStep(1);
-      liveMap.set(roomId, { room, step: 1 });
+      await liveMap.set(roomId, { room, step: 1 });
       return NextResponse.json({ success: true, room, message: '1단계(모집/출석 확인)로 초기화되었습니다.' });
     }
 
@@ -436,7 +508,7 @@ export async function POST(req: NextRequest) {
 
       entry.room.waitingPool.push(newGuest);
       entry.room.targetTotalPlayers = Math.max(10, entry.room.waitingPool.length);
-      liveMap.set(roomId, entry);
+      await liveMap.set(roomId, entry);
       return NextResponse.json({ success: true, room: entry.room, message: `${guestName} 님이 출석 대기실에 추가되었습니다.` });
     }
 
@@ -452,7 +524,7 @@ export async function POST(req: NextRequest) {
         );
       }
       entry.room.targetTotalPlayers = Math.max(10, entry.room.waitingPool?.length || 0);
-      liveMap.set(roomId, entry);
+      await liveMap.set(roomId, entry);
       return NextResponse.json({ success: true, room: entry.room, message: '참가자 명단에서 제외되었습니다.' });
     }
 
@@ -460,7 +532,7 @@ export async function POST(req: NextRequest) {
       let entry = liveMap.get(roomId);
       const currentStep = entry ? entry.step : 1;
       entry = { room: body.room, step: currentStep };
-      liveMap.set(roomId, entry);
+      await liveMap.set(roomId, entry);
       return NextResponse.json({ success: true, room: entry.room });
     }
 
@@ -495,19 +567,19 @@ export async function POST(req: NextRequest) {
         room.status = 'PLAYING';
       }
 
-      liveMap.set(roomId, { room, step: 4 });
+      await liveMap.set(roomId, { room, step: 4 });
       return NextResponse.json({ success: true, room, message: `${groupNum}조 ${hole}번 홀 타수 저장 완료` });
     }
 
     if (body.step) {
       const stepNum = parseInt(body.step, 10);
       const room = getRoomStateForStep(stepNum);
-      liveMap.set(room.id, { room, step: stepNum });
+      await liveMap.set(room.id, { room, step: stepNum });
       return NextResponse.json({ success: true, room, step: stepNum });
     }
 
     if (body.room && body.room.id) {
-      liveMap.set(body.room.id, { room: body.room, step: 0 });
+      await liveMap.set(body.room.id, { room: body.room, step: 0 });
       return NextResponse.json({ success: true, room: body.room });
     }
 

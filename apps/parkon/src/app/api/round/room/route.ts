@@ -73,19 +73,29 @@ async function getRoom(roomId: string): Promise<ParkOnRoom | null> {
     candidateIds.push(roomId.replace('room_', 'round_'));
   }
 
+  // Find any cached in-memory candidate first (used immediately for sim_room_ or as fallback/freshness baseline)
+  let memCandidate: ParkOnRoom | null = null;
   for (const cid of candidateIds) {
     if (memoryMap.has(cid)) {
-      return memoryMap.get(cid)!;
+      memCandidate = memoryMap.get(cid)!;
+      break;
+    }
+  }
+  if (!memCandidate) {
+    for (const r of Array.from(memoryMap.values())) {
+      if (r.roundId && candidateIds.includes(r.roundId)) {
+        memCandidate = r;
+        break;
+      }
     }
   }
 
-  // Also search by roundId inside memoryMap
-  for (const r of Array.from(memoryMap.values())) {
-    if (r.roundId && candidateIds.includes(r.roundId)) {
-      return r;
-    }
+  if (roomId.startsWith('sim_room_')) {
+    return memCandidate;
   }
 
+  // DB-First across serverless instances: always check Supabase round_rooms so another instance's
+  // stale memoryMap never hides newly entered hole scores!
   try {
     for (const cid of candidateIds) {
       const { data, error } = await supabase
@@ -95,6 +105,10 @@ async function getRoom(roomId: string): Promise<ParkOnRoom | null> {
         .maybeSingle();
 
       if (data && !error) {
+        const dbUpdatedAt = Number(data.updated_at || 0);
+        if (memCandidate && memCandidate.updatedAt > dbUpdatedAt) {
+          return memCandidate;
+        }
         const parsed: ParkOnRoom = {
           roomId: data.room_id,
           leaderName: data.leader_name,
@@ -107,7 +121,7 @@ async function getRoom(roomId: string): Promise<ParkOnRoom | null> {
           status: data.status,
           roundId: data.round_id,
           roundSession: data.round_session,
-          updatedAt: Number(data.updated_at || Date.now()),
+          updatedAt: dbUpdatedAt || Date.now(),
         };
         memoryMap.set(roomId, parsed);
         memoryMap.set(cid, parsed);
@@ -119,6 +133,10 @@ async function getRoom(roomId: string): Promise<ParkOnRoom | null> {
     }
   } catch (e) {
     // Graceful fallback to memory
+  }
+
+  if (memCandidate) {
+    return memCandidate;
   }
 
   // If still not found and it is a club group round room, synthesize a clean default group room without fake celebrity names

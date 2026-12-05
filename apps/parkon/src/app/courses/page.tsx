@@ -301,11 +301,20 @@ export default function CoursesPage() {
       setCountryFilter('KR');
     }
   }, [isJapanese, isKorean]);
-  
+
   // Search input and applied search term
   const [inputQuery, setInputQuery] = useState<string>('');
   const [appliedQuery, setAppliedQuery] = useState<string>('');
   const [expandedCourseId, setExpandedCourseId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const hasJpQuery = /[\u3040-\u30ff\u4e00-\u9faf]|마쿠베츠|삿포로|홋카이도/.test(appliedQuery || inputQuery);
+    if (isJapanese || countryFilter === 'JP' || hasJpQuery) {
+      ParkOnStorage.ensureJapanCourses(true).then((ready) => {
+        if (ready) setCourses(ParkOnStorage.getAllCourses());
+      });
+    }
+  }, [isJapanese, countryFilter, appliedQuery, inputQuery]);
 
   // 8 Service Mode State: RESTAURANT | SCREEN | TOUR | CLUB | RANGE_LESSON | SHOP | MARKET | REVIEW
   type MainServiceTab =
@@ -326,7 +335,13 @@ export default function CoursesPage() {
 
   // Affiliated Stores & Auction State
   const [affiliatedStores, setAffiliatedStores] = useState<AffiliatedStore[]>(() => AuctionStorage.getAllStores());
-  const [selectedStoreCourseId, setSelectedStoreCourseId] = useState<string>(() => ParkOnStorage.getHomeCourseId() || 'course-gumi-dongrak');
+  const [selectedStoreCourseId, setSelectedStoreCourseId] = useState<string>(
+    () =>
+      ParkOnStorage.getHomeCourseId() ||
+      (ParkOnStorage.getServiceCountry() === 'JP'
+        ? 'jp-course-makubetsu-tsutsujigaoka'
+        : 'course-gumi-dongrak')
+  );
   const [showCourseSelectModal, setShowCourseSelectModal] = useState<boolean>(false);
   const [courseSelectSearchTerm, setCourseSelectSearchTerm] = useState<string>('');
   const [courseSelectRegionFilter, setCourseSelectRegionFilter] = useState<string>('ALL');
@@ -1039,8 +1054,9 @@ export default function CoursesPage() {
   const isSearchActive = activeSearchTerm.length > 0 || countryFilter !== 'ALL';
 
   const filteredCourses = courses.filter((c) => {
-        // Country filter check
-        if (countryFilter === 'KR' && c.country === 'JP') return false;
+        // Country filter check (explicit Japanese kana/kanji or JP region search bypasses KR-only filter)
+        const explicitJpSearch = /[\u3040-\u30ff]|마쿠베츠|삿포로|홋카이도|일본/.test(activeSearchTerm);
+        if (countryFilter === 'KR' && c.country === 'JP' && !explicitJpSearch) return false;
         if (countryFilter === 'JP' && c.country !== 'JP') return false;
 
         // If asking for all
@@ -1314,7 +1330,15 @@ export default function CoursesPage() {
               </span>
             </div>
             <p className="text-xs sm:text-sm text-emerald-100 font-medium pl-0.5">
-              현재 선택하신 <strong className="text-amber-300 font-black underline underline-offset-2">{dual.primary}</strong> 구장 주변 업체 & 편의시설 둘러보기
+              {isJapanese ? (
+                <>
+                  現在選択中の <strong className="text-amber-300 font-black underline underline-offset-2">{dual.primary}</strong> 周辺のグルメ・便利施設を見る
+                </>
+              ) : (
+                <>
+                  현재 선택하신 <strong className="text-amber-300 font-black underline underline-offset-2">{dual.primary}</strong> 구장 주변 업체 &amp; 편의시설 둘러보기
+                </>
+              )}
             </p>
           </div>
         );

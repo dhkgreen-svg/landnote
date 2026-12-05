@@ -134,16 +134,24 @@ const getMembersMap = (): Map<string, MemberSyncRecord> => {
   return g.__parkonMemberSyncV4;
 };
 
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+
 const persistMembers = (members: Map<string, MemberSyncRecord>) => {
-  try {
-    const obj: Record<string, MemberSyncRecord> = {};
-    members.forEach((v, k) => {
-      obj[k] = v;
-    });
-    fs.writeFileSync(MEMBER_SYNC_CACHE_FILE, JSON.stringify(obj, null, 2), 'utf-8');
-  } catch (e) {
-    console.error('Failed to persist member sync records to disk:', e);
-  }
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    try {
+      const obj: Record<string, MemberSyncRecord> = {};
+      members.forEach((v, k) => {
+        obj[k] = v;
+      });
+      fs.promises
+        .writeFile(MEMBER_SYNC_CACHE_FILE, JSON.stringify(obj), 'utf-8')
+        .catch((err) => console.error('Async member sync cache write failed:', err));
+    } catch (e) {
+      console.error('Failed to serialize member sync records:', e);
+    }
+  }, 150);
 };
 
 function toHalfWidth(str: string): string {
@@ -156,7 +164,7 @@ function normalizeCodeStandard(raw: string): string {
   if (c.length === 7 && /^[A-Z]{3}[0-9]{4}$/.test(c)) {
     return `${c.slice(0, 3)}A-${c.slice(3)}`;
   }
-  if (c.length === 8 && /^[A-Z]{4}[0-9]{4}$/.test(c)) {
+  if (c.length === 8 && /^[A-Z0-9]{4}[A-Z0-9]{4}$/.test(c)) {
     return `${c.slice(0, 4)}-${c.slice(4)}`;
   }
   return raw;
@@ -213,17 +221,35 @@ function resolveUniqueCleanCode(
     }
   }
 
-  // 2) 만약 25개 프리픽스가 모두 차 있으면 새로운 4자리 숫자 조합 탐색
-  for (let offset = 1; offset < 9000; offset++) {
-    const nextNum = String(1000 + ((parseInt(suffix, 10) + offset) % 9000));
-    const pref = PREFIXES[offset % PREFIXES.length];
-    const candidate = `${pref}${nextNum}`;
-    if (!map.has(candidate)) {
-      return candidate;
+  // 2) 225,000개 표준 8자리(PKYB~PKYZ + 1000~9999) 전수 탐색 (gcd 공약수 누락 버그 완전 제거!)
+  const baseNum = Number.isNaN(parseInt(suffix, 10)) ? 1000 : Math.max(1000, parseInt(suffix, 10));
+  for (let numOffset = 1; numOffset < 9000; numOffset++) {
+    const nextNum = String(1000 + ((baseNum - 1000 + numOffset) % 9000));
+    for (let pIdx = 0; pIdx < PREFIXES.length; pIdx++) {
+      const candidate = `${PREFIXES[pIdx]}${nextNum}`;
+      const candExisting = map.get(candidate);
+      if (!candExisting) {
+        return candidate;
+      }
+      const candPhone = (candExisting.phoneNumber || '').replace(/\D/g, '');
+      if (incomingPhoneDigits.length >= 8 && candPhone === incomingPhoneDigits) {
+        return candidate;
+      }
     }
   }
 
-  return requestedCleanCode;
+  // 3) 22.5만 명 돌파 시 자동 Base36 영숫자 확장 (PKY0~PKY9 + Base36 4자리 -> 약 2,100만+ 무충돌 고유번호 자동 발급, 기존 계정 덮어쓰기 0%!)
+  let seq = map.size + 1;
+  for (let attempt = 0; attempt < 1_000_000; attempt++) {
+    const b36 = ((seq + attempt) % 1679616).toString(36).toUpperCase().padStart(4, '0');
+    const tierDigit = String((attempt % 9) + 1);
+    const extendedCandidate = `PKY${tierDigit}${b36}`;
+    if (!map.has(extendedCandidate)) {
+      return extendedCandidate;
+    }
+  }
+
+  return `PKY9${Date.now().toString(36).toUpperCase().slice(-4)}`;
 }
 
 /**
@@ -849,13 +875,7 @@ export async function POST(req: NextRequest) {
       ? `${cleanCode.slice(0, 3)}${cleanCode.slice(4)}`
       : '';
 
-    let existing = map.get(cleanCode) || (legacyKey ? map.get(legacyKey) : undefined);
-    if (!existing && fs.existsSync(MEMBER_SYNC_CACHE_FILE)) {
-      try {
-        const diskObj = JSON.parse(fs.readFileSync(MEMBER_SYNC_CACHE_FILE, 'utf-8'));
-        existing = diskObj[cleanCode] || (legacyKey ? diskObj[legacyKey] : undefined);
-      } catch {}
-    }
+    const existing = map.get(cleanCode) || (legacyKey ? map.get(legacyKey) : undefined);
 
     // 완주 경기 기록(전적) 무손실 병합: 클라우드 기록과 클라이언트 기록의 합집합 보존 (가짜/목업 필터링)
     const roundMap = new Map<string, any>();

@@ -140,16 +140,43 @@ function loadOpenTournamentRecords(): ClubChronicleTournament[] {
   }
 }
 
+function stripTournamentHeavyImages(item: ClubChronicleTournament): ClubChronicleTournament {
+  return {
+    ...item,
+    awardCardUrl: undefined,
+    scorecardPhotos: undefined,
+    quickScoreGroups: Array.isArray(item.quickScoreGroups)
+      ? item.quickScoreGroups.map((g) => ({ ...g, imageUrl: undefined, imageUrls: undefined }))
+      : item.quickScoreGroups,
+  };
+}
+
 function upsertOpenTournamentRecord(rec: ClubChronicleTournament): ClubChronicleTournament[] {
   if (typeof window === 'undefined') return [];
+  const existing = loadOpenTournamentRecords();
+  const filtered = existing.filter((x) => x.id !== rec.id);
+  const next = [rec, ...filtered].slice(0, 30);
+
+  // 1차 시도: 원본 썸네일 포함 그대로 저장
   try {
-    const existing = loadOpenTournamentRecords();
-    const filtered = existing.filter((x) => x.id !== rec.id);
-    const next = [rec, ...filtered].slice(0, 20);
     localStorage.setItem(OPEN_TOURNAMENTS_STORAGE_KEY, JSON.stringify(next));
     return next;
   } catch {
-    return [];
+    // 2차 시도(5MB 한도 도달 시): 최신 2개 대회만 사진을 유지하고, 이전 대회들은 사진만 비우고 등수·타수 기록은 100% 영구 보존!
+    try {
+      const keepRecentPhotos = next.map((item, idx) => (idx >= 2 ? stripTournamentHeavyImages(item) : item));
+      localStorage.setItem(OPEN_TOURNAMENTS_STORAGE_KEY, JSON.stringify(keepRecentPhotos));
+      return keepRecentPhotos;
+    } catch {
+      // 3차 최종 안전망: 모든 사진 데이터만 비우고 점수·순위 데이터는 절대 유실 없이 저장
+      try {
+        const scoresOnly = next.map((item) => stripTournamentHeavyImages(item));
+        localStorage.setItem(OPEN_TOURNAMENTS_STORAGE_KEY, JSON.stringify(scoresOnly));
+        return scoresOnly;
+      } catch {
+        return [stripTournamentHeavyImages(rec)];
+      }
+    }
   }
 }
 
