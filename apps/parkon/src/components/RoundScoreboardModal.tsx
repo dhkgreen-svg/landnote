@@ -27,6 +27,7 @@ import { ParkOnStorage } from '@/lib/storage';
 import { DiamondTierBadge } from '@/components/DiamondTierBadge';
 import { calculateTier, getUserCompleted9Holes } from '@/lib/courseBlockTier';
 import { generateScorecardImage, GeneratedScorecardResult } from '@/lib/scorecardImageGenerator';
+import { sortLeaderboardWithBackCount } from '@/lib/backCountEngine';
 
 export interface RoundScoreboardModalProps {
   round: RoundSession | null;
@@ -38,6 +39,304 @@ export interface RoundScoreboardModalProps {
 }
 
 const COURSE_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'];
+const STD_9HOLE_PARS = [4, 3, 3, 4, 4, 3, 4, 3, 5];
+
+export interface RoundCoursePartSummary {
+  key: string;
+  cLetter: string;
+  round: number;
+  title: string;
+  shortTitle: string;
+  strokes: number;
+  holeArray: number[];
+}
+
+export interface RankedCompanionSummary {
+  player: RoundPlayer;
+  playerKey: string;
+  originalIdx: number;
+  isChecked: boolean;
+  rank: number | null;
+  isCoRanked: boolean;
+  hasScoreTie: boolean;
+  tieBreakReason?: string;
+  strokes: number;
+  diff: number;
+  scoredCount: number;
+  avgPerHole: string;
+  converted9Hole: string;
+  converted18Hole: string;
+  totalOB: number;
+  courseParts: RoundCoursePartSummary[];
+  courseBreakdownShort: string;
+  courseFormulaText: string;
+}
+
+/**
+ * 과거 라운드(연대기) 동반자 1·2·3·4등 및 코스별 합산(A+B 등) 표준 산출 함수
+ * - (사)대한파크골프협회 표준 스트로크 + 백카운트(역순 코스합 → 역순 홀별 타수 → 연장자) 적용
+ * - 선택된 코스(selectedSegmentKeys) 및 비교 체크된 동반자(checkedPlayerKeys) 실시간 연동 지원
+ */
+export function computeRoundCompanionRankings(
+  round: RoundSession | null | undefined,
+  options?: {
+    selectedSegmentKeys?: string[];
+    checkedPlayerKeys?: string[];
+    activeTotalPar?: number;
+  }
+): {
+  segments: Array<{
+    key: string;
+    cLetter: string;
+    round: number;
+    cIdx: number;
+    title: string;
+    shortTitle: string;
+    fullHoles: number[];
+    confirmedInSeg: number[];
+  }>;
+  activeSegments: Array<{
+    key: string;
+    cLetter: string;
+    round: number;
+    cIdx: number;
+    title: string;
+    shortTitle: string;
+    fullHoles: number[];
+    confirmedInSeg: number[];
+  }>;
+  entries: RankedCompanionSummary[];
+} {
+  if (!round || !Array.isArray(round.players) || round.players.length === 0) {
+    return { segments: [], activeSegments: [], entries: [] };
+  }
+
+  // 1) 확정 홀 목록 추출
+  let confirmed: number[] = [];
+  if (round.confirmedHoles && round.confirmedHoles.length > 0) {
+    confirmed = round.confirmedHoles;
+  } else {
+    const holeSet = new Set<number>();
+    round.players.forEach((p) => {
+      Object.keys(p.scores || {}).forEach((k) => {
+        const hNum = Number(k);
+        if (hNum > 0 && (Number(p.scores?.[hNum]) || 0) > 0) {
+          holeSet.add(hNum);
+        }
+      });
+    });
+    if (holeSet.size > 0) {
+      confirmed = Array.from(holeSet).sort((a, b) => a - b);
+    } else if (round.selectedHoleNumbers && round.selectedHoleNumbers.length > 0) {
+      confirmed = round.selectedHoleNumbers;
+    } else if (round.selectedCourseLetters && round.selectedCourseLetters.length > 0) {
+      round.selectedCourseLetters.forEach((letter) => {
+        const cIdx = Math.max(0, COURSE_LETTERS.indexOf(String(letter).trim().toUpperCase()));
+        for (let i = 0; i < 9; i++) confirmed.push(cIdx * 9 + 1 + i);
+      });
+    } else {
+      const hTotal = round.totalHoles && round.totalHoles > 0 ? round.totalHoles : 18;
+      confirmed = Array.from({ length: hTotal }, (_, i) => i + 1);
+    }
+  }
+
+  // 2) 코스 세그먼트(A코스, B코스...) 정규화 정렬 (회차 → A·B·C·D 고정 순서)
+  const rawSegs: Array<{ cLetter: string; round: number; cIdx: number }> = [];
+  confirmed.forEach((hNum) => {
+    const num = Number(hNum);
+    const base = ((num - 1) % 1000) + 1;
+    const roundNum = Math.floor((num - 1) / 1000) + 1;
+    const cIdx = Math.floor((base - 1) / 9);
+    const cLetter = COURSE_LETTERS[cIdx] || 'A';
+    if (!rawSegs.some((s) => s.cLetter === cLetter && s.round === roundNum)) {
+      rawSegs.push({ cLetter, round: roundNum, cIdx });
+    }
+  });
+  rawSegs.sort((a, b) => a.round - b.round || a.cIdx - b.cIdx);
+
+  const roundsPerLetter: Record<string, number> = {};
+  rawSegs.forEach((s) => {
+    roundsPerLetter[s.cLetter] = (roundsPerLetter[s.cLetter] || 0) + 1;
+  });
+
+  const segments = rawSegs.map((seg) => {
+    const key = `${seg.cLetter}_${seg.round}`;
+    const roundOffset = (seg.round - 1) * 1000;
+    const courseStartHole = seg.cIdx * 9 + 1;
+    const fullHoles = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => roundOffset + courseStartHole + i);
+    const confirmedInSeg = fullHoles.filter((h) => confirmed.includes(h));
+    const isMultiRound = roundsPerLetter[seg.cLetter] > 1 || seg.round > 1;
+    return {
+      key,
+      cLetter: seg.cLetter,
+      round: seg.round,
+      cIdx: seg.cIdx,
+      title: isMultiRound ? `${seg.cLetter}코스 (${seg.round}회차)` : `${seg.cLetter}코스`,
+      shortTitle: isMultiRound ? `${seg.cLetter}(${seg.round}회)` : seg.cLetter,
+      fullHoles,
+      confirmedInSeg: confirmedInSeg.length > 0 ? confirmedInSeg : fullHoles,
+    };
+  });
+
+  const selKeys = options?.selectedSegmentKeys;
+  const activeSegments =
+    selKeys && selKeys.length > 0
+      ? segments.filter((s) => selKeys.includes(s.key))
+      : segments;
+  const effectiveSegments = activeSegments.length > 0 ? activeSegments : segments;
+
+  const activeHoles = effectiveSegments.flatMap((s) => s.confirmedInSeg);
+  const totalPar =
+    options?.activeTotalPar ??
+    effectiveSegments.reduce((sum, seg) => {
+      const segPar = seg.confirmedInSeg.reduce((acc, hNum) => {
+        const base = ((hNum - 1) % 1000) + 1;
+        const rh = (round as any).holes?.find(
+          (x: any) => Number(x.holeNumber || x.hole) === hNum || Number(x.holeNumber || x.hole) === base
+        );
+        return acc + (Number(rh?.par) || STD_9HOLE_PARS[(base - 1) % 9] || 3);
+      }, 0);
+      return sum + segPar;
+    }, 0);
+
+  const allPlayerKeys = round.players.map((p, idx) => p.id || `p_${idx}`);
+  const checkedSet = new Set(
+    options?.checkedPlayerKeys && options.checkedPlayerKeys.length > 0
+      ? options.checkedPlayerKeys
+      : allPlayerKeys
+  );
+
+  const uniqueLetters = new Set(effectiveSegments.map((s) => s.cLetter));
+  const hasDupLetters = uniqueLetters.size < effectiveSegments.length;
+  const slotCodes = effectiveSegments.map((s, idx) =>
+    hasDupLetters ? COURSE_LETTERS[idx] || 'A' : s.cLetter
+  );
+
+  const preparedPlayers = round.players.map((p, originalIdx) => {
+    const playerKey = p.id || `p_${originalIdx}`;
+    const isChecked = checkedSet.has(playerKey);
+
+    // 전체 세그먼트 기준 홀 점수 유무 확인 (구형 요약 전용 데이터 호환)
+    const allRecordedSum = segments.reduce(
+      (acc, seg) =>
+        acc + seg.fullHoles.reduce((s, h) => s + (Number(p.scores?.[h]) || 0), 0),
+      0
+    );
+    const fallbackTotal = allRecordedSum === 0 ? Number(p.totalStrokes) || 0 : 0;
+    const perSegBase = segments.length > 0 ? Math.floor(fallbackTotal / segments.length) : 0;
+    const perSegRem = segments.length > 0 ? fallbackTotal - perSegBase * segments.length : 0;
+
+    const courseScoresMap: Record<string, number[]> = {};
+    const courseParts: RoundCoursePartSummary[] = effectiveSegments.map((seg, sIdx) => {
+      const slotCode = slotCodes[sIdx];
+      let holeArray = seg.fullHoles.map((hNum) => Number(p.scores?.[hNum]) || 0);
+      let segStrokes = holeArray.reduce((a, b) => a + b, 0);
+
+      if (allRecordedSum === 0 && fallbackTotal > 0) {
+        const origIdx = Math.max(0, segments.findIndex((x) => x.key === seg.key));
+        segStrokes = perSegBase + (origIdx < perSegRem ? 1 : 0);
+        const hBase = Math.floor(segStrokes / 9);
+        const hRem = segStrokes - hBase * 9;
+        holeArray = Array.from({ length: 9 }, (_, hi) => hBase + (hi < hRem ? 1 : 0));
+      }
+
+      courseScoresMap[slotCode] = holeArray;
+      return {
+        key: seg.key,
+        cLetter: seg.cLetter,
+        round: seg.round,
+        title: seg.title,
+        shortTitle: seg.shortTitle,
+        strokes: segStrokes,
+        holeArray,
+      };
+    });
+
+    const strokes = courseParts.reduce((sum, cp) => sum + cp.strokes, 0);
+    const scoredHolesCount =
+      allRecordedSum > 0
+        ? activeHoles.filter((h) => (Number(p.scores?.[h]) || 0) > 0).length
+        : activeHoles.length;
+    const effCount = scoredHolesCount > 0 ? scoredHolesCount : activeHoles.length || 9;
+    const diff = strokes - totalPar;
+    const avgPerHole = effCount > 0 ? (strokes / effCount).toFixed(2) : '0.00';
+    const converted9Hole = effCount > 0 ? ((strokes / effCount) * 9).toFixed(1) : '0.0';
+    const converted18Hole = effCount > 0 ? ((strokes / effCount) * 18).toFixed(1) : '0.0';
+    const totalOB = activeHoles.reduce<number>((acc, h) => acc + (Number(p.obCount?.[h]) || 0), 0);
+
+    const courseBreakdownShort = courseParts
+      .map((cp) => `${cp.shortTitle} ${cp.strokes}`)
+      .join(' + ');
+    const courseFormulaText =
+      courseParts.length >= 2
+        ? `${courseParts.map((cp) => `${cp.shortTitle}코스 ${cp.strokes}타`).join(' + ')} = 합계 ${strokes}타`
+        : courseParts.length === 1
+        ? `${courseParts[0].title} ${strokes}타`
+        : `총 ${strokes}타`;
+
+    return {
+      id: playerKey,
+      name: p.name || `동반자${originalIdx + 1}`,
+      totalScore: strokes,
+      totalStrokes: strokes,
+      courseScores: courseScoresMap,
+      birthDate: (p as any).birthDate,
+      _raw: {
+        player: p,
+        playerKey,
+        originalIdx,
+        isChecked,
+        strokes,
+        diff,
+        scoredCount: effCount,
+        avgPerHole,
+        converted9Hole,
+        converted18Hole,
+        totalOB,
+        courseParts,
+        courseBreakdownShort,
+        courseFormulaText,
+      },
+    };
+  });
+
+  const checkedInputs = preparedPlayers.filter((x) => x._raw.isChecked);
+  const uncheckedInputs = preparedPlayers.filter((x) => !x._raw.isChecked);
+
+  const rankedChecked = sortLeaderboardWithBackCount(checkedInputs, {
+    courseOrder: slotCodes,
+    preserveCourseOrder: true,
+  });
+
+  const translateReason = (reason?: string) => {
+    if (!reason || !hasDupLetters) return reason;
+    let out = reason;
+    slotCodes.forEach((sc, idx) => {
+      const segTitle = effectiveSegments[idx]?.title || `${sc}코스`;
+      out = out.replace(`${sc}코스`, segTitle).replace(`${sc}-`, `${segTitle} `);
+    });
+    return out;
+  };
+
+  const entries: RankedCompanionSummary[] = [
+    ...rankedChecked.map((rc) => ({
+      ...rc.player._raw,
+      rank: rc.rank ?? 1,
+      isCoRanked: rc.isCoRanked,
+      hasScoreTie: rc.hasScoreTie,
+      tieBreakReason: translateReason(rc.tieBreakReason),
+    })),
+    ...uncheckedInputs.map((uc) => ({
+      ...uc._raw,
+      rank: null,
+      isCoRanked: false,
+      hasScoreTie: false,
+      tieBreakReason: undefined,
+    })),
+  ];
+
+  return { segments, activeSegments: effectiveSegments, entries };
+}
 
 export function RoundScoreboardModal({
   round,
@@ -52,6 +351,7 @@ export function RoundScoreboardModal({
   const [modalActiveTab, setModalActiveTab] = useState<'COURSES' | 'INTEGRATED' | 'PHOTOS' | 'CERTIFICATE'>('COURSES');
   const [courseFilterLetter, setCourseFilterLetter] = useState<string>('ALL');
   const [selectedCourseKeys, setSelectedCourseKeys] = useState<string[]>([]);
+  const [checkedPlayerKeys, setCheckedPlayerKeys] = useState<string[]>([]);
   const [isGeneratingImage, setIsGeneratingImage] = useState<boolean>(false);
   const [previewImageResult, setPreviewImageResult] = useState<GeneratedScorecardResult | null>(null);
   const [selectedPhotoForZoom, setSelectedPhotoForZoom] = useState<string | null>(null);
@@ -66,6 +366,7 @@ export function RoundScoreboardModal({
   useEffect(() => {
     setCurrentRound(round);
     setSelectedCourseKeys([]);
+    setCheckedPlayerKeys((round?.players || []).map((p, idx) => p.id || `p_${idx}`));
   }, [round]);
 
   // Clean up Object URL on unmount to free memory
@@ -92,7 +393,7 @@ export function RoundScoreboardModal({
         address: '',
         holesMetadata: Array.from({ length: 72 }, (_, i) => ({
           hole: i + 1,
-          par: 3,
+          par: STD_9HOLE_PARS[i % 9] || 3,
           distanceMeter: 0,
         })),
       };
@@ -112,7 +413,7 @@ export function RoundScoreboardModal({
       address: '',
       holesMetadata: Array.from({ length: 72 }, (_, i) => ({
         hole: i + 1,
-        par: 3,
+        par: STD_9HOLE_PARS[i % 9] || 3,
         distanceMeter: 0,
       })),
     };
@@ -127,6 +428,18 @@ export function RoundScoreboardModal({
     const cLetter = COURSE_LETTERS[cIdx] || 'A';
     const hInCourse = ((base - 1) % 9) + 1;
     return { num, base, round: roundNum, cLetter, hInCourse, cIdx };
+  };
+
+  // Resolve consistent hole Par across table headers, badges, and segment Par sums
+  const resolveHolePar = (hNum: number): number => {
+    const base = ((Number(hNum) - 1) % 1000) + 1;
+    const roundHole = (currentRound as any)?.holes?.find(
+      (rh: any) => Number(rh.holeNumber || rh.hole) === Number(hNum) || Number(rh.holeNumber || rh.hole) === base
+    );
+    if (roundHole && Number(roundHole.par) > 0) return Number(roundHole.par);
+    const meta = activeCourse.holesMetadata?.find((m) => Number(m.hole) === base);
+    if (meta && Number(meta.par) > 0) return Number(meta.par);
+    return STD_9HOLE_PARS[(base - 1) % 9] || 3;
   };
 
   // Derive all confirmed/scored holes
@@ -153,7 +466,7 @@ export function RoundScoreboardModal({
     return Array.from({ length: currentRound.totalHoles || 18 }, (_, i) => i + 1);
   }, [currentRound]);
 
-  // Course segments calculation (A코스, B코스...)
+  // Course segments calculation (A코스, B코스... 표준 순서 정규화)
   const courseSegments = useMemo(() => {
     if (!currentRound || confirmedHoles.length === 0) return [];
     const allHoleInfos = confirmedHoles.map(getHoleInfo);
@@ -164,6 +477,7 @@ export function RoundScoreboardModal({
         distinctSegments.push({ cLetter: info.cLetter, round: info.round, cIdx: info.cIdx });
       }
     });
+    distinctSegments.sort((a, b) => a.round - b.round || a.cIdx - b.cIdx);
 
     const roundsPerLetter: Record<string, number> = {};
     distinctSegments.forEach((s) => {
@@ -176,32 +490,26 @@ export function RoundScoreboardModal({
       const courseStartHole = seg.cIdx * 9 + 1;
       const fullHoles = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => roundOffset + courseStartHole + i);
       const confirmedInSeg = fullHoles.filter((h) => confirmedHoles.includes(h));
-      const playedCount = confirmedInSeg.length;
+      const effectiveConfirmed = confirmedInSeg.length > 0 ? confirmedInSeg : fullHoles;
+      const playedCount = effectiveConfirmed.length;
       const isCompleted = playedCount >= 9;
 
-      const segmentPar = confirmedInSeg.reduce((sum, h) => {
-        const base = ((h - 1) % 1000) + 1;
-        const meta = activeCourse.holesMetadata?.find((m) => Number(m.hole) === base);
-        const isVerified = Boolean(meta?.isVerified === true || meta?.contributedBy);
-        const holePar = isVerified ? (Number(meta?.par) || 3) : 3;
-        return sum + holePar;
-      }, 0);
+      const segmentPar = effectiveConfirmed.reduce((sum, h) => sum + resolveHolePar(h), 0);
 
       const title = roundsPerLetter[seg.cLetter] > 1 || seg.round > 1
         ? `${seg.cLetter}코스 (${seg.round}회차)`
         : `${seg.cLetter}코스`;
 
-      const playerSummaries = (currentRound.players || []).map((p) => {
-        const strokes = confirmedInSeg.reduce((sum, h) => sum + (p.scores?.[h] || 0), 0);
+      const rawSummaries = (currentRound.players || []).map((p, pIdx) => {
+        const strokes = effectiveConfirmed.reduce((sum, h) => sum + (p.scores?.[h] || 0), 0);
         const diff = strokes - segmentPar;
         const avgHole = playedCount > 0 ? (strokes / playedCount).toFixed(2) : '0.00';
+        const segHoleArr = fullHoles.map((hNum) => Number(p.scores?.[hNum]) || 0);
 
         const holeDetails = fullHoles.map((hNum, i) => {
           const base = ((hNum - 1) % 1000) + 1;
-          const meta = activeCourse.holesMetadata?.find((m) => Number(m.hole) === base);
-          const isVerified = Boolean(meta?.isVerified === true || meta?.contributedBy);
-          const par = isVerified ? (Number(meta?.par) || 3) : 3;
-          const isConfirmed = confirmedHoles.includes(hNum);
+          const par = resolveHolePar(hNum);
+          const isConfirmed = effectiveConfirmed.includes(hNum);
           const s = isConfirmed ? p.scores?.[hNum] : undefined;
           const d = s !== undefined ? s - par : undefined;
           const ob = p.obCount?.[hNum] || 0;
@@ -218,14 +526,34 @@ export function RoundScoreboardModal({
         });
 
         return {
-          player: p,
-          strokes,
-          diff,
-          avgHole,
-          playedCount,
-          holeDetails,
+          id: p.id || `p_${pIdx}`,
+          name: p.name || `동반자${pIdx + 1}`,
+          totalScore: strokes,
+          totalStrokes: strokes,
+          courseScores: { [seg.cLetter]: segHoleArr },
+          birthDate: (p as any).birthDate,
+          _summary: {
+            player: p,
+            strokes,
+            diff,
+            avgHole,
+            playedCount,
+            holeDetails,
+          },
         };
-      }).sort((a, b) => a.strokes - b.strokes);
+      });
+
+      const rankedSegPlayers = sortLeaderboardWithBackCount(rawSummaries, {
+        courseOrder: [seg.cLetter],
+        preserveCourseOrder: true,
+      });
+
+      const playerSummaries = rankedSegPlayers.map((rp) => ({
+        ...rp.player._summary,
+        rank: rp.rank ?? 1,
+        isCoRanked: rp.isCoRanked,
+        tieBreakReason: rp.tieBreakReason,
+      }));
 
       return {
         key,
@@ -233,7 +561,7 @@ export function RoundScoreboardModal({
         round: seg.round,
         title,
         fullHoles,
-        confirmedInSeg,
+        confirmedInSeg: effectiveConfirmed,
         playedCount,
         isCompleted,
         segmentPar,
@@ -247,7 +575,8 @@ export function RoundScoreboardModal({
   // Active filtered segments based on user course selection
   const activeSegments = useMemo(() => {
     if (selectedCourseKeys.length === 0) return courseSegments;
-    return courseSegments.filter((s) => selectedCourseKeys.includes(s.key));
+    const matched = courseSegments.filter((s) => selectedCourseKeys.includes(s.key));
+    return matched.length > 0 ? matched : courseSegments;
   }, [courseSegments, selectedCourseKeys]);
 
   const toggleCourseSelection = (key: string) => {
@@ -262,6 +591,30 @@ export function RoundScoreboardModal({
     });
   };
 
+  const allPlayerKeys = useMemo(
+    () => (currentRound?.players || []).map((p, idx) => p.id || `p_${idx}`),
+    [currentRound]
+  );
+
+  const effectiveCheckedPlayerKeys = useMemo(() => {
+    if (checkedPlayerKeys.length === 0) return allPlayerKeys;
+    const valid = checkedPlayerKeys.filter((k) => allPlayerKeys.includes(k));
+    return valid.length > 0 ? valid : allPlayerKeys;
+  }, [checkedPlayerKeys, allPlayerKeys]);
+
+  const isPlayerFiltered = effectiveCheckedPlayerKeys.length < allPlayerKeys.length;
+
+  const togglePlayerCheck = (playerKey: string) => {
+    setCheckedPlayerKeys((prev) => {
+      const current = prev.length > 0 ? prev.filter((k) => allPlayerKeys.includes(k)) : allPlayerKeys;
+      if (current.includes(playerKey)) {
+        if (current.length <= 1) return current; // 최소 1명 유지
+        return current.filter((k) => k !== playerKey);
+      }
+      return [...current, playerKey];
+    });
+  };
+
   const activeConfirmedHoles = useMemo(() => {
     return activeSegments.flatMap((s) => s.confirmedInSeg);
   }, [activeSegments]);
@@ -272,33 +625,15 @@ export function RoundScoreboardModal({
 
   const isFiltered = activeSegments.length < courseSegments.length;
 
-  // Integrated 4-Player Leaderboard recalculated dynamically for active segments
+  // Integrated Companion Leaderboard (1·2·3·4등 + A+B코스 합산 + 공인 백카운트 실시간 산출)
   const integratedSummary = useMemo(() => {
     if (!currentRound) return [];
-
-    return (currentRound.players || []).map((p, originalIdx) => {
-      const scoredHoles = activeConfirmedHoles.filter((h) => (p.scores?.[h] || 0) > 0);
-      const strokes = scoredHoles.reduce((sum, h) => sum + (p.scores?.[h] || 0), 0);
-      const diff = strokes - activeTotalPar;
-      const scoredCount = scoredHoles.length;
-      const avgPerHole = scoredCount > 0 ? (strokes / scoredCount).toFixed(2) : '0.00';
-      const converted9Hole = scoredCount > 0 ? ((strokes / scoredCount) * 9).toFixed(1) : '0.0';
-      const converted18Hole = scoredCount > 0 ? ((strokes / scoredCount) * 18).toFixed(1) : '0.0';
-      const totalOB = activeConfirmedHoles.reduce<number>((acc, h) => acc + (p.obCount?.[h] || 0), 0);
-
-      return {
-        player: p,
-        originalIdx,
-        strokes,
-        diff,
-        scoredCount,
-        avgPerHole,
-        converted9Hole,
-        converted18Hole,
-        totalOB,
-      };
-    }).sort((a, b) => a.strokes - b.strokes);
-  }, [currentRound, activeConfirmedHoles, activeTotalPar]);
+    return computeRoundCompanionRankings(currentRound, {
+      selectedSegmentKeys: activeSegments.map((s) => s.key),
+      checkedPlayerKeys: effectiveCheckedPlayerKeys,
+      activeTotalPar,
+    }).entries;
+  }, [currentRound, activeSegments, effectiveCheckedPlayerKeys, activeTotalPar]);
 
   // Pruning function: Permanently exclude unselected courses and keep only chosen ones
   const handlePruneUnselected = () => {
@@ -620,21 +955,33 @@ export function RoundScoreboardModal({
   const handleShareRoundToCompanions = async () => {
     if (!currentRound) return;
     try {
+      const activeRanked = integratedSummary.filter((x) => x.isChecked);
+      const sourceList = activeRanked.length > 0 ? activeRanked : integratedSummary;
       const compactPayload = {
         c: currentRound.courseName || '해평파크골프장',
         sc: (currentRound as any).subCourseName || activeSegments.map((s) => s.title).join('·') || 'A·B코스',
         d: (currentRound.completedAt || currentRound.startedAt || new Date().toISOString()).slice(0, 10),
         h: activeConfirmedHoles.length || currentRound.totalHoles || 18,
-        p: (currentRound.players || []).map((pl) => ({
-          n: pl.name,
-          t: pl.totalStrokes || 64,
+        p: sourceList.map((item) => ({
+          n: item.player.name,
+          t: item.strokes || item.player.totalStrokes || 64,
         })),
       };
       const encoded = btoa(encodeURIComponent(JSON.stringify(compactPayload)));
       const origin = typeof window !== 'undefined' ? window.location.origin : 'https://www.parkgolfallinone.com';
       const shareUrl = `${origin}/?importRound=${encoded}`;
-      const playerLine = compactPayload.p.map((pl, idx) => `${idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : '⛳'} ${pl.n} ${pl.t}타`).join(' · ');
-      const shareText = `⛳ [파키 앱] ${compactPayload.c} (${compactPayload.sc}) 공식 스코어보드 도착!\n📅 일시: ${dateFormatted}\n🏆 기록: ${playerLine}\n\n👇 아래 링크를 누르면 내 휴대폰 '나의 파크골프 연대기'에 이 경기 스코어보드가 1초 만에 자동 저장됩니다!\n${shareUrl}`;
+      const playerLine = sourceList
+        .map((item) => {
+          const rk = item.rank ?? 1;
+          const medal = rk === 1 ? '🥇1등' : rk === 2 ? '🥈2등' : rk === 3 ? '🥉3등' : `${rk}등`;
+          const breakdown =
+            item.courseParts.length >= 2
+              ? `(${item.courseParts.map((cp) => `${cp.shortTitle}${cp.strokes}`).join('+')})`
+              : '';
+          return `${medal} ${item.player.name} ${item.strokes}타${breakdown}`;
+        })
+        .join(' · ');
+      const shareText = `⛳ [파키 앱] ${compactPayload.c} (${compactPayload.sc}) 공식 스코어보드 도착!\n📅 일시: ${dateFormatted}\n🏆 등수: ${playerLine}\n\n👇 아래 링크를 누르면 내 휴대폰 '나의 파크골프 연대기'에 이 경기 스코어보드가 1초 만에 자동 저장됩니다!\n${shareUrl}`;
 
       if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(shareText);
@@ -757,9 +1104,281 @@ export function RoundScoreboardModal({
 
         {/* Modal Scrollable Body: 홀별 타수 스코어보드 테이블(전체 점수표) 메인 즉시 표출 */}
         <div className="overflow-y-auto flex-1 pr-0.5 space-y-3" data-testid="chronicle-scoreboard-main-body">
-          {/* TAB 1: COURSES (홀별 타수 스코어보드 테이블 메인 표출) */}
+          {/* TAB 1: COURSES (최상단 1·2·3·4등 코스 합산 전광판 + 홀별 타수 스코어보드 즉시 표출) */}
           {modalActiveTab === 'COURSES' && (
             <div className="space-y-3">
+              {/* 🏆 [대표님 핵심 지시] 열리자마자 즉시 뜨는 동반자 전체 1·2·3·4등 & A+B코스 합산 전광판 + 상호 체크 */}
+              {integratedSummary.length > 0 && (
+                <div
+                  data-testid="chronicle-combined-ranking-board"
+                  className="bg-gradient-to-b from-emerald-950 via-slate-900 to-stone-950 text-white rounded-2xl p-3 sm:p-3.5 border-2 border-amber-400/80 shadow-lg space-y-2.5"
+                >
+                  {/* 상단 타이틀 & 완주 홀/Par/백카운트 배지 */}
+                  <div className="flex items-center justify-between gap-2 flex-wrap border-b border-white/15 pb-2">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                      <span className="text-sm font-black text-amber-300 flex items-center gap-1">
+                        <span>🏆</span>
+                        <span>
+                          {allPlayerKeys.length >= 2
+                            ? isJapanese
+                              ? '全体順位 · コース合算'
+                              : '전체 등수 · 코스 합산'
+                            : isJapanese
+                            ? 'コース合算成績'
+                            : '코스 합산 성적'}
+                        </span>
+                      </span>
+                      <span
+                        data-testid="chronicle-combined-course-label"
+                        className="text-[11px] font-black bg-amber-400 text-stone-950 px-2 py-0.5 rounded-lg shadow-2xs"
+                      >
+                        {activeSegments.length >= 2
+                          ? `${activeSegments.map((s) => s.title.replace('코스', '')).join('+')}코스 합산`
+                          : activeSegments[0]?.title || '전체 코스'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-emerald-200">
+                      <span>
+                        {activeConfirmedHoles.length}
+                        {isJapanese ? 'H' : '홀'} · Par {activeTotalPar}
+                      </span>
+                      {allPlayerKeys.length >= 2 && (
+                        <span className="bg-emerald-800/90 border border-emerald-500/50 text-emerald-100 px-1.5 py-0.5 rounded-md text-[9.5px] font-black">
+                          {isJapanese ? 'バックカウント基準' : '백카운트 적용'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 합산 코스 체크 바 (2개 이상 코스 플레이 시 A·B·C... 원터치 체크/해제) */}
+                  {courseSegments.length >= 2 && (
+                    <div
+                      data-testid="chronicle-course-check-bar"
+                      className="flex items-center gap-1.5 flex-wrap bg-white/5 rounded-xl px-2.5 py-1.5 border border-white/10"
+                    >
+                      <span className="text-[10.5px] font-black text-amber-200 mr-0.5">
+                        {isJapanese ? '合算コース選択:' : '합산 코스 체크:'}
+                      </span>
+                      {courseSegments.map((seg) => {
+                        const isSegChecked = activeSegments.some((s) => s.key === seg.key);
+                        return (
+                          <button
+                            key={seg.key}
+                            type="button"
+                            data-testid={`chronicle-course-check-${seg.key}`}
+                            onClick={() => toggleCourseSelection(seg.key)}
+                            className={`px-2 py-1 rounded-lg text-[11px] font-black flex items-center gap-1 transition cursor-pointer active:scale-95 border ${
+                              isSegChecked
+                                ? 'bg-emerald-600 text-white border-emerald-300 shadow-2xs'
+                                : 'bg-stone-800/80 text-stone-400 border-stone-600 line-through'
+                            }`}
+                          >
+                            {isSegChecked ? (
+                              <CheckSquare className="w-3.5 h-3.5 text-yellow-300 stroke-[2.5]" />
+                            ) : (
+                              <Square className="w-3.5 h-3.5 text-stone-400" />
+                            )}
+                            <span>
+                              {seg.title} ({seg.playedCount}H)
+                            </span>
+                          </button>
+                        );
+                      })}
+                      {isFiltered && (
+                        <button
+                          type="button"
+                          data-testid="chronicle-course-check-reset"
+                          onClick={() => setSelectedCourseKeys([])}
+                          className="ml-auto text-[10px] font-black px-2 py-1 rounded-lg bg-amber-400 text-stone-950 hover:bg-amber-300 cursor-pointer transition active:scale-95"
+                        >
+                          {isJapanese ? '🔄 全コース合算' : '🔄 전체 코스 합산'}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* 동반자 상호 등수 체크 안내 바 (2명 이상일 때) */}
+                  {allPlayerKeys.length >= 2 && (
+                    <div className="flex items-center justify-between gap-2 text-[10.5px] text-stone-300 px-0.5">
+                      <span className="font-bold">
+                        {isJapanese
+                          ? '☑️ 選手チェックで希望メンバー間の1〜4位を比較できます'
+                          : '☑️ 동반자 체크로 원하는 인원끼리 1·2·3·4등 비교 가능'}
+                      </span>
+                      {isPlayerFiltered && (
+                        <button
+                          type="button"
+                          data-testid="chronicle-player-check-reset"
+                          onClick={() => setCheckedPlayerKeys(allPlayerKeys)}
+                          className="text-[10px] font-black px-2 py-0.5 rounded-lg bg-white/15 hover:bg-white/25 text-amber-300 cursor-pointer transition shrink-0"
+                        >
+                          {isJapanese ? `🔄 全員(${allPlayerKeys.length}名)` : `🔄 전원(${allPlayerKeys.length}명) 체크`}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* 1·2·3·4등 선수별 코스 합산 결과 리스트 */}
+                  <div className="space-y-1.5">
+                    {integratedSummary.map((item) => {
+                      const rk = item.rank;
+                      const rankLabel = !item.isChecked
+                        ? isJapanese
+                          ? '除外'
+                          : '제외'
+                        : isJapanese
+                        ? `${item.isCoRanked ? 'T' : ''}${rk}位`
+                        : item.isCoRanked
+                        ? `공동 ${rk}등`
+                        : `${rk}등`;
+                      const rankIcon = !item.isChecked
+                        ? ''
+                        : rk === 1
+                        ? '🥇 '
+                        : rk === 2
+                        ? '🥈 '
+                        : rk === 3
+                        ? '🥉 '
+                        : '';
+                      const isWinnerReason =
+                        Boolean(item.tieBreakReason) &&
+                        !item.tieBreakReason!.includes('열세') &&
+                        !item.tieBreakReason!.includes('차순위');
+
+                      return (
+                        <div
+                          key={item.playerKey}
+                          data-testid={`chronicle-combined-rank-row-${item.playerKey}`}
+                          onClick={() => {
+                            if (allPlayerKeys.length >= 2) togglePlayerCheck(item.playerKey);
+                          }}
+                          className={`rounded-xl px-2.5 py-2 border transition ${
+                            allPlayerKeys.length >= 2 ? 'cursor-pointer active:scale-[0.99]' : ''
+                          } ${
+                            !item.isChecked
+                              ? 'bg-stone-900/60 border-stone-700/70 opacity-55'
+                              : rk === 1
+                              ? 'bg-gradient-to-r from-amber-400/25 via-amber-300/15 to-emerald-900/40 border-amber-400 shadow-xs'
+                              : rk === 2
+                              ? 'bg-white/10 border-slate-300/50'
+                              : rk === 3
+                              ? 'bg-white/10 border-amber-500/40'
+                              : 'bg-white/5 border-white/15'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                              {allPlayerKeys.length >= 2 && (
+                                <button
+                                  type="button"
+                                  data-testid={`chronicle-player-check-${item.playerKey}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    togglePlayerCheck(item.playerKey);
+                                  }}
+                                  className="shrink-0 cursor-pointer flex items-center justify-center"
+                                  aria-label={`${item.player.name} 등수 체크`}
+                                >
+                                  {item.isChecked ? (
+                                    <CheckSquare className="w-4 h-4 text-amber-300 stroke-[2.5]" />
+                                  ) : (
+                                    <Square className="w-4 h-4 text-stone-500" />
+                                  )}
+                                </button>
+                              )}
+
+                              <span
+                                data-testid={`chronicle-player-rank-badge-${item.playerKey}`}
+                                className={`px-2 py-0.5 rounded-lg text-xs font-black shrink-0 ${
+                                  !item.isChecked
+                                    ? 'bg-stone-700 text-stone-300'
+                                    : rk === 1
+                                    ? 'bg-amber-400 text-stone-950 shadow-2xs'
+                                    : rk === 2
+                                    ? 'bg-slate-200 text-slate-900'
+                                    : rk === 3
+                                    ? 'bg-amber-700 text-amber-50'
+                                    : 'bg-stone-700 text-white'
+                                }`}
+                              >
+                                {rankIcon}
+                                {rankLabel}
+                              </span>
+
+                              <span className="text-sm font-black text-white truncate">
+                                {item.player.name}
+                              </span>
+
+                              {item.player.isSelf && (
+                                <span className="text-[9.5px] bg-emerald-500/30 border border-emerald-400/60 text-emerald-200 px-1.5 py-0.2 rounded font-black shrink-0">
+                                  {isJapanese ? '本人' : '본인'}
+                                </span>
+                              )}
+
+                              {item.isChecked && item.hasScoreTie && item.tieBreakReason && (
+                                <span
+                                  data-testid={`chronicle-player-tiebreak-${item.playerKey}`}
+                                  className={`text-[9.5px] px-1.5 py-0.2 rounded font-black shrink-0 border ${
+                                    isWinnerReason
+                                      ? 'bg-amber-300 text-stone-950 border-amber-200'
+                                      : 'bg-stone-800 text-stone-300 border-stone-600'
+                                  }`}
+                                >
+                                  {isWinnerReason ? `⚡ ${item.tieBreakReason}` : item.tieBreakReason}
+                                </span>
+                              )}
+                            </div>
+
+                            {/* 우측 합산 총 타수 & Par 대비 */}
+                            <div className="text-right shrink-0 flex items-baseline gap-1">
+                              <span
+                                data-testid={`chronicle-player-total-strokes-${item.playerKey}`}
+                                className={`text-base font-black ${
+                                  !item.isChecked
+                                    ? 'text-stone-400 line-through'
+                                    : rk === 1
+                                    ? 'text-amber-300'
+                                    : 'text-white'
+                                }`}
+                              >
+                                {isJapanese ? `計 ${item.strokes}打` : `총 ${item.strokes}타`}
+                              </span>
+                              <span className="text-[11px] font-bold text-emerald-300">
+                                ({item.diff === 0 ? 'E' : item.diff > 0 ? `+${item.diff}` : item.diff})
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* 하단 코스별 타수 + 합산 공식 명시 (예: A코스 31타 + B코스 29타 = 합계 60타) */}
+                          <div
+                            data-testid={`chronicle-player-course-formula-${item.playerKey}`}
+                            className="mt-1.5 pt-1.5 border-t border-white/10 flex items-center justify-between gap-2 flex-wrap text-[11px]"
+                          >
+                            <div className="flex items-center gap-1 flex-wrap">
+                              {item.courseParts.map((cp, cpIdx) => (
+                                <React.Fragment key={cp.key}>
+                                  {cpIdx > 0 && (
+                                    <span className="text-amber-300 font-black px-0.5">+</span>
+                                  )}
+                                  <span className="bg-white/10 border border-white/15 text-stone-100 px-2 py-0.5 rounded-md font-bold">
+                                    {cp.title} <b className="text-amber-200 font-black">{cp.strokes}타</b>
+                                  </span>
+                                </React.Fragment>
+                              ))}
+                            </div>
+                            {item.courseParts.length >= 2 && (
+                              <span className="text-[11px] font-black text-amber-300 ml-auto">
+                                = {isJapanese ? `合算 ${item.strokes}打` : `합계 ${item.strokes}타`}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* [대표님 지시] 외부 스코어보드 사진 / 촬영 스코어보드가 있을 경우 상세보기 최상단에 큼직하고 선명하게 즉시 표출 */}
               {(currentRound.paperScorecardPhoto || (currentRound.photos && currentRound.photos.length > 0)) && (
                 <div
@@ -793,7 +1412,7 @@ export function RoundScoreboardModal({
                 </div>
               )}
 
-              {/* 📋 코스별 공식 홀별 타수 스코어보드 테이블 (불필요한 상단/하단 안내 바 제거 후 메인 즉시 표출) */}
+              {/* 📋 코스별 공식 홀별 타수 스코어보드 테이블 */}
               {activeSegments.map((seg) => (
                 <div key={seg.key} className="bg-stone-50 rounded-2xl p-3 border border-stone-200 shadow-2xs space-y-2.5">
                   <div className="flex items-center justify-between pb-1.5 border-b border-stone-200">
@@ -814,8 +1433,7 @@ export function RoundScoreboardModal({
                           <th className="py-2 px-2 text-left min-w-[70px] whitespace-nowrap">{isJapanese ? '選手' : '선수'}</th>
                           {seg.fullHoles.map((hNum) => {
                             const base = ((hNum - 1) % 1000) + 1;
-                            const meta = activeCourse.holesMetadata?.find((m) => Number(m.hole) === base);
-                            const par = meta?.par || 3;
+                            const par = resolveHolePar(hNum);
                             return (
                               <th key={hNum} className="py-2 px-1 font-black text-stone-800 min-w-[34px]">
                                 <div>{((base - 1) % 9) + 1}H</div>
@@ -829,10 +1447,11 @@ export function RoundScoreboardModal({
                       </thead>
                       <tbody className="divide-y divide-stone-100 font-medium">
                         {seg.playerSummaries.map((ps, pIdx) => {
-                          const medal = pIdx === 0 ? '🥇' : pIdx === 1 ? '🥈' : pIdx === 2 ? '🥉' : '';
+                          const segRank = (ps as any).rank ?? pIdx + 1;
+                          const medal = segRank === 1 ? '🥇' : segRank === 2 ? '🥈' : segRank === 3 ? '🥉' : '';
                           const totalOb = seg.fullHoles.reduce((sum, hNum) => sum + (ps.player.obCount?.[hNum] || 0), 0);
                           return (
-                            <tr key={ps.player.id} className="hover:bg-stone-50/80">
+                            <tr key={ps.player.id || pIdx} className="hover:bg-stone-50/80">
                               <td className="py-2.5 px-2 text-left font-black text-stone-900 text-xs">
                                 <div className="flex items-center gap-1">
                                   {medal && <span className="shrink-0">{medal}</span>}
@@ -846,9 +1465,7 @@ export function RoundScoreboardModal({
                                 </div>
                               </td>
                               {seg.fullHoles.map((hNum) => {
-                                const base = ((hNum - 1) % 1000) + 1;
-                                const meta = activeCourse.holesMetadata?.find((m) => Number(m.hole) === base);
-                                const par = Number(meta?.par || 3);
+                                const par = resolveHolePar(hNum);
                                 const s = ps.player.scores?.[hNum];
                                 const ob = ps.player.obCount?.[hNum] || 0;
                                 const isScored = s !== undefined && s > 0;
@@ -897,28 +1514,42 @@ export function RoundScoreboardModal({
             <div className="space-y-3">
               <div className="bg-amber-50/80 border border-amber-200 rounded-2xl p-2.5 text-xs text-amber-950 font-bold flex items-center justify-between">
                 <span>🏆 {activeSegments.length}개 코스 통합 성적 (총 {activeConfirmedHoles.length}홀 · 기준 Par {activeTotalPar})</span>
-                <span className="text-[10px] text-amber-700">1홀 평균 타수 기준 정렬</span>
+                <span className="text-[10px] text-amber-700">전통 스트로크 · 백카운트 기준</span>
               </div>
 
               <div className="space-y-2">
-                {integratedSummary.map((item, idx) => {
-                  const medal = idx === 0 ? '🥇 1위' : idx === 1 ? '🥈 2위' : idx === 2 ? '🥉 3위' : `  ${idx + 1}위`;
+                {integratedSummary.map((item) => {
+                  const rk = item.rank ?? 1;
+                  const medal = !item.isChecked
+                    ? '제외'
+                    : rk === 1
+                    ? `🥇 ${item.isCoRanked ? '공동 1등' : '1등'}`
+                    : rk === 2
+                    ? `🥈 ${item.isCoRanked ? '공동 2등' : '2등'}`
+                    : rk === 3
+                    ? `🥉 ${item.isCoRanked ? '공동 3등' : '3등'}`
+                    : `${item.isCoRanked ? `공동 ${rk}등` : `${rk}등`}`;
                   return (
                     <div
-                      key={item.player.id}
+                      key={item.playerKey}
                       className={`p-3 rounded-2xl border space-y-1.5 ${
-                        idx === 0
+                        rk === 1 && item.isChecked
                           ? 'bg-amber-50/50 border-amber-300'
                           : 'bg-stone-50 border-stone-200'
                       }`}
                     >
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-black text-stone-900 flex items-center gap-1.5">
+                        <span className="text-xs font-black text-stone-900 flex items-center gap-1.5 flex-wrap">
                           <span className="text-amber-800 font-black">{medal}</span>
                           <span>{item.player.name}</span>
                           {item.player.isSelf && (
                             <span className="text-[9px] bg-emerald-100 text-emerald-800 px-1 rounded font-bold">
                               본인
+                            </span>
+                          )}
+                          {item.hasScoreTie && item.tieBreakReason && (
+                            <span className="text-[9px] bg-amber-200 text-stone-950 px-1.5 py-0.2 rounded font-black">
+                              {item.tieBreakReason}
                             </span>
                           )}
                         </span>
@@ -928,6 +1559,10 @@ export function RoundScoreboardModal({
                             ({item.diff === 0 ? 'E' : item.diff > 0 ? `+${item.diff}` : `${item.diff}`})
                           </span>
                         </div>
+                      </div>
+
+                      <div className="text-[11px] font-bold text-emerald-900 bg-emerald-50/70 border border-emerald-200/70 rounded-lg px-2.5 py-1">
+                        {item.courseFormulaText}
                       </div>
 
                       <div className="grid grid-cols-3 gap-1 pt-1 border-t border-stone-200/60 text-center text-[10px]">
@@ -1470,51 +2105,78 @@ export function RoundScoreboardModal({
               <div className="flex items-center justify-between pb-2 border-b border-stone-200">
                 <span className="text-sm font-black text-amber-950 flex items-center gap-1.5">
                   <span>📊</span>
-                  <span>{isJapanese ? 'コース統合 成績要約' : '코스 통합 성적 요약'}</span>
+                  <span>
+                    {isJapanese
+                      ? 'コース統合 成績要約'
+                      : `${activeSegments.map((s) => s.title.replace('코스', '')).join('+')}코스 합산 성적 요약`}
+                  </span>
                 </span>
                 <button
                   type="button"
                   onClick={() => setShowIntegratedPopup(false)}
-                  className="w-7 h-7 rounded-full bg-stone-100 hover:bg-stone-200 text-stone-600 flex items-center justify-center font-bold text-sm cursor-pointer"
+                  className="px-2.5 py-1 rounded-full bg-stone-100 hover:bg-stone-200 text-stone-700 flex items-center justify-center font-black text-xs cursor-pointer gap-1"
                 >
-                  ✕
+                  <span>← 이전</span>
+                  <span>✕</span>
                 </button>
               </div>
 
-              {/* 동반자 전원 최종 순위 및 총 타수 요약 전광판 */}
-              <div className="bg-gradient-to-r from-emerald-950 via-slate-900 to-emerald-950 text-white p-3.5 rounded-2xl shadow-md border border-emerald-800 space-y-2">
-                <div className="flex items-center justify-between text-xs border-b border-white/10 pb-1.5">
+              {/* 동반자 전원 최종 순위 및 코스별 합산 전광판 */}
+              <div className="bg-gradient-to-r from-emerald-950 via-slate-900 to-emerald-950 text-white p-3.5 rounded-2xl shadow-md border border-emerald-800 space-y-2.5">
+                <div className="flex items-center justify-between text-xs border-b border-white/10 pb-1.5 flex-wrap gap-1">
                   <span className="font-black text-amber-300 flex items-center gap-1.5">
                     <span>🏆</span>
-                    <span>동반자 최종 순위표</span>
+                    <span>동반자 최종 등수 (백카운트 적용)</span>
                   </span>
                   <span className="text-[11px] text-emerald-200 font-medium">
                     {activeConfirmedHoles.length}홀 완주 · 기준 Par {activeTotalPar}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {integratedSummary.map((item, idx) => {
-                    const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : ' ';
+                <div className="space-y-2">
+                  {integratedSummary.map((item) => {
+                    const rk = item.rank ?? 1;
+                    const rankText = !item.isChecked
+                      ? '제외'
+                      : rk === 1
+                      ? `🥇 ${item.isCoRanked ? '공동 1등' : '1등'}`
+                      : rk === 2
+                      ? `🥈 ${item.isCoRanked ? '공동 2등' : '2등'}`
+                      : rk === 3
+                      ? `🥉 ${item.isCoRanked ? '공동 3등' : '3등'}`
+                      : `${item.isCoRanked ? `공동 ${rk}등` : `${rk}등`}`;
                     return (
                       <div
-                        key={item.player.id}
-                        className={`p-2.5 rounded-xl border flex flex-col justify-between ${
-                          idx === 0
-                            ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
-                            : 'bg-white/5 border-white/10 text-stone-200'
+                        key={item.playerKey}
+                        className={`p-2.5 rounded-xl border space-y-1 ${
+                          !item.isChecked
+                            ? 'bg-white/5 border-white/10 opacity-50'
+                            : rk === 1
+                            ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
+                            : 'bg-white/5 border-white/15 text-stone-200'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-xs font-black truncate flex items-center gap-1">
-                            <span>{medal}</span>
-                            <span>{item.player.name}</span>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-black truncate flex items-center gap-1.5 flex-wrap">
+                            <span className="text-amber-300">{rankText}</span>
+                            <span className="text-white">{item.player.name}</span>
+                            {item.hasScoreTie && item.tieBreakReason && (
+                              <span className="text-[9.5px] bg-amber-300 text-stone-950 px-1.5 py-0.2 rounded font-black">
+                                {item.tieBreakReason}
+                              </span>
+                            )}
                           </span>
-                          <span className="text-[11px] font-black text-white">
-                            {item.strokes}타
+                          <span className="text-sm font-black text-amber-300 shrink-0">
+                            총 {item.strokes}타{' '}
+                            <span className="text-[10.5px] text-emerald-300">
+                              ({item.diff === 0 ? 'E' : item.diff > 0 ? `+${item.diff}` : item.diff})
+                            </span>
                           </span>
                         </div>
-                        <div className="text-[10px] text-stone-300 font-bold mt-1">
-                          기준 대비: {item.diff === 0 ? 'E' : item.diff > 0 ? `+${item.diff}` : item.diff}
+                        <div className="text-[11px] text-stone-200 font-bold flex items-center justify-between gap-2 flex-wrap">
+                          <span>{item.courseFormulaText}</span>
+                          <span className="text-[10px] text-stone-300">
+                            평균 {item.avgPerHole}타 · 18H 환산 {item.converted18Hole}타
+                          </span>
                         </div>
                       </div>
                     );
@@ -1528,7 +2190,7 @@ export function RoundScoreboardModal({
                   onClick={() => setShowIntegratedPopup(false)}
                   className="w-full py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-black text-xs rounded-xl shadow-xs cursor-pointer active:scale-98"
                 >
-                  확인 (닫기)
+                  ← 이전으로 (닫기)
                 </button>
               </div>
             </div>

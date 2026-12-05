@@ -23,7 +23,7 @@ import { CompanionFeedWidget } from '@/components/CompanionFeedWidget';
 import { AutoLocationBanner } from '@/components/AutoLocationBanner';
 import { NationalTourMapModal } from '@/components/NationalTourMapModal';
 import { QuickGuideModal } from '@/components/QuickGuideModal';
-import { RoundScoreboardModal } from '@/components/RoundScoreboardModal';
+import { RoundScoreboardModal, computeRoundCompanionRankings } from '@/components/RoundScoreboardModal';
 import { PaperScorecardModal } from '@/components/PaperScorecardModal';
 import { ClubQuickScoringModal } from '@/components/ClubQuickScoringModal';
 import { syncMasterCourseSpecsFromServer } from '@/lib/courseSpecClient';
@@ -2116,8 +2116,14 @@ export default function HomePage() {
                           const me = (r.players && r.players.length > 0)
                             ? (r.players.find((p) => p.isSelf) || r.players[0])
                             : ({ id: 'me', name: '나', totalStrokes: (r as any).totalScore || 54, totalParDiff: 0, scores: {}, obCount: {} } as any);
-                          const sortedPlayers = [...(r.players || [])].sort((a, b) => (a.totalStrokes || 0) - (b.totalStrokes || 0));
-                          const myRank = sortedPlayers.findIndex((p) => p.id === me?.id || p.name === me?.name) + 1 || 1;
+                          const rankedInfo = computeRoundCompanionRankings(r);
+                          const rankedEntries = rankedInfo.entries;
+                          const myEntry =
+                            rankedEntries.find(
+                              (e) => e.player.id === me?.id || e.player.isSelf || e.player.name === me?.name
+                            ) || rankedEntries[0];
+                          const myRank = myEntry?.rank ?? 1;
+                          const myTotalStrokes = myEntry?.strokes || me.totalStrokes || 0;
                           const is18Holes = (r.totalHoles && r.totalHoles >= 18) || Object.keys(me?.scores || {}).length >= 18 || (r as any).holes >= 18;
                           const isOfficial = isVerifiedOfficialRound(r);
                           const sessionPhotos = chroniclePhotos.filter((p) => p.sessionId === r.id);
@@ -2127,37 +2133,23 @@ export default function HomePage() {
                           // 날짜 포맷 (한 줄에 최적화: 2026.10.02 (금))
                           const dObj = r.completedAt ? new Date(r.completedAt) : new Date();
 
-                          // 코스별 점수 요약 문자열 (A·B·C·D코스 조합 자동 표기)
-                          const pScores = me?.scores || {};
-                          const cSums: Record<'A' | 'B' | 'C' | 'D', { sum: number; cnt: number }> = {
-                            A: { sum: 0, cnt: 0 },
-                            B: { sum: 0, cnt: 0 },
-                            C: { sum: 0, cnt: 0 },
-                            D: { sum: 0, cnt: 0 },
-                          };
-                          for (const [kStr, v] of Object.entries(pScores)) {
-                            const baseH = ((Number(kStr) - 1) % 1000) + 1;
-                            const numV = Number(v);
-                            if (numV <= 0) continue;
-                            if (baseH >= 1 && baseH <= 9) { cSums.A.sum += numV; cSums.A.cnt++; }
-                            else if (baseH >= 10 && baseH <= 18) { cSums.B.sum += numV; cSums.B.cnt++; }
-                            else if (baseH >= 19 && baseH <= 27) { cSums.C.sum += numV; cSums.C.cnt++; }
-                            else if (baseH >= 28 && baseH <= 36) { cSums.D.sum += numV; cSums.D.cnt++; }
-                          }
-                          const playedCourseParts = (['A', 'B', 'C', 'D'] as const)
-                            .filter((l) => cSums[l].cnt > 0)
-                            .map((l) => `${l} ${cSums[l].sum}`);
-                          const courseSummary = playedCourseParts.length > 0
-                            ? playedCourseParts.join(' · ')
-                            : `${me.totalStrokes}타 완주`;
+                          // 코스별 점수 요약 문자열 (A+B코스 합산 자동 표기)
+                          const courseSummary =
+                            myEntry && myEntry.courseParts.length >= 2
+                              ? `${myEntry.courseParts.map((cp) => `${cp.shortTitle} ${cp.strokes}`).join(' + ')} = 합계 ${myTotalStrokes}타`
+                              : myEntry && myEntry.courseParts.length === 1
+                              ? `${myEntry.courseParts[0].title} ${myTotalStrokes}타`
+                              : `${myTotalStrokes}타 완주`;
 
                           // Par 기준 타수 차이 계산 (9H/18H/27H/36H 완벽 지원)
                           const actualHoles = r.totalHoles || (is18Holes ? 18 : 9);
                           const basePar = Math.max(1, Math.round(actualHoles / 9)) * 33;
-                          const computedParDiff = me.totalParDiff !== undefined && !isNaN(Number(me.totalParDiff))
+                          const computedParDiff = myEntry
+                            ? myEntry.diff
+                            : me.totalParDiff !== undefined && !isNaN(Number(me.totalParDiff))
                             ? Number(me.totalParDiff)
-                            : (me.totalStrokes - basePar);
-                          const parDiffText = computedParDiff === 0 ? '+0' : computedParDiff > 0 ? `+${computedParDiff}` : `${computedParDiff}`;
+                            : (myTotalStrokes - basePar);
+                          const parDiffText = computedParDiff === 0 ? 'E' : computedParDiff > 0 ? `+${computedParDiff}` : `${computedParDiff}`;
 
                           // 라베순 정렬 시 상위 3위 특별 시각화
                           const isBestScoreMode = timelineSort === 'BEST_SCORE';
@@ -2168,6 +2160,7 @@ export default function HomePage() {
                           return (
                             <div
                               key={r.id || rIdx}
+                              data-testid={`home-chronicle-round-card-${r.id || rIdx}`}
                               className={`w-full bg-white hover:bg-stone-50/70 p-3 rounded-2xl border transition select-none ${
                                 isFirstBest
                                   ? 'border-2 border-amber-400 bg-gradient-to-br from-amber-50/60 via-white to-amber-100/30 shadow-sm ring-1 ring-amber-300/50'
@@ -2246,15 +2239,15 @@ export default function HomePage() {
                                       </span>
                                     </div>
                                     <div className="text-[10.5px] text-stone-500 font-medium mt-0.5 flex items-center gap-1.5 flex-wrap">
-                                      <span className="text-stone-700 font-bold">{courseSummary}</span>
+                                      <span className="text-emerald-900 font-black">{courseSummary}</span>
                                       {hasPhotos && (
                                         <span className="text-[9.5px] bg-gradient-to-r from-amber-400 to-yellow-400 text-stone-950 font-black px-1.5 py-0.2 rounded-full shadow-2xs flex items-center gap-0.5 border border-amber-300">
                                           <span>📸</span>
                                           <span>사진 {combinedPhotosCount}장</span>
                                         </span>
                                       )}
-                                      {sortedPlayers.length > 1 && (
-                                        <span>· 👥 {sortedPlayers.length}명</span>
+                                      {rankedEntries.length > 1 && (
+                                        <span>· 👥 {rankedEntries.length}명</span>
                                       )}
                                     </div>
                                   </div>
@@ -2264,10 +2257,10 @@ export default function HomePage() {
                                 <div className="flex items-center gap-2 shrink-0">
                                   <div className="text-right">
                                     <div className="text-[10px] font-black text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded inline-block">
-                                      {myRank === 1 ? '🥇 1위' : `${myRank}위`}
+                                      {myRank === 1 ? '🥇 1등' : myRank === 2 ? '🥈 2등' : myRank === 3 ? '🥉 3등' : `${myRank}등`}
                                     </div>
                                     <div className="text-sm font-black text-stone-950 leading-tight mt-0.5">
-                                      {me.totalStrokes}타
+                                      {myTotalStrokes}타
                                       <span className="text-[10px] text-stone-500 font-medium ml-0.5">
                                         ({parDiffText})
                                       </span>
@@ -2276,6 +2269,37 @@ export default function HomePage() {
                                   <ChevronRight className="w-4 h-4 text-stone-400 shrink-0" />
                                 </div>
                               </div>
+
+                              {/* 🏆 동반자 1·2·3·4등 한눈에 체크 바 (터치 시 코스 합산 상세 등수표 팝업) */}
+                              {rankedEntries.length > 1 && (
+                                <div
+                                  onClick={() => setSelectedRoundForPopup(r)}
+                                  data-testid={`chronicle-card-companion-ranks-${r.id || rIdx}`}
+                                  className="mt-2 px-2.5 py-1.5 rounded-xl bg-stone-50 hover:bg-emerald-50/70 border border-stone-200/80 flex items-center gap-1.5 flex-wrap cursor-pointer transition"
+                                >
+                                  {rankedEntries.map((rc) => {
+                                    const rk = rc.rank ?? 1;
+                                    const badge = rk === 1 ? '🥇1등' : rk === 2 ? '🥈2등' : rk === 3 ? '🥉3등' : `${rk}등`;
+                                    const isMeRow = rc.player.id === me?.id || rc.player.isSelf;
+                                    return (
+                                      <span
+                                        key={rc.playerKey}
+                                        className={`inline-flex items-center gap-1 text-[10.5px] px-1.5 py-0.5 rounded-lg border ${
+                                          isMeRow
+                                            ? 'bg-emerald-700 text-white border-emerald-800 font-black'
+                                            : rk === 1
+                                            ? 'bg-amber-100 text-amber-950 border-amber-300 font-black'
+                                            : 'bg-white text-stone-700 border-stone-200 font-bold'
+                                        }`}
+                                      >
+                                        <span>{badge}</span>
+                                        <span className="truncate max-w-[58px]">{rc.player.name}</span>
+                                        <span>{rc.strokes}타</span>
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              )}
 
                               {/* 라베 1위 전용 풀스크린 뷰어 호출 버튼 */}
                               {isFirstBest && (

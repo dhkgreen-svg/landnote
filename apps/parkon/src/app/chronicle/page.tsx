@@ -54,7 +54,7 @@ import { getCourseDualName } from '@/lib/courseLocalization';
 import { formatPlayerDisplayName } from '@/lib/playerUtils';
 import { PILGRIMAGE_COURSES, PilgrimageStorage, PilgrimageCourse } from '@/lib/pilgrimageStorage';
 import { PilgrimageDetailModal } from '@/components/PilgrimageDetailModal';
-import { RoundScoreboardModal } from '@/components/RoundScoreboardModal';
+import { RoundScoreboardModal, computeRoundCompanionRankings } from '@/components/RoundScoreboardModal';
 import { PaperScorecardModal } from '@/components/PaperScorecardModal';
 import { ClubQuickScoringModal } from '@/components/ClubQuickScoringModal';
 import { RestaurantStorage } from '@/lib/restaurantStorage';
@@ -962,13 +962,31 @@ function ChronicleContent() {
                       (r.players || []).find((p) => p.isSelf || p.name === userName || p.isLeader) ||
                       (r.players && r.players[0]) ||
                       { totalStrokes: (r as any).totalScore || 54, totalParDiff: 0 };
-                    const strokes = myPl?.totalStrokes || 0;
-                    const is18Holes = (r.totalHoles && r.totalHoles >= 18) || Object.keys(myPl?.scores || {}).length >= 18 || (r as any).holes >= 18;
+                    const rankedInfo = computeRoundCompanionRankings(r);
+                    const rankedEntries = rankedInfo.entries;
+                    const myEntry =
+                      rankedEntries.find(
+                        (e) =>
+                          e.player.id === (myPl as any)?.id ||
+                          e.player.isSelf ||
+                          e.player.name === userName
+                      ) || rankedEntries[0];
+                    const myRank = myEntry?.rank ?? 1;
+                    const strokes = myEntry?.strokes || myPl?.totalStrokes || 0;
+                    const is18Holes = (r.totalHoles && r.totalHoles >= 18) || Object.keys((myPl as any)?.scores || {}).length >= 18 || (r as any).holes >= 18;
                     const basePar = is18Holes ? 66 : (r.totalHoles && r.totalHoles <= 9 ? 33 : 66);
-                    const parDiff = myPl?.totalParDiff !== undefined && !isNaN(Number(myPl.totalParDiff))
+                    const parDiff = myEntry
+                      ? myEntry.diff
+                      : myPl?.totalParDiff !== undefined && !isNaN(Number(myPl.totalParDiff))
                       ? Number(myPl.totalParDiff)
                       : (strokes - basePar);
                     const parStr = parDiff === 0 ? 'Even' : parDiff > 0 ? `+${parDiff}` : `${parDiff}`;
+                    const courseSumText =
+                      myEntry && myEntry.courseParts.length >= 2
+                        ? `${myEntry.courseParts.map((cp) => `${cp.shortTitle} ${cp.strokes}`).join(' + ')} = 합계 ${strokes}타`
+                        : myEntry && myEntry.courseParts.length === 1
+                        ? `${myEntry.courseParts[0].title} ${strokes}타`
+                        : '';
                     const hasPhotos = Boolean(r.photos && r.photos.length > 0);
                     const companionsText =
                       (r.players || [])
@@ -1070,10 +1088,20 @@ function ChronicleContent() {
                                   </span>
                                 )}
                               </div>
+                              {courseSumText && (
+                                <div className="text-[10.5px] font-black text-emerald-800 mt-0.5">
+                                  {courseSumText}
+                                </div>
+                              )}
                             </div>
                           </div>
 
                           <div className="flex items-center gap-1.5 shrink-0">
+                            {rankedEntries.length > 1 && (
+                              <span className="text-[10px] font-black bg-emerald-100 text-emerald-900 px-1.5 py-0.5 rounded-md">
+                                {myRank === 1 ? '🥇1등' : myRank === 2 ? '🥈2등' : myRank === 3 ? '🥉3등' : `${myRank}등`}
+                              </span>
+                            )}
                             <span className="text-xs font-black text-emerald-700">
                               {strokes}{isJapanese ? '打' : '타'} ({parStr})
                             </span>
@@ -1099,6 +1127,35 @@ function ChronicleContent() {
                             <ChevronRight className="w-3.5 h-3.5 text-stone-400 group-hover:text-emerald-600 transition" />
                           </div>
                         </div>
+
+                        {rankedEntries.length > 1 && (
+                          <div
+                            data-testid={`chronicle-page-companion-ranks-${r.id}`}
+                            className="px-2 py-1.5 rounded-xl bg-white border border-stone-200/80 flex items-center gap-1.5 flex-wrap"
+                          >
+                            {rankedEntries.map((rc) => {
+                              const rk = rc.rank ?? 1;
+                              const badge = rk === 1 ? '🥇1등' : rk === 2 ? '🥈2등' : rk === 3 ? '🥉3등' : `${rk}등`;
+                              const isMeRow = rc.player.id === (myPl as any)?.id || rc.player.isSelf || rc.player.name === userName;
+                              return (
+                                <span
+                                  key={rc.playerKey}
+                                  className={`inline-flex items-center gap-1 text-[10.5px] px-1.5 py-0.5 rounded-lg border ${
+                                    isMeRow
+                                      ? 'bg-emerald-700 text-white border-emerald-800 font-black'
+                                      : rk === 1
+                                      ? 'bg-amber-100 text-amber-950 border-amber-300 font-black'
+                                      : 'bg-stone-50 text-stone-700 border-stone-200 font-bold'
+                                  }`}
+                                >
+                                  <span>{badge}</span>
+                                  <span className="truncate max-w-[58px]">{rc.player.name}</span>
+                                  <span>{rc.strokes}타</span>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
 
                         <div className="flex items-center justify-between text-[11px] text-stone-500 pt-1 border-t border-stone-200/50">
                           <div className="flex items-center gap-2 font-medium text-stone-600 flex-wrap">
