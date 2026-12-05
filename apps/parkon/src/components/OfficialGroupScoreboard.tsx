@@ -12,8 +12,105 @@ export interface ScoreboardPlayerInput {
   isGuest: boolean;
   scores: Record<number, number>;
   courseTotals?: Record<string, number>;
+  paperCourseTotals?: Record<string, number>;
   reportedTotal: number;
   useDirectTotal?: boolean;
+}
+
+export function findPlayerSuspiciousHole(
+  p: ScoreboardPlayerInput,
+  courses: string[],
+  course?: Course | null,
+  holePars?: Record<number, number>
+): number {
+  const safeCourses = courses && courses.length > 0 ? courses : ['A', 'B'];
+  for (let cIdx = 0; cIdx < safeCourses.length; cIdx++) {
+    const cLetter = safeCourses[cIdx];
+    const startH = cIdx * 9 + 1;
+    let hSum = 0;
+    for (let i = 0; i < 9; i++) hSum += Number(p.scores?.[startH + i]) || 0;
+    const pSub = Number(p.paperCourseTotals?.[cLetter]) || 0;
+    const cDiff = pSub > 0 && hSum > 0 ? hSum - pSub : 0;
+    if (cDiff > 0) {
+      // Look for unusually high read stroke (e.g. 4 misread as 8 or 9)
+      let maxOutlierHole = startH;
+      let maxExcess = -99;
+      for (let i = 0; i < 9; i++) {
+        const h = startH + i;
+        const st = Number(p.scores?.[h]) || 0;
+        const par = getStandardHolePar(h, course, safeCourses, holePars);
+        const excess = st - par;
+        if (st >= 6 && excess > maxExcess) {
+          maxExcess = excess;
+          maxOutlierHole = h;
+        }
+      }
+      return maxOutlierHole;
+    }
+    if (cDiff < 0) {
+      // Read lower than paper (e.g. 8 misread as 4 or 3, or missing hole)
+      for (let i = 0; i < 9; i++) {
+        const h = startH + i;
+        if (!p.scores?.[h]) return h;
+      }
+      return startH;
+    }
+  }
+  // Fallback when only total reportedTotal differs (no paperCourseTotals)
+  const calcAll = getScoreboardPlayerTotal(p, safeCourses);
+  const tDiff = calcAll - (Number(p.reportedTotal) || 0);
+  if (tDiff > 0) {
+    let bestH = 1;
+    let maxSt = 0;
+    const totalH = safeCourses.length * 9;
+    for (let h = 1; h <= totalH; h++) {
+      const st = Number(p.scores?.[h]) || 0;
+      if (st > maxSt) {
+        maxSt = st;
+        bestH = h;
+      }
+    }
+    return bestH;
+  }
+  return 1;
+}
+
+export function checkScoreboardPlayerMismatch(
+  p: ScoreboardPlayerInput,
+  courses: string[]
+): {
+  hasMismatch: boolean;
+  calcTotal: number;
+  expectedTotal: number;
+  totalDiff: number;
+  courseDiffs: Array<{ course: string; holeSum: number; paperSub: number; diff: number }>;
+} {
+  const safeCourses = courses && courses.length > 0 ? courses : ['A', 'B'];
+  const calcTotal = getScoreboardPlayerTotal(p, safeCourses);
+  if (p.useDirectTotal || calcTotal <= 0) {
+    return {
+      hasMismatch: false,
+      calcTotal,
+      expectedTotal: Number(p.reportedTotal) || calcTotal,
+      totalDiff: 0,
+      courseDiffs: [],
+    };
+  }
+  const courseDiffs: Array<{ course: string; holeSum: number; paperSub: number; diff: number }> = [];
+  safeCourses.forEach((cLetter, cIdx) => {
+    const startH = cIdx * 9 + 1;
+    let hSum = 0;
+    for (let i = 0; i < 9; i++) hSum += Number(p.scores?.[startH + i]) || 0;
+    const paperSub = Number(p.paperCourseTotals?.[cLetter]) || 0;
+    if (paperSub > 0 && hSum > 0 && hSum !== paperSub) {
+      courseDiffs.push({ course: cLetter, holeSum: hSum, paperSub, diff: hSum - paperSub });
+    }
+  });
+
+  const expectedTotal = Number(p.reportedTotal) > 0 ? Number(p.reportedTotal) : calcTotal;
+  const totalDiff = expectedTotal > 0 ? calcTotal - expectedTotal : 0;
+  const hasMismatch = totalDiff !== 0 || courseDiffs.length > 0;
+  return { hasMismatch, calcTotal, expectedTotal, totalDiff, courseDiffs };
 }
 
 export interface ScoreboardGroupInput {
@@ -220,7 +317,7 @@ export async function generateOfficialGroupScoreboardImage(
   });
 }
 
-function renderOfficialScoreBadge(stroke: number | undefined, par: number) {
+function renderOfficialScoreBadge(stroke: number | undefined, par: number, onYellowRow = false) {
   if (!stroke || stroke <= 0) {
     return <span className="text-stone-300 font-bold text-xs">-</span>;
   }
@@ -250,16 +347,24 @@ function renderOfficialScoreBadge(stroke: number | undefined, par: number) {
     );
   }
   if (diff === 0) {
-    // Par: clean light rounded box
+    // Par: clean light rounded box (transparent blend on yellow highlight bar so the yellow bar stays seamless!)
     return (
-      <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-stone-100 text-stone-800 font-black text-xs">
+      <span
+        className={`inline-flex items-center justify-center w-6 h-6 rounded-md font-black text-xs ${
+          onYellowRow ? 'bg-yellow-300/60 text-stone-950' : 'bg-stone-100 text-stone-800'
+        }`}
+      >
         {stroke}
       </span>
     );
   }
   // Bogey+: bordered square
   return (
-    <span className="inline-flex items-center justify-center w-6 h-6 rounded-sm border-[1.5px] border-stone-500 text-stone-900 font-black text-xs">
+    <span
+      className={`inline-flex items-center justify-center w-6 h-6 rounded-sm border-[1.5px] font-black text-xs ${
+        onYellowRow ? 'border-stone-700 text-stone-950' : 'border-stone-500 text-stone-900'
+      }`}
+    >
       {stroke}
     </span>
   );
@@ -292,14 +397,21 @@ export function OfficialGroupScoreboard({
     (a, b) => getScoreboardPlayerTotal(a, courses) - getScoreboardPlayerTotal(b, courses)
   );
 
-  // Check math mismatches for this group
+  // Check math & course subtotal mismatches for this group
+  const playerAudits = new Map(
+    (group.players || []).map((p) => [p.id, checkScoreboardPlayerMismatch(p, courses)])
+  );
   const mismatches = (group.players || [])
     .map((p) => {
-      const calc = getScoreboardPlayerTotal(p, courses);
-      const isBad = !p.useDirectTotal && p.reportedTotal > 0 && calc > 0 && calc !== p.reportedTotal;
-      return isBad ? { player: p, calc } : null;
+      const audit = playerAudits.get(p.id)!;
+      return audit.hasMismatch ? { player: p, audit } : null;
     })
-    .filter(Boolean) as { player: ScoreboardPlayerInput; calc: number }[];
+    .filter(Boolean) as {
+    player: ScoreboardPlayerInput;
+    audit: ReturnType<typeof checkScoreboardPlayerMismatch>;
+  }[];
+
+  const validPlayersCount = (group.players || []).filter((p) => p.name.trim()).length;
 
   return (
     <div data-testid={`official-group-scoreboard-${group.groupNumber}`} className="space-y-3">
@@ -313,41 +425,27 @@ export function OfficialGroupScoreboard({
         </div>
       )}
 
-      {/* Math Mismatch Alerts (1-tap fix OR tap player to edit holes) */}
+      {/* 🚦 불일치 선수가 있을 때만 간결한 1줄 노란 안내 표시 (일치 선수는 아무 장식 없이 그대로 유지!) */}
       {mismatches.length > 0 && (
-        <div className="space-y-1.5">
-          {mismatches.map(({ player, calc }) => (
-            <div
-              key={player.id}
-              data-testid={`math-mismatch-alert-${player.name}`}
-              className="flex items-center justify-between gap-2 px-3 py-2 bg-rose-50 border-2 border-rose-400 rounded-xl text-[11px] font-black text-rose-800"
+        <div
+          data-testid="group-yellow-mismatch-banner"
+          className="px-3 py-2 bg-yellow-200 border-2 border-amber-500 rounded-xl flex items-center justify-between gap-2"
+        >
+          <span className="text-xs font-black text-stone-950 flex items-center gap-1.5 min-w-0">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+            <span className="truncate">
+              {group.groupNumber} {validPlayersCount}명 중 <span className="text-red-600 underline">{mismatches.length}명 합계 불일치</span> · 노란색 줄을 눌러 확인하세요
+            </span>
+          </span>
+          {mismatches.length === 1 && onFixMathMismatch && (
+            <button
+              type="button"
+              onClick={() => onFixMathMismatch(group.groupId, mismatches[0].player.id, mismatches[0].audit.calcTotal)}
+              className="px-2 py-0.5 bg-white border border-amber-600 rounded-lg text-[10px] font-black text-stone-900 shrink-0 cursor-pointer"
             >
-              <span className="flex items-center gap-1.5 min-w-0">
-                <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
-                <span className="truncate">
-                  {player.name} 검산 오차: 종이 기재 {player.reportedTotal}타 ≠ 홀 합계 {calc}타
-                </span>
-              </span>
-              <div className="flex items-center gap-1 shrink-0">
-                {onFixMathMismatch && (
-                  <button
-                    type="button"
-                    onClick={() => onFixMathMismatch(group.groupId, player.id, calc)}
-                    className="px-2 py-1 bg-rose-700 text-white rounded-lg text-[10px] font-black cursor-pointer"
-                  >
-                    합계({calc}타)로 확정
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => onTapPlayer(group.groupId, player.id, 1)}
-                  className="px-2 py-1 bg-white text-rose-700 border border-rose-300 rounded-lg text-[10px] font-black cursor-pointer"
-                >
-                  수정
-                </button>
-              </div>
-            </div>
-          ))}
+              {mismatches[0].audit.calcTotal}타 맞음
+            </button>
+          )}
         </div>
       )}
 
@@ -360,30 +458,52 @@ export function OfficialGroupScoreboard({
           0
         );
 
+        // Count how many players have mismatch on THIS specific course
+        const courseMismatchPlayers = sortedPlayers.filter((p) => {
+          const audit = playerAudits.get(p.id);
+          if (!audit || !audit.hasMismatch) return false;
+          const pSub = Number(p.paperCourseTotals?.[courseLetter]) || 0;
+          const hSum = holeNums.reduce((s, h) => s + (Number(p.scores?.[h]) || 0), 0);
+          if (pSub > 0 && hSum > 0) return pSub !== hSum;
+          return audit.courseDiffs.length === 0 && audit.totalDiff !== 0;
+        });
+
         return (
           <div
             key={`${group.groupId}_${courseLetter}`}
             className="bg-white border-2 border-stone-200 rounded-2xl overflow-hidden shadow-2xs"
           >
             {/* Course Card Header */}
-            <div className="px-3 py-2 bg-stone-50 border-b border-stone-200 flex items-center justify-between">
+            <div className="px-3 py-2 bg-stone-50 border-b border-stone-200 flex items-center justify-between gap-2">
               <span className="text-xs font-black text-emerald-900 flex items-center gap-1">
                 <span>⛳</span>
                 <span>
                   {courseLetter}코스 (기준 Par {coursePar})
                 </span>
               </span>
-              <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                9홀 · 탭하여 수정
-              </span>
+              {courseMismatchPlayers.length > 0 ? (
+                <span
+                  data-testid={`course-mismatch-badge-${courseLetter}`}
+                  className="text-[10.5px] font-black px-2.5 py-0.5 rounded-full bg-yellow-300 text-red-700 border border-amber-500"
+                >
+                  ⚠️ {courseMismatchPlayers.length}명 합계 불일치
+                </span>
+              ) : (
+                <span
+                  data-testid={`course-matched-badge-${courseLetter}`}
+                  className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800"
+                >
+                  9홀 · 탭하여 수정
+                </span>
+              )}
             </div>
 
             {/* Scrollable Official 9-Hole Grid */}
             <div className="overflow-x-auto">
-              <table className="w-full text-center border-collapse min-w-[355px]">
+              <table className="w-full text-center border-collapse min-w-[348px]">
                 <thead>
                   <tr className="bg-stone-50/70 border-b border-stone-200 text-[10px] text-stone-500">
-                    <th className="py-1.5 px-2 text-left font-black text-stone-700 sticky left-0 bg-stone-50 z-10 min-w-[92px]">
+                    <th className="py-1.5 px-1.5 text-left font-black text-stone-700 sticky left-0 bg-stone-50 z-10 min-w-[82px]">
                       선수
                     </th>
                     {holeNums.map((h, i) => (
@@ -394,12 +514,12 @@ export function OfficialGroupScoreboard({
                         </div>
                       </th>
                     ))}
-                    <th className="py-1.5 px-2 font-black text-emerald-900 bg-emerald-50/60 min-w-[44px]">
+                    <th className="py-1.5 px-1 font-black text-emerald-900 bg-emerald-50/60 min-w-[42px]">
                       계
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-stone-100">
+                <tbody className="divide-y divide-stone-200">
                   {sortedPlayers.map((p, pIdx) => {
                     const holeSum = holeNums.reduce((s, h) => s + (Number(p.scores?.[h]) || 0), 0);
                     const totalAll = getScoreboardPlayerTotal(p, courses);
@@ -409,30 +529,51 @@ export function OfficialGroupScoreboard({
                         : p.courseTotals?.[courseLetter] ||
                           (courses.length === 1 ? totalAll : Math.round(totalAll / courses.length));
                     const rankMedal = pIdx === 0 ? '🥇' : pIdx === 1 ? '🥈' : pIdx === 2 ? '🥉' : `${pIdx + 1}`;
-                    const hasMismatch =
-                      !p.useDirectTotal && p.reportedTotal > 0 && totalAll > 0 && totalAll !== p.reportedTotal;
+                    const audit = playerAudits.get(p.id)!;
+                    const paperSub = Number(p.paperCourseTotals?.[courseLetter]) || 0;
+                    const hasCourseSpecificSub = paperSub > 0 && holeSum > 0;
+                    const isThisCourseBad = hasCourseSpecificSub
+                      ? paperSub !== holeSum
+                      : audit.hasMismatch && audit.courseDiffs.length === 0;
+                    const effectiveDiff = hasCourseSpecificSub ? holeSum - paperSub : audit.totalDiff;
+                    const targetJumpHole = isThisCourseBad
+                      ? findPlayerSuspiciousHole(p, courses, course, group.holePars)
+                      : startHole;
 
                     return (
                       <tr
                         key={p.id}
                         data-testid={`scoreboard-player-row-${p.name}`}
-                        className={`hover:bg-emerald-50/50 transition ${
-                          hasMismatch ? 'bg-rose-50/60' : p.isGuest ? 'bg-amber-50/40' : 'bg-white'
+                        data-mismatch={isThisCourseBad ? 'true' : 'false'}
+                        className={`transition ${
+                          isThisCourseBad
+                            ? 'bg-[#FEF08A] hover:bg-yellow-300'
+                            : p.isGuest
+                            ? 'bg-amber-50/40 hover:bg-emerald-50/40'
+                            : 'bg-white hover:bg-emerald-50/40'
                         }`}
                       >
-                        {/* Tappable Player Name Cell -> Opens Popup Editor */}
+                        {/* Tappable Player Name Cell -> 일치 선수는 원래 그대로 깔끔, 불일치 선수만 전체 노란색 바 + 빨간 합계 */}
                         <td
-                          onClick={() => onTapPlayer(group.groupId, p.id, startHole)}
-                          className={`py-2 px-2 text-left sticky left-0 z-10 cursor-pointer border-r border-stone-100 ${
-                            hasMismatch ? 'bg-rose-50' : p.isGuest ? 'bg-amber-50/80' : 'bg-white'
+                          onClick={() => onTapPlayer(group.groupId, p.id, targetJumpHole)}
+                          className={`py-2 px-1.5 text-left sticky left-0 z-10 cursor-pointer border-r ${
+                            isThisCourseBad
+                              ? 'bg-[#FEF08A] border-l-4 border-l-red-600 border-r-amber-300'
+                              : p.isGuest
+                              ? 'bg-amber-50/80 border-r-stone-100'
+                              : 'bg-white border-r-stone-100'
                           }`}
                         >
                           <div className="flex items-center gap-1">
                             <span className="text-[11px] shrink-0">{rankMedal}</span>
-                            <span className="font-black text-xs text-stone-900 truncate max-w-[54px]">
+                            <span className="font-black text-xs text-stone-950 whitespace-nowrap">
                               {p.name || '미입력'}
                             </span>
-                            <Edit3 className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
+                            <Edit3
+                              className={`w-2.5 h-2.5 shrink-0 ${
+                                isThisCourseBad ? 'text-red-600' : 'text-emerald-600'
+                              }`}
+                            />
                           </div>
                           <div className="flex items-center gap-1 mt-0.5">
                             {p.isGuest && (
@@ -440,31 +581,63 @@ export function OfficialGroupScoreboard({
                                 게스트
                               </span>
                             )}
-                            <span className="text-[9px] font-bold text-emerald-700">총 {totalAll}타</span>
+                            {audit.hasMismatch ? (
+                              <span
+                                data-testid={`badge-row-check-needed-${p.name}`}
+                                className="text-[10px] font-black text-red-600 whitespace-nowrap"
+                              >
+                                총 {totalAll}타(종이{audit.expectedTotal})
+                              </span>
+                            ) : (
+                              <span
+                                data-testid={`badge-row-matched-${p.name}`}
+                                className="text-[9px] font-bold text-emerald-700 whitespace-nowrap"
+                              >
+                                총 {totalAll}타
+                              </span>
+                            )}
                           </div>
                         </td>
 
-                        {/* Tappable 9 Hole Cells -> Opens Popup Editor Focused on That Hole */}
+                        {/* Tappable 9 Hole Cells -> Seamless yellow bar across all 9 holes when mismatched */}
                         {holeNums.map((h) => {
                           const par = getStandardHolePar(h, course, courses, group.holePars);
                           const st = p.scores?.[h];
+                          const isSuspectCell =
+                            isThisCourseBad &&
+                            ((effectiveDiff > 0 && Number(st) >= Math.max(6, par + 2)) ||
+                              (effectiveDiff < 0 && (!st || Number(st) <= 1)));
                           return (
                             <td
                               key={h}
                               onClick={() => onTapPlayer(group.groupId, p.id, h)}
-                              className="py-1.5 px-0.5 cursor-pointer active:bg-emerald-100"
+                              className={`py-1.5 px-0.5 cursor-pointer active:bg-emerald-100 ${
+                                isSuspectCell
+                                  ? 'bg-yellow-300 ring-2 ring-inset ring-red-500'
+                                  : ''
+                              }`}
                             >
-                              {renderOfficialScoreBadge(st, par)}
+                              {renderOfficialScoreBadge(st, par, isThisCourseBad)}
                             </td>
                           );
                         })}
 
-                        {/* Course Subtotal Cell */}
+                        {/* Course Subtotal Cell -> Bold RED sum number on yellow bar when mismatched, normal clean style when matched! */}
                         <td
-                          onClick={() => onTapPlayer(group.groupId, p.id, startHole)}
-                          className="py-2 px-1.5 font-black text-xs text-emerald-950 bg-emerald-50/40 cursor-pointer"
+                          data-testid={`course-sum-cell-${courseLetter}-${p.name}`}
+                          onClick={() => onTapPlayer(group.groupId, p.id, targetJumpHole)}
+                          className={`py-1.5 px-1 font-black cursor-pointer ${
+                            isThisCourseBad
+                              ? 'bg-[#FEF08A] text-red-600 text-sm border-l border-amber-300'
+                              : 'text-xs text-emerald-950 bg-emerald-50/40'
+                          }`}
                         >
-                          {courseVal}
+                          <div className="leading-tight">{courseVal}</div>
+                          {isThisCourseBad && hasCourseSpecificSub && (
+                            <div className="text-[9px] font-black text-red-700 leading-none mt-0.5 whitespace-nowrap">
+                              ({paperSub})
+                            </div>
+                          )}
                         </td>
                       </tr>
                     );

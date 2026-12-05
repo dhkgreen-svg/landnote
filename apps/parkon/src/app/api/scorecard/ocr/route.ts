@@ -9,7 +9,8 @@ export interface ParsedScorecardPlayer {
   gender?: 'M' | 'F';
   scores: Record<number, number>;
   courseScores?: Record<string, Record<number, number>>; // e.g., { F: {1:3..9:4}, G: {1:3..9:3}, A: {...} }
-  courseTotals?: Record<string, number>; // e.g., { F: 29, G: 31, A: 30, B: 32, C: 33 }
+  courseTotals?: Record<string, number>; // calculated or fallback 9-hole totals per course
+  paperCourseTotals?: Record<string, number>; // EXACT written 9-hole subtotals read from paper scorecard
   reportedTotal: number;
   calculatedTotal: number;
   isMathValid: boolean;
@@ -93,8 +94,9 @@ const OCR_SYSTEM_PROMPT = `당신은 대한민국 (사)대한파크골프협회 
    - name: 선수 성명
    - courseScores: 코스 기호별 1~9번 홀 타수 배열(길이 9 숫자 배열 권장, 또는 {"1":3,...} 객체).
      예: { "F": [3, 4, 3, 3, 4, 3, 4, 3, 3], "G": [4, 3, 4, 3, 3, 4, 3, 3, 4], "A": [...] }
-   - courseTotals: 코스 기호별 9홀 소계 타수. 예: { "F": 30, "G": 31, "A": 30, "B": 32, "C": 31 }
-   - reportedTotal: 종이 카드에 적힌 총합계 타수 (없으면 전체 홀 합계)
+   - courseTotals: 종이 카드 우측 '소계(계)' 칸에 손글씨로 적힌 코스별 9홀 소계 숫자 그대로 기록 (소계 칸이 공란이면 생략하거나 0).
+     ⚠️ [검산 절대 원칙]: 1~9홀 개별 숫자 합계와 우측 '소계' 숫자 또는 '총합계' 숫자가 서로 다르더라도 **절대 암산해서 숫자를 끼워 맞추거나 고치지 마세요!** 홀 칸에 보이는 숫자 그대로 courseScores에 적고, 소계/합계 칸에 적힌 숫자 그대로 courseTotals와 reportedTotal에 각각 독립 추출해야 시스템이 오독(예: 4↔8)을 노란색으로 잡아낼 수 있습니다!
+   - reportedTotal: 종이 카드 '총타수/합계' 칸에 실제로 적힌 숫자 그대로 (총타수 칸이 비어 있으면 적힌 소계들의 합 또는 0)
 
 반드시 아래 JSON 스키마로만 응답하세요:
 {
@@ -310,12 +312,14 @@ export async function POST(req: Request) {
                     });
                   }
 
-                  // 3) Merge explicit courseTotals
+                  // 3) Preserve explicit written paper subtotals (paperCourseTotals) WITHOUT overwriting by hole sums!
+                  const paperCourseTotals: Record<string, number> = {};
                   if (p.courseTotals && typeof p.courseTotals === 'object') {
                     Object.entries(p.courseTotals).forEach(([rawKey, totVal], ci) => {
                       const code = normalizeCourseCode(rawKey, ci);
                       const numTot = Number(totVal) || 0;
                       if (numTot > 0) {
+                        paperCourseTotals[code] = numTot;
                         if (!normalizedCourses.includes(code)) {
                           normalizedCourses.push(code);
                         }
@@ -341,7 +345,15 @@ export async function POST(req: Request) {
                     Object.keys(seqScores).length > 0
                       ? Object.values(seqScores).reduce((sum, s) => sum + s, 0)
                       : Object.values(courseTotals).reduce((sum, s) => sum + s, 0);
-                  const repTotal = Number(p.reportedTotal) || calcTotal;
+                  const writtenSubSum =
+                    Object.keys(paperCourseTotals).length === normalizedCourses.length &&
+                    normalizedCourses.length > 0
+                      ? normalizedCourses.reduce((sum, c) => sum + (paperCourseTotals[c] || 0), 0)
+                      : 0;
+                  const repTotal = Number(p.reportedTotal) || writtenSubSum || calcTotal;
+                  const hasCourseDiff = Object.entries(paperCourseTotals).some(
+                    ([cKey, pSub]) => pSub > 0 && courseTotals[cKey] > 0 && courseTotals[cKey] !== pSub
+                  );
 
                   return {
                     name: String(p.name || '골퍼').trim(),
@@ -349,9 +361,10 @@ export async function POST(req: Request) {
                     scores: seqScores,
                     courseScores: Object.keys(courseScores).length > 0 ? courseScores : undefined,
                     courseTotals: Object.keys(courseTotals).length > 0 ? courseTotals : undefined,
+                    paperCourseTotals: Object.keys(paperCourseTotals).length > 0 ? paperCourseTotals : undefined,
                     reportedTotal: repTotal,
                     calculatedTotal: calcTotal,
-                    isMathValid: calcTotal === repTotal,
+                    isMathValid: calcTotal === repTotal && !hasCourseDiff,
                     mathDiff: calcTotal - repTotal,
                   };
                 });
