@@ -175,6 +175,32 @@ export function parseBirthDateToKey(raw?: string): number | null {
 }
 
 /**
+ * 생년월일로부터 나이(연 나이)를 계산합니다.
+ */
+export function computeAgeFromBirthDate(
+  birthDate?: string,
+  referenceYear = new Date().getFullYear()
+): number | null {
+  const key = parseBirthDateToKey(birthDate);
+  if (!key) return null;
+  const birthYear = Math.floor(key / 10000);
+  if (birthYear < 1900 || birthYear > referenceYear) return null;
+  return referenceYear - birthYear;
+}
+
+/**
+ * 생년월일 또는 수동 시니어부 지정 여부를 바탕으로 시니어부 해당 여부를 판정합니다.
+ */
+export function isSeniorPlayer(
+  params: { birthDate?: string; isSeniorOverride?: boolean },
+  seniorAgeThreshold = 65
+): boolean {
+  if (params.isSeniorOverride !== undefined) return params.isSeniorOverride;
+  const age = computeAgeFromBirthDate(params.birthDate);
+  return age !== null && age >= seniorAgeThreshold;
+}
+
+/**
  * 대회 지정 코스 목록을 스코어카드 고정 순서(기본 A→B→C→D)로 결정합니다.
  */
 export function resolveFixedCourseOrder(options?: BackCountRuleOptions): string[] {

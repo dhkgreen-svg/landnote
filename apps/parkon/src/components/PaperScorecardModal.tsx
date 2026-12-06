@@ -835,10 +835,11 @@ export function PaperScorecardModal({
                 ref={albumInputRef}
                 type="file"
                 accept="image/*"
+                multiple
                 className="hidden"
                 onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) handleAddImage(file);
+                  const files = Array.from(e.target.files || []);
+                  files.forEach((f) => handleAddImage(f));
                   e.target.value = '';
                 }}
               />
@@ -918,24 +919,36 @@ export function PaperScorecardModal({
                       </button>
                     </div>
 
-                    {/* 추가 첨부 사진이 있을 경우 하단 보조 썸네일 */}
-                    {images.length > 1 && (
-                      <div className="grid grid-cols-4 gap-2">
-                        {images.slice(1).map((img, idx) => (
-                          <div key={idx + 1} className="relative aspect-square rounded-xl overflow-hidden border border-stone-300 bg-stone-900">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={img} alt={`추가사진 ${idx + 2}`} className="w-full h-full object-cover" />
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveImage(idx + 1)}
-                              className="absolute top-1 right-1 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center text-xs cursor-pointer"
-                            >
-                              ✕
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                    {/* 등록된 사진 썸네일 & 바로 옆 [+] 추가 버튼 (3장·5장 연속 등록 지원) */}
+                    <div className="grid grid-cols-4 gap-2">
+                      {images.map((img, idx) => (
+                        <div key={idx} className="relative aspect-square rounded-xl overflow-hidden border-2 border-emerald-400 bg-stone-900">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={img} alt={`사진 ${idx + 1}`} className="w-full h-full object-cover" />
+                          <span className="absolute top-1 left-1 px-1 py-0.2 bg-black/80 text-amber-300 text-[9px] font-black rounded">
+                            {idx + 1}장
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveImage(idx)}
+                            className="absolute top-1 right-1 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center text-xs cursor-pointer"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ))}
+                      {images.length < 10 && (
+                        <button
+                          type="button"
+                          data-testid="btn-paper-add-more-photo"
+                          onClick={() => cameraInputRef.current?.click()}
+                          className="aspect-square rounded-xl border-2 border-dashed border-emerald-500 bg-white hover:bg-emerald-50 flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-95 transition"
+                        >
+                          <Plus className="w-5 h-5 text-emerald-700 stroke-[3]" />
+                          <span className="text-[10px] font-black text-emerald-900">+ 추가</span>
+                        </button>
+                      )}
+                    </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                       <button
@@ -953,7 +966,7 @@ export function PaperScorecardModal({
                         onClick={handleStartOCR}
                         className="py-2 px-3 bg-emerald-800 hover:bg-emerald-900 text-white font-black text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-xs cursor-pointer transition active:scale-95 disabled:opacity-50"
                       >
-                        <span>🔍 홀별 상세 AI 검산표 열기 ➔</span>
+                        <span>✅ 확인 ({images.length}장 AI 분석 · 수정하기) ➔</span>
                       </button>
                     </div>
                   </div>
@@ -1376,27 +1389,67 @@ export function PaperScorecardModal({
                           </div>
                         </div>
 
-                        {/* Hole Score Mini Chips (총무 직접 터치 수정 가능: AI 판독 오류 시 즉시 수동 정정) */}
-                        <div className="grid grid-cols-9 gap-1 text-center">
-                          {Object.entries(player.scores).slice(0, 18).map(([hNum, score]) => (
-                            <div key={hNum} className="p-0.5 rounded-lg bg-stone-50 border border-stone-200 text-center">
-                              <span className="text-[9px] text-stone-400 block leading-tight">{hNum}H</span>
-                              <input
-                                type="number"
-                                min={1}
-                                max={15}
-                                value={score}
-                                onChange={(e) => {
-                                  const v = parseInt(e.target.value, 10);
-                                  if (!isNaN(v)) {
-                                    handleUpdatePlayerHoleScore(activeGroupIdx, pIdx, Number(hNum), v);
-                                  }
-                                }}
-                                aria-label={`${player.name} ${hNum}홀 타수 수정`}
-                                className="w-full text-center text-xs font-black text-stone-900 bg-transparent outline-none focus:bg-amber-100 rounded py-0.5"
-                              />
-                            </div>
-                          ))}
+                        {/* Hole Score Mini Chips (9홀씩 코스별 구분) */}
+                        <div className="space-y-2">
+                          {(() => {
+                            const entries = Object.entries(player.scores).sort(
+                              (a, b) => Number(a[0]) - Number(b[0])
+                            );
+                            const chunks: Array<{ label: string; items: Array<[string, number]> }> = [];
+                            for (let c = 0; c < entries.length; c += 9) {
+                              const slice = entries.slice(c, c + 9);
+                              const courseIdx = Math.floor(c / 9);
+                              const cName =
+                                parsedGroups[activeGroupIdx]?.courses?.[courseIdx] ||
+                                `${['A', 'B', 'C', 'D'][courseIdx] || courseIdx + 1}코스`;
+                              chunks.push({ label: cName, items: slice });
+                            }
+                            return chunks.map((chunk, cIdx) => {
+                              const subSum = chunk.items.reduce((s, [, v]) => s + Number(v || 0), 0);
+                              return (
+                                <div
+                                  key={cIdx}
+                                  className="p-2 rounded-xl bg-stone-50 border border-stone-200 space-y-1.5"
+                                >
+                                  <div className="flex items-center justify-between text-[10.5px] font-black text-emerald-900 px-0.5">
+                                    <span>⛳ {chunk.label} (9홀)</span>
+                                    <span>소계 {subSum}타</span>
+                                  </div>
+                                  <div className="grid grid-cols-9 gap-1 text-center">
+                                    {chunk.items.map(([hNum, score]) => (
+                                      <div
+                                        key={hNum}
+                                        className="p-0.5 rounded-lg bg-white border border-stone-200 text-center"
+                                      >
+                                        <span className="text-[9px] text-stone-400 block leading-tight">
+                                          {((Number(hNum) - 1) % 9) + 1}H
+                                        </span>
+                                        <input
+                                          type="number"
+                                          min={1}
+                                          max={15}
+                                          value={score}
+                                          onChange={(e) => {
+                                            const v = parseInt(e.target.value, 10);
+                                            if (!isNaN(v)) {
+                                              handleUpdatePlayerHoleScore(
+                                                activeGroupIdx,
+                                                pIdx,
+                                                Number(hNum),
+                                                v
+                                              );
+                                            }
+                                          }}
+                                          aria-label={`${player.name} ${hNum}홀 타수 수정`}
+                                          className="w-full text-center text-xs font-black text-stone-900 bg-transparent outline-none focus:bg-amber-100 rounded py-0.5"
+                                        />
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              );
+                            });
+                          })()}
                         </div>
                       </div>
                     ))}
@@ -1435,7 +1488,7 @@ export function PaperScorecardModal({
                   className="w-full py-3.5 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 hover:to-teal-600 text-white font-black text-sm rounded-2xl shadow-md flex items-center justify-center gap-2 cursor-pointer transition active:scale-98"
                 >
                   <Trophy className="w-4 h-4 text-yellow-300" />
-                  <span>🏆 신페리오 공인 연산 & 1초 자동 시상식 전광판 보기 ➔</span>
+                  <span>🏆 결과 보기 ({parsedGroups.length}개 조 전체 등수 전광판) ➔</span>
                 </button>
 
                 {matchedRound && (

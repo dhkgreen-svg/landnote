@@ -4411,7 +4411,15 @@ ${shareUrl}`;
   // ==========================================
   registerOfflineMembers(
     clubId: string,
-    entries: { name: string; phone?: string; role?: string; customRoleName?: string }[]
+    entries: {
+      name: string;
+      phone?: string;
+      role?: string;
+      customRoleName?: string;
+      birthDate?: string;
+      gender?: 'M' | 'F';
+      isSeniorOverride?: boolean;
+    }[]
   ): { addedCount: number; club?: ParkGolfClub } {
     if (typeof window === 'undefined') return { addedCount: 0 };
     const clubs = this.getAllClubs();
@@ -4451,6 +4459,9 @@ ${shareUrl}`;
         duesAmount: roleDues,
         isOfflineMember: true,
         scorePrivacy: 'PUBLIC',
+        birthDate: entry.birthDate?.trim() || undefined,
+        gender: entry.gender,
+        isSeniorOverride: entry.isSeniorOverride,
       };
       club.members.push(newMember);
       addedCount++;
@@ -4669,6 +4680,38 @@ ${shareUrl}`;
       return club;
     } catch (e) {
       console.error('Failed to confirm member phone:', e);
+      return null;
+    }
+  },
+
+  // 🎂 회원 성별 · 생년월일 · 시니어부 구분 정보 업데이트
+  updateMemberProfile(
+    clubId: string,
+    memberId: string,
+    updates: { gender?: 'M' | 'F'; birthDate?: string; isSeniorOverride?: boolean }
+  ): ParkGolfClub | null {
+    if (typeof window === 'undefined') return null;
+    try {
+      const clubs = this.getAllClubs();
+      const idx = clubs.findIndex((c) => c.id === clubId);
+      if (idx === -1) return null;
+
+      const club = { ...clubs[idx], members: [...(clubs[idx].members || [])] };
+      const mIdx = club.members.findIndex((m) => m.id === memberId);
+      if (mIdx === -1) return null;
+
+      club.members[mIdx] = {
+        ...club.members[mIdx],
+        ...(updates.gender !== undefined ? { gender: updates.gender } : {}),
+        ...(updates.birthDate !== undefined ? { birthDate: updates.birthDate.trim() || undefined } : {}),
+        ...(updates.isSeniorOverride !== undefined ? { isSeniorOverride: updates.isSeniorOverride } : {}),
+      };
+      clubs[idx] = club;
+      localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(clubs));
+      triggerCloudClubSync();
+      return club;
+    } catch (e) {
+      console.error('Failed to update member profile:', e);
       return null;
     }
   },

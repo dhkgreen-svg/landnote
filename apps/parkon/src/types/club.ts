@@ -158,7 +158,8 @@ export interface ClubMember {
   isOfflineMember?: boolean; // [NEW] 오프라인(수기) 등록 회원 여부
   rosterStatus?: 'PROVISIONAL' | 'CONFIRMED'; // [NEW] 가등록(전화번호 미입력) vs 최종 확정(전화번호 등록 완료)
   gender?: 'M' | 'F'; // [NEW] 남/여 구분
-  birthDate?: string; // [NEW] 생년월일 (예: '1958-03-15') — 연장자 우선 판정용
+  birthDate?: string; // [NEW] 생년월일 (예: '1958-03-15') — 연장자 우선 판정 및 시니어부 구분용
+  isSeniorOverride?: boolean; // [NEW] 시니어부 수동 지정 여부
 }
 
 // 🔐 탈퇴 회원 비밀 보관소 (영구 보존 & 복귀 시 원상 회복)
@@ -210,7 +211,9 @@ export interface ClubChronicleTournament {
   magazineStory?: string; // [NEW] 매거진 리포트용 행사 후기·스케치 본문
   quickScoreGroups?: any[]; // [NEW] 독립 채점 조별 원본 스냅샷 (연대기 재수정·보완용)
   quickScoreSettings?: {
-    divisionMode?: 'ALL' | 'GENDER';
+    scoringMethod?: 'STROKE' | 'NEW_PERIO';
+    divisionMode?: 'ALL' | 'GENDER' | 'SENIOR' | 'GENDER_SENIOR';
+    seniorAgeThreshold?: number;
     useBackcount?: boolean;
     tieRule?: TournamentTieRule;
     playoffResolution?: PlayoffResolution | null;

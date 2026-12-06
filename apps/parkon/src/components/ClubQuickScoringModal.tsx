@@ -44,6 +44,8 @@ import {
   DEFAULT_TIE_RULE,
   PlayoffResolution,
   TournamentTieRule,
+  computeAgeFromBirthDate,
+  isSeniorPlayer,
   sortLeaderboardWithBackCount,
 } from '@/lib/backCountEngine';
 import {
@@ -69,6 +71,7 @@ export interface QuickScorePlayer {
   reportedTotal: number;
   useDirectTotal?: boolean;
   birthDate?: string;
+  isSeniorOverride?: boolean;
 }
 
 export interface QuickScoreGroup {
@@ -94,6 +97,9 @@ interface RankedStrokeRow {
   groupNumber: string;
   player: QuickScorePlayer;
   totalStrokes: number;
+  grossStrokes?: number;
+  newPerioNetScore?: number;
+  newPerioHandicap?: number;
   parDiff: number;
   backCourseScore: number;
   lastHoleScores: number[];
@@ -129,71 +135,18 @@ interface ClubQuickScoringModalProps {
   onShowToast?: (msg: string) => void;
 }
 
-const OPEN_TOURNAMENTS_STORAGE_KEY = 'parkon_open_tournaments_v1';
-
-function loadOpenTournamentRecords(): ClubChronicleTournament[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = localStorage.getItem(OPEN_TOURNAMENTS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function stripTournamentHeavyImages(item: ClubChronicleTournament): ClubChronicleTournament {
-  return {
-    ...item,
-    awardCardUrl: undefined,
-    scorecardPhotos: undefined,
-    quickScoreGroups: Array.isArray(item.quickScoreGroups)
-      ? item.quickScoreGroups.map((g) => ({ ...g, imageUrl: undefined, imageUrls: undefined }))
-      : item.quickScoreGroups,
-  };
-}
-
-function upsertOpenTournamentRecord(rec: ClubChronicleTournament): ClubChronicleTournament[] {
-  if (typeof window === 'undefined') return [];
-  const existing = loadOpenTournamentRecords();
-  const filtered = existing.filter((x) => x.id !== rec.id);
-  const next = [rec, ...filtered].slice(0, 30);
-
-  // 1차 시도: 원본 썸네일 포함 그대로 저장
-  try {
-    localStorage.setItem(OPEN_TOURNAMENTS_STORAGE_KEY, JSON.stringify(next));
-    return next;
-  } catch {
-    // 2차 시도(5MB 한도 도달 시): 최신 2개 대회만 사진을 유지하고, 이전 대회들은 사진만 비우고 등수·타수 기록은 100% 영구 보존!
-    try {
-      const keepRecentPhotos = next.map((item, idx) => (idx >= 2 ? stripTournamentHeavyImages(item) : item));
-      localStorage.setItem(OPEN_TOURNAMENTS_STORAGE_KEY, JSON.stringify(keepRecentPhotos));
-      return keepRecentPhotos;
-    } catch {
-      // 3차 최종 안전망: 모든 사진 데이터만 비우고 점수·순위 데이터는 절대 유실 없이 저장
-      try {
-        const scoresOnly = next.map((item) => stripTournamentHeavyImages(item));
-        localStorage.setItem(OPEN_TOURNAMENTS_STORAGE_KEY, JSON.stringify(scoresOnly));
-        return scoresOnly;
-      } catch {
-        return [stripTournamentHeavyImages(rec)];
-      }
-    }
-  }
-}
-
-function deleteOpenTournamentRecord(id: string): ClubChronicleTournament[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const existing = loadOpenTournamentRecords();
-    const next = existing.filter((x) => x.id !== id);
-    localStorage.setItem(OPEN_TOURNAMENTS_STORAGE_KEY, JSON.stringify(next));
-    return next;
-  } catch {
-    return [];
-  }
-}
+import {
+  BASE_ORIGINAL_TOURNAMENT_LIMIT,
+  OpenTournamentOverflowPolicy,
+  applyOpenTournamentOverflowChoiceAsync,
+  deleteOpenTournamentRecordAsync,
+  getOpenTournamentOverflowPolicy,
+  hasTournamentOriginalPhotos,
+  loadOpenTournamentRecordsAsync,
+  loadOpenTournamentRecordsSync,
+  setOpenTournamentOverflowPolicy,
+  upsertOpenTournamentRecordAsync,
+} from '@/lib/openTournamentStorage';
 
 const COURSE_LETTERS = ['A', 'B', 'C', 'D'];
 const ALL_COURSE_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'];
@@ -439,22 +392,38 @@ export function mergeSameRosterOcrGroups(
 
   let mergedSheetCount = 0;
 
+  const isPlaceholderRosterName = (nm: string) =>
+    /^(선수|동반자|플레이어|참가자|player|guest)\d*$/i.test(nm);
+
   for (const inc of incomingGroups) {
-    const incNames = inc.players.map((p) => normalizeRosterPlayerName(p.name)).filter(Boolean);
+    const incNames = inc.players
+      .map((p) => normalizeRosterPlayerName(p.name))
+      .filter((nm) => Boolean(nm) && !isPlaceholderRosterName(nm));
     if (incNames.length === 0) {
       combined.push(inc);
       continue;
     }
 
-    // Find matching group with >= 75% same player roster
+    const incCoursesRaw = inc.detectedCourses || inc.courses || [];
+
+    // Find matching group with >= 75% exact same real player roster AND continuation courses
     const matchIdx = combined.findIndex((acc) => {
-      const accNames = acc.players.map((p) => normalizeRosterPlayerName(p.name)).filter(Boolean);
+      const accNames = acc.players
+        .map((p) => normalizeRosterPlayerName(p.name))
+        .filter((nm) => Boolean(nm) && !isPlaceholderRosterName(nm));
       if (accNames.length === 0) return false;
       if (Math.abs(accNames.length - incNames.length) > 1) return false;
 
+      // 동일 코스(예: 둘 다 A·B코스) 별도 팀 카드가 합쳐지지 않도록, 신규 코스 또는 무표기 연장 줄일 때만 병합
+      const accCoursesRaw = acc.detectedCourses || acc.courses || [];
+      const hasNewCourseOrRow =
+        incCoursesRaw.length === 0 ||
+        incCoursesRaw.some((c) => c.startsWith('ROW') || !accCoursesRaw.includes(c));
+      if (!hasNewCourseOrRow) return false;
+
       let matchedCnt = 0;
       for (const iname of incNames) {
-        if (accNames.includes(iname) || findSimilarClubMember(iname, accNames)) {
+        if (accNames.includes(iname)) {
           matchedCnt += 1;
         }
       }
@@ -803,6 +772,10 @@ export function ClubQuickScoringModal({
     mode === 'OPEN_TOURNAMENT' ? 'OVERALL' : 'GROUPS'
   );
   const [openTournamentHistory, setOpenTournamentHistory] = useState<ClubChronicleTournament[]>([]);
+  const [showPastHistoryPopup, setShowPastHistoryPopup] = useState<boolean>(false);
+  const [showOverflowChoicePopup, setShowOverflowChoicePopup] = useState<boolean>(false);
+  const [overflowPolicy, setOverflowPolicyState] = useState<OpenTournamentOverflowPolicy>('ASK');
+  const [rememberOverflowChoice, setRememberOverflowChoice] = useState<boolean>(false);
   const [myJoinedClubs, setMyJoinedClubs] = useState<ParkGolfClub[]>([]);
   const [targetSyncClubId, setTargetSyncClubId] = useState<string>('');
   const [cardPreviewTitle, setCardPreviewTitle] = useState<string>('🏆 공식 스코어보드 (1080×1440)');
@@ -823,6 +796,7 @@ export function ClubQuickScoringModal({
 
   // Photo staging before OCR
   const [stagedPhotos, setStagedPhotos] = useState<string[]>([]);
+  const [lastPhotoSource, setLastPhotoSource] = useState<'CAMERA' | 'GALLERY'>('CAMERA');
   const [isParsingOcr, setIsParsingOcr] = useState<boolean>(false);
   const [ocrProgress, setOcrProgress] = useState<{ done: number; total: number } | null>(null);
   const [ocrNotice, setOcrNotice] = useState<string>('');
@@ -839,8 +813,11 @@ export function ClubQuickScoringModal({
   const [manualIsGuest, setManualIsGuest] = useState<boolean>(false);
   const [manualTotal, setManualTotal] = useState<string>('60');
 
-  // Ranking rules (100% Traditional Stroke Standard + KPGA 4-Stage TieRule)
-  const [divisionMode, setDivisionMode] = useState<'ALL' | 'GENDER'>('ALL');
+  // Ranking rules (100% Traditional Stroke Standard + KPGA 4-Stage TieRule + Ranking Options Popup)
+  const [scoringMethod, setScoringMethod] = useState<'STROKE' | 'NEW_PERIO'>('STROKE');
+  const [divisionMode, setDivisionMode] = useState<'ALL' | 'GENDER' | 'SENIOR' | 'GENDER_SENIOR'>('ALL');
+  const [seniorAgeThreshold, setSeniorAgeThreshold] = useState<number>(65);
+  const [showRankingOptionsPopup, setShowRankingOptionsPopup] = useState<boolean>(false);
   const [tieRule, setTieRule] = useState<TournamentTieRule>({ ...DEFAULT_TIE_RULE });
   const [playoffResolution, setPlayoffResolution] = useState<PlayoffResolution | null>(null);
   const [tieDetailTargetScore, setTieDetailTargetScore] = useState<number | null>(null);
@@ -891,7 +868,11 @@ export function ClubQuickScoringModal({
       const loadedCourses = ParkOnStorage.getAllCourses();
       setAllCoursesList(loadedCourses);
       if (isOpenTournament) {
-        setOpenTournamentHistory(loadOpenTournamentRecords());
+        setOpenTournamentHistory(loadOpenTournamentRecordsSync());
+        setOverflowPolicyState(getOpenTournamentOverflowPolicy());
+        loadOpenTournamentRecordsAsync()
+          .then((fullRecords) => setOpenTournamentHistory(fullRecords))
+          .catch(() => {});
         try {
           const myIds = new Set(ClubStorage.getMyClubIds());
           const joined = ClubStorage.getAllClubs().filter((c) => myIds.has(c.id));
@@ -904,6 +885,8 @@ export function ClubQuickScoringModal({
       isDeletedRef.current = false;
       setConfirmDeleteChronicle(false);
       setShowCourseSearchPopup(false);
+      setShowPastHistoryPopup(false);
+      setShowOverflowChoicePopup(false);
       setInputPopupMode(null);
       setStagedPhotos([]);
       setOcrNotice('');
@@ -1029,7 +1012,10 @@ export function ClubQuickScoringModal({
         setExcludeGuestsFromAwards(true);
         setTieRule({ ...DEFAULT_TIE_RULE });
         setPlayoffResolution(null);
+        setScoringMethod('STROKE');
         setDivisionMode('ALL');
+        setSeniorAgeThreshold(65);
+        setShowRankingOptionsPopup(false);
       }
     }
   }, [isOpen, isIndividual, isOpenTournament, club?.id, defaultCourseName, initialChronicle?.id]);
@@ -1037,6 +1023,9 @@ export function ClubQuickScoringModal({
   // 3-Layer Mobile Back Navigation (LIFO: sub-popups close first, then main modal)
   useBackHandler(Boolean(isOpen && (isIndividual || isOpenTournament || club)), onClose);
   useBackHandler(Boolean(isOpen && inputPopupMode !== null), () => setInputPopupMode(null));
+  useBackHandler(Boolean(isOpen && showPastHistoryPopup), () => setShowPastHistoryPopup(false));
+  useBackHandler(Boolean(isOpen && showOverflowChoicePopup), () => setShowOverflowChoicePopup(false));
+  useBackHandler(Boolean(isOpen && showRankingOptionsPopup), () => setShowRankingOptionsPopup(false));
   useBackHandler(Boolean(isOpen && editingPlayerCtx), () => setEditingPlayerCtx(null));
   useBackHandler(Boolean(isOpen && zoomedPhotoUrl), () => setZoomedPhotoUrl(null));
   useBackHandler(Boolean(isOpen && generatedCardUrl), () => setGeneratedCardUrl(null));
@@ -1094,12 +1083,25 @@ export function ClubQuickScoringModal({
     return seq.reduce((sum, seqH) => sum + getStandardHolePar(seqH, matchedCourseObj, selectedCourses), 0);
   }, [totalHolesCount, matchedCourseObj, selectedCourses]);
 
-  // Compute Traditional Stroke Rankings via KPGA 4-Stage sortLeaderboardWithBackCount
-  const computeRankings = (filterGender?: 'M' | 'F'): RankedStrokeRow[] => {
+  // Compute Traditional Stroke Rankings (or optional New Perio) via KPGA 4-Stage sortLeaderboardWithBackCount
+  const computeRankings = (
+    filterGender?: 'M' | 'F',
+    filterSenior?: boolean
+  ): RankedStrokeRow[] => {
     const memberBirthMap = new Map<string, string>();
-    (club?.members || []).forEach((m) => {
-      if (m.name && m.birthDate) {
-        memberBirthMap.set(m.name.replace(/\(본인\)/g, '').trim(), m.birthDate);
+    const memberSeniorOverrideMap = new Map<string, boolean>();
+    const rosterSources = [
+      ...(club?.members || []),
+      ...myJoinedClubs.flatMap((c) => c.members || []),
+    ];
+    rosterSources.forEach((m) => {
+      const cleanName = (m.name || '').replace(/\(본인\)/g, '').trim();
+      if (!cleanName) return;
+      if (m.birthDate && !memberBirthMap.has(cleanName)) {
+        memberBirthMap.set(cleanName, m.birthDate);
+      }
+      if (m.isSeniorOverride !== undefined && !memberSeniorOverrideMap.has(cleanName)) {
+        memberSeniorOverrideMap.set(cleanName, m.isSeniorOverride);
       }
     });
 
@@ -1107,6 +1109,8 @@ export function ClubQuickScoringModal({
       id: string;
       name: string;
       totalScore: number;
+      grossScore: number;
+      handicapVal?: number;
       scores: Record<number, number>;
       courseScores?: Record<string, Record<number, number>>;
       courseTotals?: Record<string, number>;
@@ -1130,11 +1134,48 @@ export function ClubQuickScoringModal({
       g.players.forEach((p) => {
         if (!p.name.trim()) return;
         if (filterGender && p.gender !== filterGender) return;
-        const tot = getPlayerCalcTotal(p, gCourses);
+
+        const cleanPName = p.name.replace(/\(본인\)/g, '').trim();
+        const resolvedBirth = p.birthDate || memberBirthMap.get(cleanPName);
+        const resolvedSeniorOverride =
+          p.isSeniorOverride !== undefined
+            ? p.isSeniorOverride
+            : memberSeniorOverrideMap.get(cleanPName);
+        if (filterSenior !== undefined) {
+          const isSen = isSeniorPlayer(
+            { birthDate: resolvedBirth, isSeniorOverride: resolvedSeniorOverride },
+            seniorAgeThreshold
+          );
+          if (isSen !== filterSenior) return;
+        }
+
+        const grossTot = getPlayerCalcTotal(p, gCourses);
+        let effScore = grossTot;
+        let computedHdcp: number | undefined;
+
+        // 보조 옵션: 신페리오(New Perio) 선택 시 숨은 홀(각 코스 2,3,4,6,7,8번홀) 기준 핸디캡 네트스코어 산출
+        if (scoringMethod === 'NEW_PERIO' && grossTot > 0) {
+          let hiddenSum = 0;
+          let hiddenCount = 0;
+          gCourses.forEach((_, ci) => {
+            [2, 3, 4, 6, 7, 8].forEach((hi) => {
+              const sv = Number(p.scores?.[ci * 9 + hi]) || 0;
+              if (sv > 0) {
+                hiddenSum += sv;
+                hiddenCount += 1;
+              }
+            });
+          });
+          if (hiddenCount >= 6) {
+            const scale = (gCourses.length * 9) / hiddenCount;
+            const hdcp = Math.max(0, Number(((hiddenSum * scale - gPar) * 0.8).toFixed(1)));
+            computedHdcp = hdcp;
+            effScore = Number((grossTot - hdcp).toFixed(1));
+          }
+        }
+
         const projectedCourseScores: Record<string, Record<number, number>> = {};
         gCourses.forEach((cCode, ci) => {
-          // ALWAYS read projected 1..(N*9) scores first so sparse-row mapping (e.g. B·D -> A·B)
-          // and Step 2 manual edits are reflected accurately without colliding with raw keys!
           const hmap: Record<number, number> = {};
           for (let h = 1; h <= 9; h++) {
             const sv = Number(p.scores?.[ci * 9 + h]) || 0;
@@ -1153,17 +1194,23 @@ export function ClubQuickScoringModal({
         inputs.push({
           id: p.id,
           name: p.name,
-          totalScore: tot,
+          totalScore: effScore,
+          grossScore: grossTot,
+          handicapVal: computedHdcp,
           scores: p.scores || {},
           courseScores: Object.keys(projectedCourseScores).length > 0 ? projectedCourseScores : undefined,
           courseTotals: p.courseTotals,
-          birthDate: p.birthDate || memberBirthMap.get(p.name.trim()),
+          birthDate: resolvedBirth,
           isGuest: p.isGuest,
           groupId: g.groupId,
           groupNumber: g.groupNumber,
           groupPar: gPar,
           groupImageUrl: g.imageUrl,
-          rawPlayer: p,
+          rawPlayer: {
+            ...p,
+            birthDate: resolvedBirth,
+            isSeniorOverride: resolvedSeniorOverride,
+          },
         });
       });
     });
@@ -1173,7 +1220,7 @@ export function ClubQuickScoringModal({
       courseOrder: selectedCourses,
       preserveCourseOrder: true,
       excludeGuestsFromAwards,
-      playoffResolution: !filterGender ? playoffResolution : null,
+      playoffResolution: !filterGender && filterSenior === undefined ? playoffResolution : null,
     });
 
     const graceNameTrim = graceWinnerName.trim();
@@ -1205,7 +1252,10 @@ export function ClubQuickScoringModal({
         groupNumber: r.player.groupNumber,
         player: r.player.rawPlayer,
         totalStrokes: r.totalScore,
-        parDiff: r.totalScore - r.player.groupPar,
+        grossStrokes: r.player.grossScore ?? r.totalScore,
+        newPerioNetScore: scoringMethod === 'NEW_PERIO' ? r.totalScore : undefined,
+        newPerioHandicap: r.player.handicapVal,
+        parDiff: Number((r.totalScore - r.player.groupPar).toFixed(1)),
         backCourseScore: r.lastCourseSum,
         lastHoleScores: [],
         officialRank: r.rank,
@@ -1215,7 +1265,10 @@ export function ClubQuickScoringModal({
         isCoRanked: r.isCoRanked,
         isFirstPlaceTieGroup: r.isFirstPlaceTieGroup,
         isPlayoffWinner: r.isPlayoffWinner,
-        tieBreakReason: r.tieBreakReason,
+        tieBreakReason:
+          scoringMethod === 'NEW_PERIO' && r.player.handicapVal !== undefined
+            ? `네트 ${r.totalScore} (그로스 ${r.player.grossScore} - HD ${r.player.handicapVal})`
+            : r.tieBreakReason,
         decidingCourse: r.decidingCourse,
         decidingHole: r.decidingHole,
         courses: r.courses,
@@ -1230,7 +1283,7 @@ export function ClubQuickScoringModal({
     });
   };
 
-  const allRankings = useMemo(() => computeRankings(), [
+  const rankingDeps = [
     groups,
     selectedCourses,
     matchedCourseObj,
@@ -1239,24 +1292,65 @@ export function ClubQuickScoringModal({
     excludeGuestsFromAwards,
     graceWinnerName,
     club,
-  ]);
-  const maleRankings = useMemo(() => computeRankings('M'), [
-    groups,
-    selectedCourses,
-    matchedCourseObj,
-    tieRule,
-    excludeGuestsFromAwards,
-    graceWinnerName,
-    club,
-  ]);
-  const femaleRankings = useMemo(() => computeRankings('F'), [
-    groups,
-    selectedCourses,
-    matchedCourseObj,
-    tieRule,
-    excludeGuestsFromAwards,
-    graceWinnerName,
-    club,
+    myJoinedClubs,
+    scoringMethod,
+    seniorAgeThreshold,
+  ];
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const allRankings = useMemo(() => computeRankings(), rankingDeps);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const maleRankings = useMemo(() => computeRankings('M'), rankingDeps);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const femaleRankings = useMemo(() => computeRankings('F'), rankingDeps);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const seniorRankings = useMemo(() => computeRankings(undefined, true), rankingDeps);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const generalRankings = useMemo(() => computeRankings(undefined, false), rankingDeps);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const seniorMaleRankings = useMemo(() => computeRankings('M', true), rankingDeps);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const seniorFemaleRankings = useMemo(() => computeRankings('F', true), rankingDeps);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const generalMaleRankings = useMemo(() => computeRankings('M', false), rankingDeps);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const generalFemaleRankings = useMemo(() => computeRankings('F', false), rankingDeps);
+
+  const rankingSections = useMemo(() => {
+    const modeTag = scoringMethod === 'NEW_PERIO' ? '신페리오' : '전통 스트로크';
+    if (divisionMode === 'GENDER') {
+      return [
+        { title: `👨 남자부 순위 (${maleRankings.length}명)`, rows: maleRankings },
+        { title: `👩 여자부 순위 (${femaleRankings.length}명)`, rows: femaleRankings },
+      ];
+    }
+    if (divisionMode === 'SENIOR') {
+      return [
+        { title: `👴 시니어부 순위 (만 ${seniorAgeThreshold}세+ · ${seniorRankings.length}명)`, rows: seniorRankings },
+        { title: `⛳ 일반부 순위 (${generalRankings.length}명)`, rows: generalRankings },
+      ];
+    }
+    if (divisionMode === 'GENDER_SENIOR') {
+      return [
+        { title: `👴 시니어 남자부 (${seniorMaleRankings.length}명)`, rows: seniorMaleRankings },
+        { title: `👵 시니어 여자부 (${seniorFemaleRankings.length}명)`, rows: seniorFemaleRankings },
+        { title: `👨 일반 남자부 (${generalMaleRankings.length}명)`, rows: generalMaleRankings },
+        { title: `👩 일반 여자부 (${generalFemaleRankings.length}명)`, rows: generalFemaleRankings },
+      ];
+    }
+    return [{ title: `🏆 전체 ${modeTag} 순위 (${allRankings.length}명)`, rows: allRankings }];
+  }, [
+    divisionMode,
+    scoringMethod,
+    seniorAgeThreshold,
+    allRankings,
+    maleRankings,
+    femaleRankings,
+    seniorRankings,
+    generalRankings,
+    seniorMaleRankings,
+    seniorFemaleRankings,
+    generalMaleRankings,
+    generalFemaleRankings,
   ]);
 
   const unregisteredRegularPlayers = useMemo(() => {
@@ -1359,7 +1453,9 @@ export function ClubQuickScoringModal({
       courseName,
       heldDate,
       selectedCourses,
+      scoringMethod,
       divisionMode,
+      seniorAgeThreshold,
       useBackcount,
       excludeGuestsFromAwards,
       graceWinnerName,
@@ -1391,7 +1487,7 @@ export function ClubQuickScoringModal({
       courseId: selectedCourseId || club?.homeCourseId || 'course_custom',
       courseName: courseName || club?.homeCourseName || '파크골프장',
       totalHoles: totalHolesCount,
-      gameMode: '전통 스트로크',
+      gameMode: scoringMethod === 'NEW_PERIO' ? '신페리오' : '전통 스트로크',
       totalParticipants: totalPlayersCount,
       winnerName: winner.player.name,
       winnerScore: winner.totalStrokes,
@@ -1409,7 +1505,9 @@ export function ClubQuickScoringModal({
       scorecardPhotos: scorecardPhotos.length > 0 ? scorecardPhotos : initialChronicle?.scorecardPhotos,
       quickScoreGroups: groups,
       quickScoreSettings: {
+        scoringMethod,
         divisionMode,
+        seniorAgeThreshold,
         useBackcount,
         tieRule,
         playoffResolution,
@@ -1429,9 +1527,9 @@ export function ClubQuickScoringModal({
         gender: r.player.gender,
         awards: r.prizeLabel ? [r.prizeLabel] : undefined,
       })),
-      notes: `전통 스트로크 자동 집계 (${useBackcount ? '백카운트 적용' : '공동순위'} · ${
-        excludeGuestsFromAwards ? '게스트 시상 제외' : '게스트 포함'
-      })`,
+      notes: `${scoringMethod === 'NEW_PERIO' ? '신페리오(네트)' : '전통 스트로크'} 자동 집계 (${
+        useBackcount ? '백카운트 적용' : '공동순위'
+      } · ${excludeGuestsFromAwards ? '게스트 시상 제외' : '게스트 포함'})`,
       archivedAt: new Date().toISOString(),
     };
 
@@ -1442,8 +1540,14 @@ export function ClubQuickScoringModal({
     )}:${String(now.getSeconds()).padStart(2, '0')}`;
 
     if (isOpenTournament && !club) {
-      const nextHistory = upsertOpenTournamentRecord(chronicle);
-      setOpenTournamentHistory(nextHistory);
+      upsertOpenTournamentRecordAsync(chronicle)
+        .then(({ records: nextHistory, needsOverflowChoice }) => {
+          setOpenTournamentHistory(nextHistory);
+          if (needsOverflowChoice) {
+            setShowOverflowChoicePopup(true);
+          }
+        })
+        .catch(() => {});
       setAutoSavedAt(savedStamp);
       return;
     }
@@ -1465,7 +1569,9 @@ export function ClubQuickScoringModal({
     courseName,
     heldDate,
     selectedCourses,
+    scoringMethod,
     divisionMode,
+    seniorAgeThreshold,
     useBackcount,
     excludeGuestsFromAwards,
     graceWinnerName,
@@ -1494,7 +1600,11 @@ export function ClubQuickScoringModal({
         ? rec.quickScoreSettings.selectedCourses
         : facLetters.slice(0, Math.min(2, facLetters.length));
     setSelectedCourses(restoredCourses);
+    setScoringMethod(rec.quickScoreSettings?.scoringMethod || (rec.gameMode === '신페리오' ? 'NEW_PERIO' : 'STROKE'));
     setDivisionMode(rec.quickScoreSettings?.divisionMode || 'ALL');
+    if (typeof rec.quickScoreSettings?.seniorAgeThreshold === 'number') {
+      setSeniorAgeThreshold(rec.quickScoreSettings.seniorAgeThreshold);
+    }
     if (rec.quickScoreSettings?.tieRule) {
       setTieRule({ ...DEFAULT_TIE_RULE, ...rec.quickScoreSettings.tieRule });
     } else {
@@ -1538,7 +1648,7 @@ export function ClubQuickScoringModal({
       courseId: selectedCourseId || targetClub.homeCourseId || 'course_custom',
       courseName: courseName || targetClub.homeCourseName || '파크골프장',
       totalHoles: totalHolesCount,
-      gameMode: '전통 스트로크',
+      gameMode: scoringMethod === 'NEW_PERIO' ? '신페리오' : '전통 스트로크',
       totalParticipants: totalPlayersCount,
       winnerName: winner.player.name,
       winnerScore: winner.totalStrokes,
@@ -1632,9 +1742,10 @@ export function ClubQuickScoringModal({
           const data = await res.json();
           if (data.ocrWarning) warnings.push(String(data.ocrWarning));
 
-          const batchThumbnails = await Promise.all(
-            batchPhotos.map((src) => compressDataUrlForArchive(src))
-          );
+          const batchThumbnails =
+            isOpenTournament && !club
+              ? batchPhotos
+              : await Promise.all(batchPhotos.map((src) => compressDataUrlForArchive(src)));
 
           const batchGroups: QuickScoreGroup[] = (data.groups || []).map((g: any, gi: number) => {
             const globalIdx = baseGroupIndex + offset + gi;
@@ -2251,7 +2362,7 @@ export function ClubQuickScoringModal({
       courseId: club?.homeCourseId || 'course_custom',
       courseName: courseName || club?.homeCourseName || '파크골프장',
       totalHoles: totalHolesCount,
-      gameMode: '전통 스트로크',
+      gameMode: scoringMethod === 'NEW_PERIO' ? '신페리오' : '전통 스트로크',
       totalParticipants: totalPlayersCount,
       winnerName: winner.player.name,
       winnerScore: winner.totalStrokes,
@@ -2269,7 +2380,9 @@ export function ClubQuickScoringModal({
       scorecardPhotos: scorecardPhotos.length > 0 ? scorecardPhotos : initialChronicle?.scorecardPhotos,
       quickScoreGroups: groups,
       quickScoreSettings: {
+        scoringMethod,
         divisionMode,
+        seniorAgeThreshold,
         useBackcount,
         tieRule,
         playoffResolution,
@@ -2289,9 +2402,9 @@ export function ClubQuickScoringModal({
         gender: r.player.gender,
         awards: r.prizeLabel ? [r.prizeLabel] : undefined,
       })),
-      notes: `전통 스트로크 자동 집계 (${useBackcount ? '백카운트 적용' : '공동순위'} · ${
-        excludeGuestsFromAwards ? '게스트 시상 제외' : '게스트 포함'
-      })`,
+      notes: `${scoringMethod === 'NEW_PERIO' ? '신페리오(네트)' : '전통 스트로크'} 자동 집계 (${
+        useBackcount ? '백카운트 적용' : '공동순위'
+      } · ${excludeGuestsFromAwards ? '게스트 시상 제외' : '게스트 포함'})`,
       archivedAt: new Date().toISOString(),
     };
 
@@ -2368,7 +2481,7 @@ export function ClubQuickScoringModal({
                 : 'bg-white text-stone-600 border border-stone-200 hover:bg-emerald-50'
             }`}
           >
-            ① 촬영 · 입력
+            ① 사진 · 입력
           </button>
           <button
             type="button"
@@ -2380,7 +2493,7 @@ export function ClubQuickScoringModal({
                 : 'bg-white text-stone-600 border border-stone-200 hover:bg-emerald-50'
             }`}
           >
-            <span>② 1초 검수 ({totalPlayersCount}명)</span>
+            <span>② 수정 · 검수 ({totalPlayersCount}명)</span>
             {mathErrorCount > 0 && (
               <span className="px-1.5 py-0.2 bg-rose-500 text-white rounded-full text-[9px]">
                 !{mathErrorCount}
@@ -2390,14 +2503,17 @@ export function ClubQuickScoringModal({
           <button
             type="button"
             disabled={totalPlayersCount === 0}
-            onClick={() => setStep('RANKING')}
+            onClick={() => {
+              if (!isIndividual) setRankingSubView('OVERALL');
+              setStep('RANKING');
+            }}
             className={`py-2 px-2 rounded-xl text-[11px] sm:text-xs font-black transition cursor-pointer disabled:opacity-40 ${
               step === 'RANKING'
                 ? 'bg-amber-500 text-stone-950 shadow-sm'
                 : 'bg-white text-stone-600 border border-stone-200 hover:bg-amber-50'
             }`}
           >
-            ③ 등수표 · 저장
+            ③ 결과 보기
           </button>
         </div>
 
@@ -2408,70 +2524,29 @@ export function ClubQuickScoringModal({
           {/* ================================================================= */}
           {step === 'INPUT' && (
             <div className="space-y-3.5">
-              {/* 📂 최근 정리한 시합 성적 다시 열기 (OPEN_TOURNAMENT 전용 안전 보관함) */}
-              {isOpenTournament && openTournamentHistory.length > 0 && (
-                <div
-                  data-testid="open-tournament-recent-history"
-                  className="bg-indigo-50/90 border border-indigo-200 rounded-2xl p-2.5 space-y-1.5"
-                >
-                  <div className="flex items-center justify-between px-0.5">
-                    <span className="text-[11px] font-black text-indigo-950">
-                      📂 최근 정리한 시합 성적 다시 보기 ({openTournamentHistory.length}건 자동 보관 중)
-                    </span>
-                    {groups.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const m = new Date().getMonth() + 1;
-                          setActiveChronicleId(`open_tourney_${Date.now()}`);
-                          setEventTitle(`${m}월 파크골프 시합 성적표`);
-                          setGroups([]);
-                          setStagedPhotos([]);
-                          setAutoSavedAt('');
-                        }}
-                        className="px-2 py-0.5 rounded-lg bg-white border border-indigo-300 text-[10px] font-black text-indigo-800 cursor-pointer"
-                      >
-                        + 새 시합 새로 시작
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex flex-col gap-1 max-h-28 overflow-y-auto">
-                    {openTournamentHistory.slice(0, 5).map((rec, idx) => (
-                      <div
-                        key={rec.id}
-                        className="flex items-center justify-between gap-2 bg-white border border-indigo-100 rounded-xl px-2.5 py-1.5"
-                      >
-                        <button
-                          type="button"
-                          data-testid={`btn-load-open-tournament-${idx}`}
-                          onClick={() => handleLoadSavedOpenTournament(rec)}
-                          className="flex-1 min-w-0 text-left cursor-pointer"
-                        >
-                          <div className="text-[11px] font-black text-stone-900 truncate">
-                            {rec.title} · <span className="text-emerald-800">🏆 {rec.winnerName} {rec.winnerScore}타</span>
-                          </div>
-                          <div className="text-[10px] font-bold text-stone-500 truncate">
-                            {rec.heldAt} · {rec.courseName} · 참가 {rec.totalParticipants}명
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleLoadSavedOpenTournament(rec)}
-                          className="px-2 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-[10px] font-black shrink-0 cursor-pointer"
-                        >
-                          열기 ▶
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
               {/* 시합 제목 / 구장 / 코스 선택 */}
               <div className="bg-stone-50 border border-stone-200 rounded-2xl p-3 space-y-2.5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
-                    <label className="text-[11px] font-black text-stone-700 block mb-1">시합/모임 제목</label>
+                    <div className="flex items-center justify-between mb-1 gap-1">
+                      <label className="text-[11px] font-black text-stone-700">시합/모임 제목</label>
+                      {isOpenTournament && groups.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const m = new Date().getMonth() + 1;
+                            setActiveChronicleId(`open_tourney_${Date.now()}`);
+                            setEventTitle(`${m}월 파크골프 시합 성적표`);
+                            setGroups([]);
+                            setStagedPhotos([]);
+                            setAutoSavedAt('');
+                          }}
+                          className="px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 text-[10px] font-black text-indigo-800 cursor-pointer shrink-0"
+                        >
+                          + 새 시합 새로 시작
+                        </button>
+                      )}
+                    </div>
                     <input
                       type="text"
                       value={eventTitle}
@@ -2592,10 +2667,12 @@ export function ClubQuickScoringModal({
                 </div>
               </div>
 
-              {/* 🎯 [단계별 팝업 UX] 구장·코스 선택 후 버튼 클릭 시 전용 팝업창 오픈 (인라인 중복 노출 제거) */}
+              {/* 🎯 [단계별 팝업 UX] 구장·코스 선택 후 버튼 클릭 시 전용 팝업창 오픈 */}
               <div className="space-y-2.5 pt-0.5">
                 <div className="text-[11px] font-black text-stone-600 px-1">
-                  구장·코스를 확인한 뒤 입력 방식을 선택하세요 (클릭 시 전용 창 열림)
+                  {isOpenTournament
+                    ? '구장·코스를 확인한 뒤 아래 메뉴를 선택하세요 (클릭 시 전용 팝업창 열림)'
+                    : '구장·코스를 확인한 뒤 입력 방식을 선택하세요 (클릭 시 전용 창 열림)'}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -2623,29 +2700,62 @@ export function ClubQuickScoringModal({
                     </span>
                   </button>
 
-                  <button
-                    type="button"
-                    data-testid="btn-open-manual-input-popup"
-                    onClick={() => setInputPopupMode('MANUAL')}
-                    className="w-full p-3.5 rounded-2xl bg-white hover:bg-emerald-50/70 text-stone-900 shadow-xs border-2 border-stone-300 hover:border-emerald-500 flex items-center justify-between gap-2 cursor-pointer active:scale-[0.98] transition text-left"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
-                        <Edit3 className="w-5 h-5 text-emerald-700" />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="text-sm font-black truncate">✏️ 사진 없이 타수 입력</div>
-                        <div className="text-[11px] font-bold text-stone-500 truncate">
-                          {totalPlayersCount > 0
-                            ? `현재 ${totalPlayersCount}명 입력됨 · 추가 입력`
-                            : '이름 · 최종 타수 직접 추가'}
+                  {isOpenTournament ? (
+                    <button
+                      type="button"
+                      data-testid="btn-open-past-tournament-history-popup"
+                      onClick={() => {
+                        loadOpenTournamentRecordsAsync()
+                          .then((recs) => setOpenTournamentHistory(recs))
+                          .catch(() => setOpenTournamentHistory(loadOpenTournamentRecordsSync()));
+                        setShowPastHistoryPopup(true);
+                      }}
+                      className="w-full p-3.5 rounded-2xl bg-white hover:bg-indigo-50/70 text-stone-900 shadow-xs border-2 border-indigo-300 hover:border-indigo-500 flex items-center justify-between gap-2 cursor-pointer active:scale-[0.98] transition text-left"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center justify-center shrink-0 text-lg">
+                          📂
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-sm font-black text-indigo-950 truncate">
+                            최근 정리한 시합 성적 다시 보기
+                          </div>
+                          <div className="text-[11px] font-bold text-stone-500 truncate">
+                            {openTournamentHistory.length > 0
+                              ? `지난 성적 ${openTournamentHistory.length}건 자동 보관 중`
+                              : '정리한 지난 시합 성적 확인'}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                    <span className="px-2.5 py-1 rounded-xl bg-stone-900 text-white text-[11px] font-black shrink-0">
-                      열기 ▶
-                    </span>
-                  </button>
+                      <span className="px-2.5 py-1 rounded-xl bg-indigo-700 text-white text-[11px] font-black shrink-0 shadow-xs">
+                        열기 ▶
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="btn-open-manual-input-popup"
+                      onClick={() => setInputPopupMode('MANUAL')}
+                      className="w-full p-3.5 rounded-2xl bg-white hover:bg-emerald-50/70 text-stone-900 shadow-xs border-2 border-stone-300 hover:border-emerald-500 flex items-center justify-between gap-2 cursor-pointer active:scale-[0.98] transition text-left"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
+                          <Edit3 className="w-5 h-5 text-emerald-700" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-sm font-black truncate">✏️ 사진 없이 타수 입력</div>
+                          <div className="text-[11px] font-bold text-stone-500 truncate">
+                            {totalPlayersCount > 0
+                              ? `현재 ${totalPlayersCount}명 입력됨 · 추가 입력`
+                              : '이름 · 최종 타수 직접 추가'}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-xl bg-stone-900 text-white text-[11px] font-black shrink-0">
+                        열기 ▶
+                      </span>
+                    </button>
+                  )}
                 </div>
 
                 {ocrNotice && (
@@ -2655,13 +2765,25 @@ export function ClubQuickScoringModal({
                 )}
 
                 {totalPlayersCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setStep('REVIEW')}
-                    className="w-full py-3 bg-amber-400 hover:bg-amber-300 text-stone-950 font-black text-xs sm:text-sm rounded-2xl shadow-sm cursor-pointer"
-                  >
-                    ② 입력된 {totalPlayersCount}명 검수 &amp; 등수표 보기 ▶
-                  </button>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setStep('REVIEW')}
+                      className="w-full py-3 bg-emerald-100 hover:bg-emerald-200 text-emerald-950 font-black text-xs sm:text-sm rounded-2xl border border-emerald-400 shadow-2xs cursor-pointer"
+                    >
+                      ✏️ 입력된 {totalPlayersCount}명 점수 확인 · 수정하기 ▶
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!isIndividual) setRankingSubView('OVERALL');
+                        setStep('RANKING');
+                      }}
+                      className="w-full py-3 bg-amber-400 hover:bg-amber-300 text-stone-950 font-black text-xs sm:text-sm rounded-2xl shadow-sm border border-amber-500 cursor-pointer"
+                    >
+                      🏆 결과 보기 ({totalPlayersCount}명 등수) ▶
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
@@ -2759,10 +2881,19 @@ export function ClubQuickScoringModal({
                 })}
                 <button
                   type="button"
+                  data-testid="btn-step2-add-more-photos"
+                  onClick={() => setInputPopupMode('PHOTO')}
+                  className="px-2.5 py-1.5 rounded-xl text-xs font-black bg-emerald-700 hover:bg-emerald-600 text-white border border-emerald-800 shrink-0 cursor-pointer flex items-center gap-1 shadow-2xs"
+                >
+                  <Plus className="w-3.5 h-3.5 text-amber-300 stroke-[3]" />
+                  <span>사진 추가</span>
+                </button>
+                <button
+                  type="button"
                   onClick={addEmptyGroup}
                   className="px-2.5 py-1.5 rounded-xl text-xs font-black bg-stone-100 hover:bg-stone-200 text-stone-700 border border-stone-300 shrink-0 cursor-pointer"
                 >
-                  + 조 추가
+                  + 빈 조
                 </button>
               </div>
 
@@ -3074,17 +3205,6 @@ export function ClubQuickScoringModal({
                   </div>
                 </div>
               )}
-
-              {/* Bottom Proceed CTA */}
-              <button
-                type="button"
-                data-testid="btn-go-to-stroke-ranking"
-                disabled={totalPlayersCount === 0}
-                onClick={() => setStep('RANKING')}
-                className="w-full py-3.5 bg-gradient-to-r from-amber-400 via-amber-500 to-amber-400 hover:from-amber-300 text-stone-950 font-black text-sm rounded-2xl shadow-md border border-amber-600/30 cursor-pointer transition"
-              >
-                {isIndividual ? `🏆 공식 스코어보드 확정 & 연대기 자동 등록 (${totalPlayersCount}명) ▶` : `🏆 조별 공식 스코어보드 & 전체 등수표 보기 (${totalPlayersCount}명) ▶`}
-              </button>
             </div>
           )}
 
@@ -3132,7 +3252,9 @@ export function ClubQuickScoringModal({
                           window.dispatchEvent(new Event('storage'));
                           onShowToast?.('🗑️ 해당 라운드가 나의 연대기에서 삭제되었습니다.');
                         } else if (isOpenTournament && !club) {
-                          setOpenTournamentHistory(deleteOpenTournamentRecord(activeChronicleId));
+                          deleteOpenTournamentRecordAsync(activeChronicleId)
+                            .then((updated) => setOpenTournamentHistory(updated))
+                            .catch(() => {});
                           onShowToast?.('🗑️ 정리한 시합 성적 기록이 삭제되었습니다.');
                         } else if (club) {
                           const updated = ClubStorage.deleteClubChronicle(club.id, activeChronicleId);
@@ -3174,14 +3296,19 @@ export function ClubQuickScoringModal({
                   <button
                     type="button"
                     data-testid="btn-step3-view-overall"
-                    onClick={() => setRankingSubView('OVERALL')}
+                    onClick={() => {
+                      setRankingSubView('OVERALL');
+                      setShowRankingOptionsPopup(true);
+                    }}
                     className={`py-2 px-2 rounded-xl text-xs font-black border-2 cursor-pointer transition ${
                       rankingSubView === 'OVERALL'
                         ? 'bg-amber-500 text-stone-950 border-amber-500 shadow-sm'
                         : 'bg-white text-stone-700 border-stone-200'
                     }`}
                   >
-                    🏆 전체 전통 스트로크 순위 ({allRankings.length}명)
+                    {scoringMethod === 'NEW_PERIO'
+                      ? `🏆 전체 신페리오 순위 (${allRankings.length}명)`
+                      : `🏆 전체 순위 보기 (${allRankings.length}명)`}
                   </button>
                 </div>
               )}
@@ -3228,68 +3355,6 @@ export function ClubQuickScoringModal({
 
               {!isIndividual && rankingSubView === 'OVERALL' && (
                 <>
-              {/* Traditional Stroke Rule Controls */}
-              <div className="bg-emerald-50/80 border border-emerald-200 rounded-2xl p-3 space-y-2">
-                <div className="flex items-center justify-between flex-wrap gap-1.5">
-                  <span className="text-xs font-black text-emerald-950">
-                    ⛳ 전통 스트로크 채점 기준 (저타수 우선)
-                  </span>
-                  <div className="flex gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setDivisionMode('ALL')}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer ${
-                        divisionMode === 'ALL'
-                          ? 'bg-emerald-800 text-white'
-                          : 'bg-white text-stone-600 border border-stone-300'
-                      }`}
-                    >
-                      통합 순위
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDivisionMode('GENDER')}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer ${
-                        divisionMode === 'GENDER'
-                          ? 'bg-emerald-800 text-white'
-                          : 'bg-white text-stone-600 border border-stone-300'
-                      }`}
-                    >
-                      남/여 분리
-                    </button>
-                  </div>
-                </div>
-
-                <TournamentTieRuleAccordion value={tieRule} onChange={setTieRule} compact />
-
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    data-testid="btn-toggle-exclude-guests"
-                    onClick={() => setExcludeGuestsFromAwards((v) => !v)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer ${
-                      excludeGuestsFromAwards
-                        ? 'bg-amber-400 text-stone-950 border-amber-500'
-                        : 'bg-white text-stone-600 border border-stone-300'
-                    }`}
-                  >
-                    {excludeGuestsFromAwards ? '✓ 게스트 시상 제외 (번외 표시)' : '게스트 포함 전체 등수'}
-                  </button>
-                </div>
-
-                {/* Winner Grace Input (독식 방지) */}
-                <div className="flex items-center gap-1.5 pt-1">
-                  <span className="text-[11px] font-bold text-stone-600 shrink-0">🛡️ 직전 우승자 독식방지:</span>
-                  <input
-                    type="text"
-                    value={graceWinnerName}
-                    onChange={(e) => setGraceWinnerName(e.target.value)}
-                    placeholder="성명 입력 시 1위 상품 차순위 승계 (선택)"
-                    className="flex-1 px-2.5 py-1 bg-white border border-stone-300 rounded-lg text-[11px] font-bold"
-                  />
-                </div>
-              </div>
-
               {/* 🏆 1위 동타 발생 시 안내 배너 & [1위 연장전 결과 입력] */}
               {divisionMode === 'ALL' &&
                 (() => {
@@ -3324,17 +3389,25 @@ export function ClubQuickScoringModal({
                 })()}
 
               {/* Ranking Tables (with 1-tap post-ranking edit!) */}
-              {(divisionMode === 'ALL'
-                ? [{ title: `🏆 전체 전통 스트로크 순위 (${allRankings.length}명)`, rows: allRankings }]
-                : [
-                    { title: `👨 남자부 순위 (${maleRankings.length}명)`, rows: maleRankings },
-                    { title: `👩 여자부 순위 (${femaleRankings.length}명)`, rows: femaleRankings },
-                  ]
-              ).map((section) => (
+              {rankingSections.map((section, sectionIdx) => (
                 <div key={section.title} className="border-2 border-stone-200 rounded-2xl overflow-hidden bg-white">
-                  <div className="px-3.5 py-2 bg-stone-900 text-white text-xs font-black flex items-center justify-between">
+                  <div className="px-3.5 py-2 bg-stone-900 text-white text-xs font-black flex items-center justify-between gap-2">
                     <span>{section.title}</span>
-                    <span className="text-[10px] text-amber-300 font-bold">선수 줄 [✏️ 수정] 시 즉시 재정렬</span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {sectionIdx === 0 && (
+                        <button
+                          type="button"
+                          data-testid="btn-open-ranking-options"
+                          onClick={() => setShowRankingOptionsPopup(true)}
+                          className="px-2 py-0.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-stone-950 text-[10px] font-black cursor-pointer transition"
+                        >
+                          ⚙️ 등수 옵션
+                        </button>
+                      )}
+                      <span className="text-[10px] text-amber-300 font-bold hidden sm:inline">
+                        선수 줄 [✏️ 수정] 시 즉시 재정렬
+                      </span>
+                    </div>
                   </div>
                   <div className="divide-y divide-stone-100">
                     {section.rows.map((row) => {
@@ -3393,9 +3466,15 @@ export function ClubQuickScoringModal({
                           <div className="flex items-center gap-2 shrink-0">
                             <div className="text-right">
                               <div className="font-black text-base text-emerald-900 leading-tight">
-                                {row.totalStrokes}타
+                                {scoringMethod === 'NEW_PERIO' && row.newPerioNetScore !== undefined
+                                  ? `${row.newPerioNetScore.toFixed(1)}점`
+                                  : `${row.totalStrokes}타`}
                               </div>
-                              <div className="text-[10px] font-bold text-stone-500">({diffStr})</div>
+                              <div className="text-[10px] font-bold text-stone-500">
+                                {scoringMethod === 'NEW_PERIO' && row.newPerioNetScore !== undefined
+                                  ? `실타 ${row.grossStrokes ?? row.totalStrokes}타 · HD ${(row.newPerioHandicap ?? 0).toFixed(1)}`
+                                  : `(${diffStr})`}
+                              </div>
                               {row.tieBreakReason && (
                                 <button
                                   type="button"
@@ -3567,6 +3646,37 @@ export function ClubQuickScoringModal({
             </div>
           )}
         </div>
+
+        {/* 📌 STEP 2 하단 고정 바: 이름·노란줄 수정 안내 & [결과 보기] 버튼 상시 노출 */}
+        {step === 'REVIEW' && (
+          <div className="p-3 bg-white border-t-2 border-stone-200 shrink-0 space-y-1.5 shadow-[0_-4px_12px_rgba(0,0,0,0.06)]">
+            <div className="flex items-center justify-between gap-2 px-1 text-[11px] font-bold text-stone-700">
+              <span>✏️ 이름·노란 줄 숫자를 터치해 수정한 뒤 아래 <b>[결과 보기]</b>를 누르세요</span>
+              {groups.length > 0 && (
+                <span className="font-black text-emerald-800 shrink-0">
+                  {groups.length}개 조 · {totalPlayersCount}명
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              data-testid="btn-go-to-stroke-ranking"
+              disabled={totalPlayersCount === 0}
+              onClick={() => {
+                if (!isIndividual) setRankingSubView('OVERALL');
+                setStep('RANKING');
+              }}
+              className="w-full py-3.5 bg-gradient-to-r from-amber-400 via-amber-500 to-amber-400 hover:from-amber-300 text-stone-950 font-black text-sm sm:text-base rounded-2xl shadow-md border-2 border-amber-600/40 cursor-pointer transition active:scale-[0.99] flex items-center justify-center gap-2"
+            >
+              <Trophy className="w-5 h-5 text-stone-950 shrink-0" />
+              <span>
+                {isIndividual
+                  ? `결과 보기 (${totalPlayersCount}명 등수 · 스코어보드 확정) ▶`
+                  : `결과 보기 (${groups.length}개 조 · 총 ${totalPlayersCount}명 등수표) ▶`}
+              </span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* ===================================================================== */}
@@ -3918,35 +4028,95 @@ export function ClubQuickScoringModal({
                       )}
                     </div>
 
-                    {/* 중간: 홀 선택 그리드 */}
-                    <div className="space-y-2">
+                    {/* 중간: 코스별(9홀씩) 구분된 홀 선택 그리드 */}
+                    <div className="space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-black text-stone-800 whitespace-nowrap">홀별 타수 선택</span>
-                        <span className="text-[10.5px] font-bold text-stone-500 whitespace-nowrap">선택 홀을 아래 −/+로 조정</span>
+                        <span className="text-xs font-black text-stone-800 whitespace-nowrap">
+                          홀별 타수 선택 (9홀씩 구분)
+                        </span>
+                        <span className="text-[10.5px] font-bold text-stone-500 whitespace-nowrap">
+                          선택 홀을 아래 숫자·−/+로 조정
+                        </span>
                       </div>
-                      <div className="grid grid-cols-6 gap-1.5">
-                        {Array.from({ length: totalHoleCount }, (_, i) => i + 1).map((h) => {
-                          const isSelected = selectedHole === h;
-                          const val = editingPlayerData.player.scores?.[h];
+
+                      <div className="space-y-2" data-testid="editor-courses-9hole-sections">
+                        {editingPlayerData.group.courses.map((cCode, cIdx) => {
+                          const startH = cIdx * 9 + 1;
+                          const endH = startH + 8;
+                          let cSum = 0;
+                          for (let i = 0; i < 9; i++) {
+                            cSum += Number(editingPlayerData.player.scores?.[startH + i]) || 0;
+                          }
+                          const pSub = Number(editingPlayerData.player.paperCourseTotals?.[cCode]) || 0;
+                          const cBad = pSub > 0 && cSum > 0 && pSub !== cSum;
+
                           return (
-                            <button
-                              key={h}
-                              type="button"
-                              data-testid={`btn-select-hole-${h}`}
-                              onClick={() =>
-                                setEditingPlayerCtx((prev) => (prev ? { ...prev, activeHole: h } : prev))
-                              }
-                              className={`py-1.5 rounded-xl border-2 text-center cursor-pointer transition ${
-                                isSelected
-                                  ? 'bg-emerald-700 border-emerald-700 text-white shadow-sm'
-                                  : 'bg-stone-50 border-stone-200 text-stone-800 hover:border-emerald-300'
+                            <div
+                              key={`${cCode}_${cIdx}`}
+                              data-testid={`editor-9hole-section-${cCode}`}
+                              className={`rounded-2xl p-2.5 border-2 space-y-2 ${
+                                cBad
+                                  ? 'bg-yellow-50/90 border-amber-400'
+                                  : 'bg-stone-50/90 border-stone-200'
                               }`}
                             >
-                              <div className={`text-[9px] font-bold ${isSelected ? 'text-emerald-200' : 'text-stone-400'}`}>
-                                {h}번홀
+                              <div className="flex items-center justify-between gap-2 px-0.5">
+                                <span className="text-[11px] font-black text-emerald-950 flex items-center gap-1">
+                                  <span>⛳</span>
+                                  <span>
+                                    {cCode}코스 ({startH}~{endH}번홀)
+                                  </span>
+                                </span>
+                                <span
+                                  className={`text-[11px] font-black px-2 py-0.5 rounded-lg ${
+                                    cBad
+                                      ? 'bg-rose-100 text-rose-700 border border-rose-300'
+                                      : 'bg-emerald-100 text-emerald-900'
+                                  }`}
+                                >
+                                  소계 {cSum > 0 ? `${cSum}타` : '-'}
+                                  {cBad ? ` ≠ 종이 ${pSub}타` : pSub > 0 ? ' ✓' : ''}
+                                </span>
                               </div>
-                              <div className="text-sm font-black">{val || '-'}</div>
-                            </button>
+
+                              <div className="grid grid-cols-5 gap-1.5">
+                                {Array.from({ length: 9 }, (_, i) => {
+                                  const h = startH + i;
+                                  const holeInSeg = i + 1;
+                                  const isSelected = selectedHole === h;
+                                  const val = editingPlayerData.player.scores?.[h];
+                                  return (
+                                    <button
+                                      key={h}
+                                      type="button"
+                                      data-testid={`btn-select-hole-${h}`}
+                                      onClick={() =>
+                                        setEditingPlayerCtx((prev) =>
+                                          prev ? { ...prev, activeHole: h } : prev
+                                        )
+                                      }
+                                      className={`py-1.5 rounded-xl border-2 text-center cursor-pointer transition ${
+                                        isSelected
+                                          ? 'bg-emerald-700 border-emerald-700 text-white shadow-sm'
+                                          : 'bg-white border-stone-200 text-stone-800 hover:border-emerald-300'
+                                      }`}
+                                    >
+                                      <div
+                                        className={`text-[9px] font-bold leading-tight ${
+                                          isSelected ? 'text-emerald-200' : 'text-stone-500'
+                                        }`}
+                                      >
+                                        {cCode}-{holeInSeg}
+                                        <span className="opacity-75"> ({h}H)</span>
+                                      </div>
+                                      <div className="text-sm font-black leading-tight mt-0.5">
+                                        {val || '-'}
+                                      </div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
                           );
                         })}
                       </div>
@@ -4269,88 +4439,187 @@ export function ClubQuickScoringModal({
                     className="hidden"
                   />
 
-                  <div className="bg-emerald-50/80 border-2 border-dashed border-emerald-400 rounded-2xl p-4 space-y-3">
-                    <div className="space-y-1">
-                      <p className="text-sm font-black text-emerald-950">
-                        {isIndividual
-                          ? '스코어카드 사진을 카메라로 찍거나 갤러리에서 선택하세요'
-                          : '조별 스코어카드 사진을 카메라로 찍거나 갤러리에서 선택하세요'}
-                      </p>
-                      <p className="text-[11px] text-emerald-800 font-bold">
-                        AI가 이름 · 홀별 타수 · 총타수를 판독하고 자동 검산합니다 (원본 사진 자동 보관)
-                      </p>
-                    </div>
+                  {stagedPhotos.length === 0 ? (
+                    <div className="bg-emerald-50/80 border-2 border-dashed border-emerald-400 rounded-2xl p-4 space-y-3">
+                      <div className="space-y-1">
+                        <p className="text-sm font-black text-emerald-950">
+                          {isIndividual
+                            ? '스코어카드 사진을 카메라로 찍거나 갤러리에서 선택하세요'
+                            : '1장 먼저 찍거나 선택한 뒤, 옆 [+] 버튼으로 계속 추가하세요'}
+                        </p>
+                        <p className="text-[11px] text-emerald-800 font-bold">
+                          3장이면 3장 · 5장이면 5장 모두 넣은 뒤 아래 [확인]을 누르면 한꺼번에 분석됩니다
+                        </p>
+                      </div>
 
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <button
-                        type="button"
-                        data-testid="btn-quick-scoring-camera"
-                        onClick={() => cameraInputRef.current?.click()}
-                        className="py-3.5 px-2.5 bg-gradient-to-r from-emerald-700 to-emerald-800 hover:from-emerald-600 hover:to-emerald-700 text-white font-black text-xs sm:text-sm rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition whitespace-nowrap"
-                      >
-                        <Camera className="w-4 h-4 text-amber-300 shrink-0" />
-                        <span>카메라로 촬영</span>
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="btn-quick-scoring-gallery"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="py-3.5 px-2.5 bg-gradient-to-r from-teal-700 to-cyan-800 hover:from-teal-600 hover:to-cyan-700 text-white font-black text-xs sm:text-sm rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition whitespace-nowrap"
-                      >
-                        <ImageIcon className="w-4 h-4 text-amber-300 shrink-0" />
-                        <span>갤러리에서 선택</span>
-                      </button>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          data-testid="btn-quick-scoring-camera"
+                          onClick={() => {
+                            setLastPhotoSource('CAMERA');
+                            cameraInputRef.current?.click();
+                          }}
+                          className="py-3.5 px-2.5 bg-gradient-to-r from-emerald-700 to-emerald-800 hover:from-emerald-600 hover:to-emerald-700 text-white font-black text-xs sm:text-sm rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition whitespace-nowrap"
+                        >
+                          <Camera className="w-4 h-4 text-amber-300 shrink-0" />
+                          <span>카메라로 촬영</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="btn-quick-scoring-gallery"
+                          onClick={() => {
+                            setLastPhotoSource('GALLERY');
+                            fileInputRef.current?.click();
+                          }}
+                          className="py-3.5 px-2.5 bg-gradient-to-r from-teal-700 to-cyan-800 hover:from-teal-600 hover:to-cyan-700 text-white font-black text-xs sm:text-sm rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition whitespace-nowrap"
+                        >
+                          <ImageIcon className="w-4 h-4 text-amber-300 shrink-0" />
+                          <span>갤러리에서 선택</span>
+                        </button>
+                      </div>
                     </div>
-                  </div>
-
-                  {stagedPhotos.length > 0 && (
-                    <div className="space-y-2.5 pt-1 text-left">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-black text-emerald-900">
-                          선택된 스코어카드 사진 ({stagedPhotos.length}장)
+                  ) : (
+                    <div className="space-y-3 text-left">
+                      {/* 상단 요약 바 */}
+                      <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                        <span className="text-xs font-black text-emerald-950">
+                          📸 추가된 스코어카드 사진 ({stagedPhotos.length}장)
                         </span>
                         <button
                           type="button"
                           onClick={() => setStagedPhotos([])}
-                          className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                          className="text-[11px] font-black text-rose-600 hover:underline cursor-pointer"
                         >
                           전체 비우기
                         </button>
                       </div>
-                      <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+
+                      {/* 썸네일 이미지 + 바로 옆 [ + ] 추가 버튼 그리드 */}
+                      <div
+                        data-testid="staged-photos-plus-grid"
+                        className="grid grid-cols-3 gap-2.5"
+                      >
                         {stagedPhotos.map((pSrc, idx) => (
-                          <div key={idx} className="relative rounded-xl overflow-hidden border-2 border-emerald-400 bg-white aspect-[4/3]">
+                          <div
+                            key={idx}
+                            data-testid={`staged-photo-item-${idx}`}
+                            onClick={() => setZoomedPhotoUrl(pSrc)}
+                            className="relative rounded-2xl overflow-hidden border-2 border-emerald-500 bg-stone-900 aspect-[4/3] shadow-xs cursor-pointer group"
+                          >
                             {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={pSrc} alt={`${idx + 1}번`} className="w-full h-full object-cover" />
-                            <span className="absolute top-1 left-1 px-1.5 py-0.5 bg-emerald-900/85 text-white text-[10px] font-black rounded">
-                              {idx + 1}장
+                            <img src={pSrc} alt={`${idx + 1}번 스코어카드`} className="w-full h-full object-cover" />
+                            <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 bg-emerald-950/90 text-amber-300 text-[10px] font-black rounded-md border border-amber-400/40">
+                              {idx + 1}번장
                             </span>
                             <button
                               type="button"
-                              onClick={() => setStagedPhotos((prev) => prev.filter((_, i) => i !== idx))}
-                              className="absolute top-1 right-1 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center text-[10px] cursor-pointer"
+                              data-testid={`btn-remove-staged-photo-${idx}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setStagedPhotos((prev) => prev.filter((_, i) => i !== idx));
+                              }}
+                              className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center text-xs font-black cursor-pointer shadow-xs"
+                              aria-label={`${idx + 1}번 사진 삭제`}
                             >
                               ✕
                             </button>
                           </div>
                         ))}
+
+                        {/* ➕ 방금 찍은 이미지 바로 옆 플러스(+) 추가 카드 */}
+                        <div
+                          data-testid="tile-add-more-staged-photo"
+                          className="rounded-2xl border-2 border-dashed border-emerald-500 bg-emerald-50/90 hover:bg-emerald-100/90 aspect-[4/3] flex flex-col justify-between overflow-hidden shadow-2xs transition"
+                        >
+                          <button
+                            type="button"
+                            data-testid="btn-add-more-staged-photo"
+                            disabled={isParsingOcr}
+                            onClick={() => {
+                              if (lastPhotoSource === 'CAMERA') {
+                                cameraInputRef.current?.click();
+                              } else {
+                                fileInputRef.current?.click();
+                              }
+                            }}
+                            className="flex-1 w-full flex flex-col items-center justify-center gap-0.5 px-1 pt-1.5 cursor-pointer active:scale-95 transition"
+                          >
+                            <span className="w-8 h-8 rounded-full bg-emerald-700 text-white flex items-center justify-center shadow-xs">
+                              <Plus className="w-5 h-5 stroke-[3]" />
+                            </span>
+                            <span className="text-[11px] font-black text-emerald-950 leading-tight mt-0.5">
+                              + 1장 더 추가
+                            </span>
+                          </button>
+
+                          {/* 하단 카메라/앨범 즉시 전환 미니 바 */}
+                          <div className="grid grid-cols-2 border-t border-emerald-300/80 bg-white/90 text-[9.5px] font-black">
+                            <button
+                              type="button"
+                              data-testid="btn-plus-camera"
+                              disabled={isParsingOcr}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setLastPhotoSource('CAMERA');
+                                cameraInputRef.current?.click();
+                              }}
+                              className={`py-1 flex items-center justify-center gap-0.5 cursor-pointer transition ${
+                                lastPhotoSource === 'CAMERA'
+                                  ? 'bg-emerald-700 text-white'
+                                  : 'text-emerald-900 hover:bg-emerald-50'
+                              }`}
+                            >
+                              <span>📷 촬영</span>
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="btn-plus-gallery"
+                              disabled={isParsingOcr}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setLastPhotoSource('GALLERY');
+                                fileInputRef.current?.click();
+                              }}
+                              className={`py-1 border-l border-emerald-200 flex items-center justify-center gap-0.5 cursor-pointer transition ${
+                                lastPhotoSource === 'GALLERY'
+                                  ? 'bg-teal-700 text-white'
+                                  : 'text-teal-900 hover:bg-teal-50'
+                              }`}
+                            >
+                              <span>🖼️ 앨범</span>
+                            </button>
+                          </div>
+                        </div>
                       </div>
 
+                      <p className="text-[11px] font-bold text-stone-600 text-center">
+                        💡 옆 <b>[+]</b> 버튼으로 3장이면 3장, 5장이면 5장 다 넣은 뒤 아래 <b>[확인]</b>을 눌러주세요
+                      </p>
+
+                      {/* ✅ 다 넣고 난 뒤 누르는 하단 [확인] 버튼 */}
                       <button
                         type="button"
                         data-testid="btn-run-quick-ocr"
                         disabled={isParsingOcr}
                         onClick={handleRunOcr}
-                        className="w-full py-3.5 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 hover:to-teal-600 disabled:opacity-50 text-white font-black text-sm rounded-xl shadow-lg cursor-pointer transition flex items-center justify-center gap-2"
+                        className="w-full py-4 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 hover:to-teal-600 disabled:opacity-50 text-white font-black text-base rounded-2xl shadow-lg cursor-pointer transition active:scale-[0.99] flex items-center justify-center gap-2 border-2 border-emerald-400/50"
                       >
-                        <Sparkles className="w-4 h-4 text-amber-300" />
-                        <span>
-                          {isParsingOcr
-                            ? ocrProgress
-                              ? `AI 스코어카드 판독 중... (${ocrProgress.done} / ${ocrProgress.total}장 완료)`
-                              : `AI가 ${stagedPhotos.length}장 스코어카드를 판독 · 검산 중...`
-                            : `⚡ ${stagedPhotos.length}장 AI 자동 판독 & 검산 시작`}
-                        </span>
+                        {isParsingOcr ? (
+                          <>
+                            <Sparkles className="w-5 h-5 text-amber-300 animate-spin" />
+                            <span>
+                              {ocrProgress
+                                ? `AI 스코어카드 분석 중... (${ocrProgress.done} / ${ocrProgress.total}장)`
+                                : `${stagedPhotos.length}장 스코어카드 분석 중...`}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <Check className="w-5 h-5 text-amber-300 stroke-[3]" />
+                            <span>확인 ({stagedPhotos.length}장 모두 넣기 · AI 분석)</span>
+                          </>
+                        )}
                       </button>
                     </div>
                   )}
@@ -4555,6 +4824,543 @@ export function ClubQuickScoringModal({
           onShowToast?.('표준 백카운트 기준 순위로 복원되었습니다.');
         }}
       />
+
+      {/* SUB-POPUP: 📂 최근 정리한 시합 성적 다시 보기 전용 팝업 모달 */}
+      {showPastHistoryPopup && (
+        <div
+          data-testid="past-tournament-history-popup"
+          className="fixed inset-0 z-[103] bg-black/75 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 animate-fadeIn"
+          onClick={() => setShowPastHistoryPopup(false)}
+        >
+          <div
+            className="bg-white w-full max-w-lg max-h-[88vh] rounded-3xl shadow-2xl border-2 border-indigo-400 overflow-hidden flex flex-col animate-scaleUp"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header with [← 이전] and [✕ 닫기] */}
+            <div className="px-4 py-3 bg-gradient-to-r from-indigo-950 via-indigo-900 to-slate-900 text-white flex items-center justify-between gap-2 shrink-0">
+              <button
+                type="button"
+                data-testid="btn-back-from-history-popup"
+                onClick={() => setShowPastHistoryPopup(false)}
+                className="px-2.5 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-black cursor-pointer shrink-0 transition"
+              >
+                ← 이전
+              </button>
+              <div className="min-w-0 flex-1 text-center">
+                <h4 className="font-black text-sm truncate">📂 지난 시합 성적 다시 보기</h4>
+                <p className="text-[10.5px] font-bold text-indigo-200 truncate">
+                  기본 {BASE_ORIGINAL_TOURNAMENT_LIMIT}건 원본 100% 보장 · 현재 {openTournamentHistory.length}건 보관 중
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPastHistoryPopup(false)}
+                aria-label="닫기"
+                className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer shrink-0 transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* 30건 원본 보장 안내 & 이후 유저 선택 설정 바 */}
+            <div className="px-4 py-2 bg-indigo-50 border-b border-indigo-200 flex items-center justify-between gap-2 shrink-0 flex-wrap">
+              <span className="text-[11px] font-black text-indigo-950">
+                📸 1~{BASE_ORIGINAL_TOURNAMENT_LIMIT}건은 원본 사진 그대로 보관 · 그 이후는 직접 선택
+              </span>
+              <button
+                type="button"
+                data-testid="btn-open-overflow-policy-from-history"
+                onClick={() => {
+                  setRememberOverflowChoice(overflowPolicy !== 'ASK');
+                  setShowOverflowChoicePopup(true);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-100 border border-indigo-300 text-[10.5px] font-black text-indigo-900 cursor-pointer transition shrink-0"
+              >
+                ⚙️ {BASE_ORIGINAL_TOURNAMENT_LIMIT}건 이후:{' '}
+                {overflowPolicy === 'KEEP_ALL_ORIGINAL'
+                  ? '계속 원본 보관'
+                  : overflowPolicy === 'KEEP_SCORES_ONLY_AFTER_30'
+                  ? '이전은 등수만 보관'
+                  : overflowPolicy === 'KEEP_LATEST_30'
+                  ? '최신 30건만 유지'
+                  : '그때그때 직접 선택'}
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="p-4 overflow-y-auto flex-1 space-y-2.5 overscroll-contain">
+              {openTournamentHistory.length === 0 ? (
+                <div className="p-8 text-center bg-stone-50 border-2 border-dashed border-stone-300 rounded-2xl space-y-2">
+                  <div className="text-3xl">📭</div>
+                  <div className="text-sm font-black text-stone-800">
+                    아직 보관된 지난 시합 성적이 없습니다
+                  </div>
+                  <p className="text-xs font-medium text-stone-500 leading-relaxed">
+                    스코어카드 사진을 넣어 <b>[결과 보기]</b>를 진행하시면<br />
+                    우선 <b>{BASE_ORIGINAL_TOURNAMENT_LIMIT}건까지 원본 그대로</b> 자동 보관됩니다.
+                  </p>
+                </div>
+              ) : (
+                openTournamentHistory.map((rec, idx) => {
+                  const hasOriginal = hasTournamentOriginalPhotos(rec);
+                  return (
+                    <div
+                      key={rec.id}
+                      data-testid={`past-tournament-history-item-${idx}`}
+                      className="flex items-center justify-between gap-2.5 bg-indigo-50/45 hover:bg-indigo-50 border border-indigo-200 rounded-2xl p-3 transition shadow-2xs"
+                    >
+                      <button
+                        type="button"
+                        data-testid={`btn-load-open-tournament-${idx}`}
+                        onClick={() => {
+                          handleLoadSavedOpenTournament(rec);
+                          setShowPastHistoryPopup(false);
+                        }}
+                        className="flex-1 min-w-0 text-left cursor-pointer space-y-1"
+                      >
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-xs sm:text-sm font-black text-stone-900 truncate">
+                            {rec.title}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-lg bg-amber-300/90 text-stone-950 text-[10.5px] font-black shrink-0">
+                            🏆 1위 {rec.winnerName} {rec.winnerScore}타
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-black shrink-0 border ${
+                              hasOriginal
+                                ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                : 'bg-stone-100 text-stone-600 border-stone-300'
+                            }`}
+                          >
+                            {hasOriginal ? '📸 원본 보관' : '📝 등수표 보관'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-bold text-stone-600 truncate">
+                          📅 {rec.heldAt} · ⛳ {rec.courseName} · 👥 참가 {rec.totalParticipants}명
+                          {rec.totalHoles ? ` (${rec.totalHoles}홀)` : ''}
+                        </div>
+                      </button>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleLoadSavedOpenTournament(rec);
+                            setShowPastHistoryPopup(false);
+                          }}
+                          className="px-3 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-black cursor-pointer transition active:scale-95 shadow-xs"
+                        >
+                          열기 ▶
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`btn-delete-open-tournament-${idx}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (window.confirm(`'${rec.title}' 기록을 보관함에서 삭제하시겠습니까?`)) {
+                              deleteOpenTournamentRecordAsync(rec.id)
+                                .then((updated) => setOpenTournamentHistory(updated))
+                                .catch(() => {});
+                              if (activeChronicleId === rec.id) {
+                                setGroups([]);
+                                setAutoSavedAt('');
+                              }
+                            }
+                          }}
+                          className="p-2 rounded-xl bg-white hover:bg-rose-50 text-stone-400 hover:text-rose-600 border border-stone-200 hover:border-rose-300 cursor-pointer transition active:scale-95"
+                          title="기록 삭제"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="p-3 bg-stone-50 border-t border-stone-200 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowPastHistoryPopup(false)}
+                className="w-full py-3 bg-stone-800 hover:bg-stone-700 text-white font-black text-xs sm:text-sm rounded-2xl cursor-pointer transition active:scale-[0.99]"
+              >
+                ← 이전으로 (닫기)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-POPUP: 등수 매기는 옵션 선택 (경기방식 · 남녀/시니어 · 게스트 · 백카운트 · 독식방지) */}
+      {showRankingOptionsPopup && (
+        <div
+          className="fixed inset-0 z-[10055] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setShowRankingOptionsPopup(false)}
+        >
+          <div
+            data-testid="ranking-options-popup"
+            className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl border border-stone-200 flex flex-col max-h-[90vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="bg-gradient-to-r from-emerald-900 to-teal-800 text-white px-4 py-3.5 flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-black flex items-center gap-1.5">
+                  <span>⚙️ 등수 매기는 옵션 선택</span>
+                </h3>
+                <p className="text-[11px] text-emerald-100/90 mt-0.5">
+                  경기 방식·부문 구분·게스트·동타 기준 선택 후 순위표를 확인합니다
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="btn-close-ranking-options"
+                onClick={() => setShowRankingOptionsPopup(false)}
+                className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-black cursor-pointer shrink-0 transition"
+              >
+                ✕ 닫기
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="p-4 overflow-y-auto space-y-4">
+              {/* 1. 경기 방식 */}
+              <div className="space-y-1.5">
+                <div className="text-xs font-black text-stone-800">1. 경기 방식 선택</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-testid="opt-scoring-stroke"
+                    onClick={() => setScoringMethod('STROKE')}
+                    className={`p-2.5 rounded-xl border-2 text-left cursor-pointer transition ${
+                      scoringMethod === 'STROKE'
+                        ? 'bg-emerald-800 text-white border-emerald-800 shadow-sm'
+                        : 'bg-white text-stone-700 border-stone-200 hover:border-emerald-300'
+                    }`}
+                  >
+                    <div className="text-xs font-black">⛳ 전통 스트로크 (기본)</div>
+                    <div
+                      className={`text-[10px] mt-0.5 ${
+                        scoringMethod === 'STROKE' ? 'text-emerald-100' : 'text-stone-500'
+                      }`}
+                    >
+                      실제 타수 합계 · 저타수 우선
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="opt-scoring-newperio"
+                    onClick={() => setScoringMethod('NEW_PERIO')}
+                    className={`p-2.5 rounded-xl border-2 text-left cursor-pointer transition ${
+                      scoringMethod === 'NEW_PERIO'
+                        ? 'bg-emerald-800 text-white border-emerald-800 shadow-sm'
+                        : 'bg-white text-stone-700 border-stone-200 hover:border-emerald-300'
+                    }`}
+                  >
+                    <div className="text-xs font-black">🎲 신페리오 (보조)</div>
+                    <div
+                      className={`text-[10px] mt-0.5 ${
+                        scoringMethod === 'NEW_PERIO' ? 'text-emerald-100' : 'text-stone-500'
+                      }`}
+                    >
+                      숨겨진 홀 핸디캡 네트스코어
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {/* 2. 부문 구분 (통합 / 남녀 / 시니어 / 남녀+시니어) */}
+              <div className="space-y-1.5">
+                <div className="text-xs font-black text-stone-800">2. 부문 구분 (남녀 · 시니어부)</div>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { key: 'ALL', label: '🏆 통합 순위', desc: '전체 참가자 1개 순위표', testId: 'opt-div-all' },
+                    { key: 'GENDER', label: '👫 남·여 분리', desc: '남자부 / 여자부 각각 시상', testId: 'opt-div-gender' },
+                    { key: 'SENIOR', label: '👴 시니어부 분리', desc: '일반부 / 시니어부 분리', testId: 'opt-div-senior' },
+                    {
+                      key: 'GENDER_SENIOR',
+                      label: '🏅 남·여 + 시니어',
+                      desc: '남/여 일반부 · 시니어부',
+                      testId: 'opt-div-gender-senior',
+                    },
+                  ].map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      data-testid={opt.testId}
+                      onClick={() => setDivisionMode(opt.key as typeof divisionMode)}
+                      className={`p-2.5 rounded-xl border-2 text-left cursor-pointer transition ${
+                        divisionMode === opt.key
+                          ? 'bg-amber-400 text-stone-950 border-amber-500 shadow-sm'
+                          : 'bg-white text-stone-700 border-stone-200 hover:border-amber-300'
+                      }`}
+                    >
+                      <div className="text-xs font-black">{opt.label}</div>
+                      <div
+                        className={`text-[10px] mt-0.5 ${
+                          divisionMode === opt.key ? 'text-stone-800 font-bold' : 'text-stone-500'
+                        }`}
+                      >
+                        {opt.desc}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+
+                {(divisionMode === 'SENIOR' || divisionMode === 'GENDER_SENIOR') && (
+                  <div className="mt-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 flex-wrap">
+                    <div>
+                      <div className="text-[11px] font-black text-amber-950">시니어부 연령 기준</div>
+                      <div className="text-[10px] text-amber-800">
+                        클럽 회원 생년월일·시니어 지정이 자동 반영됩니다
+                      </div>
+                    </div>
+                    <div className="flex gap-1">
+                      {[60, 65, 70].map((age) => (
+                        <button
+                          key={age}
+                          type="button"
+                          data-testid={`opt-senior-age-${age}`}
+                          onClick={() => setSeniorAgeThreshold(age)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer ${
+                            seniorAgeThreshold === age
+                              ? 'bg-amber-500 text-stone-950 border-amber-600'
+                              : 'bg-white text-stone-700 border-stone-300'
+                          }`}
+                        >
+                          {age}세+
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 3. 게스트 구분 */}
+              <div className="space-y-1.5">
+                <div className="text-xs font-black text-stone-800">3. 게스트 구분</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-testid="opt-guest-exclude"
+                    onClick={() => setExcludeGuestsFromAwards(true)}
+                    className={`px-3 py-2 rounded-xl text-xs font-black border-2 cursor-pointer transition ${
+                      excludeGuestsFromAwards
+                        ? 'bg-amber-400 text-stone-950 border-amber-500'
+                        : 'bg-white text-stone-700 border-stone-200'
+                    }`}
+                  >
+                    ✓ 게스트 시상 제외 (번외)
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="opt-guest-include"
+                    onClick={() => setExcludeGuestsFromAwards(false)}
+                    className={`px-3 py-2 rounded-xl text-xs font-black border-2 cursor-pointer transition ${
+                      !excludeGuestsFromAwards
+                        ? 'bg-emerald-800 text-white border-emerald-800'
+                        : 'bg-white text-stone-700 border-stone-200'
+                    }`}
+                  >
+                    게스트 포함 전체 등수
+                  </button>
+                </div>
+              </div>
+
+              {/* 4. 동타 기준 (백카운트) & 직전 우승자 독식방지 */}
+              <div className="space-y-2 pt-1 border-t border-stone-200">
+                <div className="text-xs font-black text-stone-800">4. 동타 처리 및 독식방지</div>
+                <TournamentTieRuleAccordion value={tieRule} onChange={setTieRule} compact />
+                <div className="flex items-center gap-1.5 pt-1">
+                  <span className="text-[11px] font-bold text-stone-600 shrink-0">🛡️ 직전 우승자 독식방지:</span>
+                  <input
+                    type="text"
+                    value={graceWinnerName}
+                    onChange={(e) => setGraceWinnerName(e.target.value)}
+                    placeholder="성명 입력 시 1위 상품 차순위 승계 (선택)"
+                    className="flex-1 px-2.5 py-1.5 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="p-3 bg-stone-50 border-t border-stone-200 shrink-0">
+              <button
+                type="button"
+                data-testid="btn-apply-ranking-options"
+                onClick={() => setShowRankingOptionsPopup(false)}
+                className="w-full py-3 bg-emerald-800 hover:bg-emerald-700 text-white font-black text-sm rounded-2xl cursor-pointer transition shadow-md active:scale-[0.99]"
+              >
+                ✓ 선택 옵션 적용 · 순위표 보기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-POPUP: 📦 기본 원본 보관 30건 이후 유저 직접 선택 팝업 모달 */}
+      {showOverflowChoicePopup && (
+        <div
+          data-testid="overflow-30-choice-popup"
+          className="fixed inset-0 z-[105] bg-black/80 backdrop-blur-xs flex items-center justify-center p-3 animate-fadeIn"
+          onClick={() => setShowOverflowChoicePopup(false)}
+        >
+          <div
+            className="bg-white w-full max-w-md rounded-3xl shadow-2xl border-2 border-amber-400 overflow-hidden flex flex-col animate-scaleUp"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="px-4 py-3 bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-400 text-stone-950 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setShowOverflowChoicePopup(false)}
+                className="px-2.5 py-1 rounded-xl bg-stone-950/10 hover:bg-stone-950/20 text-stone-950 text-xs font-black cursor-pointer shrink-0"
+              >
+                ← 이전
+              </button>
+              <div className="min-w-0 flex-1 text-center">
+                <h4 className="font-black text-sm truncate">
+                  📦 기본 {BASE_ORIGINAL_TOURNAMENT_LIMIT}건 이후 보관 방식 선택
+                </h4>
+                <p className="text-[10.5px] font-bold text-stone-800 truncate">
+                  현재 총 {openTournamentHistory.length}건 (1~{BASE_ORIGINAL_TOURNAMENT_LIMIT}건은 원본 100% 보장)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowOverflowChoicePopup(false)}
+                aria-label="닫기"
+                className="w-8 h-8 rounded-full bg-stone-950/10 hover:bg-stone-950/20 text-stone-950 flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Choices */}
+            <div className="p-4 space-y-2.5">
+              <p className="text-xs font-bold text-stone-700 leading-relaxed">
+                기본 <b>{BASE_ORIGINAL_TOURNAMENT_LIMIT}건 원본 보관</b> 기준 이후의 지난 시합 기록을 어떻게 관리할지 원하시는 방식을 선택해 주세요.
+              </p>
+
+              {/* 선택 1: 원본 그대로 계속 추가 보관 */}
+              <button
+                type="button"
+                data-testid="btn-overflow-choice-keep-all-original"
+                onClick={() => {
+                  applyOpenTournamentOverflowChoiceAsync('KEEP_ALL_ORIGINAL', rememberOverflowChoice)
+                    .then((updated) => {
+                      setOpenTournamentHistory(updated);
+                      setOverflowPolicyState(getOpenTournamentOverflowPolicy());
+                      setShowOverflowChoicePopup(false);
+                      onShowToast?.('📸 30건 이후도 원본 사진 그대로 계속 누적 보관됩니다!');
+                    })
+                    .catch(() => {});
+                }}
+                className="w-full p-3.5 rounded-2xl border-2 border-emerald-500 bg-emerald-50/70 hover:bg-emerald-100 text-left space-y-1 cursor-pointer transition active:scale-[0.99]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs sm:text-sm font-black text-emerald-950">
+                    📸 원본 그대로 계속 추가 보관
+                  </span>
+                  <span className="px-2 py-0.5 rounded-lg bg-emerald-700 text-white text-[10px] font-black shrink-0">
+                    삭제 없음
+                  </span>
+                </div>
+                <p className="text-[11px] font-medium text-emerald-900/85">
+                  31번째 이후 시합도 삭제하지 않고 원본 스코어카드 사진과 등수표를 모두 그대로 보관합니다.
+                </p>
+              </button>
+
+              {/* 선택 2: 30건 이전 오래된 시합은 점수·등수만 남기기 */}
+              <button
+                type="button"
+                data-testid="btn-overflow-choice-strip-old-photos"
+                onClick={() => {
+                  applyOpenTournamentOverflowChoiceAsync('KEEP_SCORES_ONLY_AFTER_30', rememberOverflowChoice)
+                    .then((updated) => {
+                      setOpenTournamentHistory(updated);
+                      setOverflowPolicyState(getOpenTournamentOverflowPolicy());
+                      setShowOverflowChoicePopup(false);
+                      onShowToast?.('📝 최신 30건은 원본 유지, 이전 기록은 등수표만 가볍게 보존했습니다!');
+                    })
+                    .catch(() => {});
+                }}
+                className="w-full p-3.5 rounded-2xl border-2 border-indigo-300 bg-indigo-50/60 hover:bg-indigo-100/80 text-left space-y-1 cursor-pointer transition active:scale-[0.99]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs sm:text-sm font-black text-indigo-950">
+                    📝 최신 30건 원본 유지 · 이전은 등수표만 남기기
+                  </span>
+                  <span className="px-2 py-0.5 rounded-lg bg-indigo-700 text-white text-[10px] font-black shrink-0">
+                    용량 절약
+                  </span>
+                </div>
+                <p className="text-[11px] font-medium text-indigo-900/85">
+                  최신 30건은 원본 사진을 100% 유지하고, 31번째 이후 오래된 기록만 사진을 비워 등수표·타수를 영구 보존합니다.
+                </p>
+              </button>
+
+              {/* 선택 3: 가장 오래된 기록 자동 정리 (최신 30건만 유지) */}
+              <button
+                type="button"
+                data-testid="btn-overflow-choice-trim-30"
+                onClick={() => {
+                  applyOpenTournamentOverflowChoiceAsync('KEEP_LATEST_30', rememberOverflowChoice)
+                    .then((updated) => {
+                      setOpenTournamentHistory(updated);
+                      setOverflowPolicyState(getOpenTournamentOverflowPolicy());
+                      setShowOverflowChoicePopup(false);
+                      onShowToast?.('🗂️ 최신 30건 원본 시합만 깔끔하게 유지되었습니다!');
+                    })
+                    .catch(() => {});
+                }}
+                className="w-full p-3.5 rounded-2xl border-2 border-stone-300 bg-stone-50 hover:bg-stone-100 text-left space-y-1 cursor-pointer transition active:scale-[0.99]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs sm:text-sm font-black text-stone-900">
+                    🗂️ 최신 30건 원본만 유지 (오래된 순 자동 정리)
+                  </span>
+                </div>
+                <p className="text-[11px] font-medium text-stone-600">
+                  30건을 초과한 가장 오래된 시합부터 비워 항상 최신 30건 원본만 깔끔하게 유지합니다.
+                </p>
+              </button>
+
+              {/* 선택 4: 보관함 목록 열어서 직접 골라 삭제 */}
+              <button
+                type="button"
+                data-testid="btn-overflow-choice-manual-pick"
+                onClick={() => {
+                  setOpenTournamentOverflowPolicy('ASK');
+                  setOverflowPolicyState('ASK');
+                  setShowOverflowChoicePopup(false);
+                  setShowPastHistoryPopup(true);
+                }}
+                className="w-full py-2.5 px-3 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs font-black text-stone-800 cursor-pointer transition text-center"
+              >
+                📂 지난 시합 목록을 열어서 필요 없는 기록만 직접 골라 삭제하기 ▶
+              </button>
+
+              {/* 다음부터 자동 적용 체크 */}
+              <label className="flex items-center gap-2 pt-1 px-1 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  data-testid="chk-remember-overflow-choice"
+                  checked={rememberOverflowChoice}
+                  onChange={(e) => setRememberOverflowChoice(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-700"
+                />
+                <span className="text-[11px] font-bold text-stone-700">
+                  다음부터도 이 선택을 기본 설정으로 자동 적용 (보관함 내 ⚙️ 설정에서 언제든 변경 가능)
+                </span>
+              </label>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* SUB-POPUP: 종이 스코어카드 기반 구장 제원(코스수·파수) 제보 */}
       <CourseSpecVerifyModal
