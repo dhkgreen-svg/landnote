@@ -876,6 +876,22 @@ export function ClubQuickScoringModal({
     }
   }, [step]);
 
+  // 📱↔💻 클라우드 동기화 완료 시 오픈 시합 보관함 즉시 갱신
+  useEffect(() => {
+    if (!isOpen || !isOpenTournament || typeof window === 'undefined') return;
+    const handleSyncRefresh = () => {
+      loadOpenTournamentRecordsAsync()
+        .then((fullRecords) => setOpenTournamentHistory(fullRecords))
+        .catch(() => {});
+    };
+    window.addEventListener('parkon_open_tournaments_updated', handleSyncRefresh);
+    window.addEventListener('parkon_member_synced', handleSyncRefresh);
+    return () => {
+      window.removeEventListener('parkon_open_tournaments_updated', handleSyncRefresh);
+      window.removeEventListener('parkon_member_synced', handleSyncRefresh);
+    };
+  }, [isOpen, isOpenTournament]);
+
   // Reset cleanly when opened for a club, open tournament, or individual game (or hydrate from existing chronicle for edit/update!)
   useEffect(() => {
     if (isOpen && (isIndividual || isOpenTournament || club)) {

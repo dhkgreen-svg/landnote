@@ -3,6 +3,38 @@ import { ClubChronicleTournament } from '@/types/club';
 export const BASE_ORIGINAL_TOURNAMENT_LIMIT = 30;
 export const OPEN_TOURNAMENTS_STORAGE_KEY = 'parkon_open_tournaments_v1';
 export const OPEN_TOURNAMENTS_POLICY_KEY = 'parkon_open_tournaments_policy_v1';
+export const OPEN_TOURNAMENTS_DELETED_KEY = 'parkon_deleted_open_tournaments_v1';
+
+function triggerCloudOpenTournamentSync(): void {
+  if (typeof window === 'undefined') return;
+  setTimeout(() => {
+    import('./memberCodeUtils')
+      .then((m) => {
+        if (m && typeof m.syncMemberDataToCloud === 'function') {
+          m.syncMemberDataToCloud(true).catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }, 50);
+}
+
+export function getDeletedOpenTournamentIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(OPEN_TOURNAMENTS_DELETED_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveDeletedOpenTournamentIds(ids: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(OPEN_TOURNAMENTS_DELETED_KEY, JSON.stringify(Array.from(new Set(ids)).slice(0, 200)));
+  } catch {}
+}
 
 const IDB_NAME = 'parky_open_tournaments_db';
 const IDB_VERSION = 1;
@@ -236,6 +268,7 @@ export async function upsertOpenTournamentRecordAsync(
   // 1~30건 이하일 때: 무조건 원본 스코어카드 사진 포함 100% 그대로 보관!
   if (rawNext.length <= BASE_ORIGINAL_TOURNAMENT_LIMIT) {
     const saved = await persistOpenTournamentRecordsAsync(rawNext);
+    triggerCloudOpenTournamentSync();
     return { records: saved, needsOverflowChoice: false };
   }
 
@@ -244,6 +277,7 @@ export async function upsertOpenTournamentRecordAsync(
 
   if (policy === 'KEEP_ALL_ORIGINAL') {
     const saved = await persistOpenTournamentRecordsAsync(rawNext);
+    triggerCloudOpenTournamentSync();
     return { records: saved, needsOverflowChoice: false };
   }
 
@@ -252,17 +286,20 @@ export async function upsertOpenTournamentRecordAsync(
       idx < BASE_ORIGINAL_TOURNAMENT_LIMIT ? item : stripTournamentHeavyImages(item)
     );
     const saved = await persistOpenTournamentRecordsAsync(processed);
+    triggerCloudOpenTournamentSync();
     return { records: saved, needsOverflowChoice: false };
   }
 
   if (policy === 'KEEP_LATEST_30') {
     const trimmed = rawNext.slice(0, BASE_ORIGINAL_TOURNAMENT_LIMIT);
     const saved = await persistOpenTournamentRecordsAsync(trimmed);
+    triggerCloudOpenTournamentSync();
     return { records: saved, needsOverflowChoice: false };
   }
 
   // 기본('ASK'): 절대 임의 삭제하지 않고 일단 원본 그대로 모두 안전 저장한 뒤 유저 선택창 호출!
   const saved = await persistOpenTournamentRecordsAsync(rawNext);
+  triggerCloudOpenTournamentSync();
   return {
     records: saved,
     needsOverflowChoice: !wasAlreadySaved,
@@ -300,7 +337,9 @@ export async function applyOpenTournamentOverflowChoiceAsync(
 
   // KEEP_LATEST_30
   const trimmed = current.slice(0, BASE_ORIGINAL_TOURNAMENT_LIMIT);
-  return persistOpenTournamentRecordsAsync(trimmed);
+  const res = await persistOpenTournamentRecordsAsync(trimmed);
+  triggerCloudOpenTournamentSync();
+  return res;
 }
 
 export async function deleteOpenTournamentRecordAsync(
@@ -308,5 +347,63 @@ export async function deleteOpenTournamentRecordAsync(
 ): Promise<ClubChronicleTournament[]> {
   const existing = await loadOpenTournamentRecordsAsync();
   const next = existing.filter((x) => x.id !== id);
-  return persistOpenTournamentRecordsAsync(next);
+  const delIds = getDeletedOpenTournamentIds();
+  if (!delIds.includes(id)) {
+    saveDeletedOpenTournamentIds([...delIds, id]);
+  }
+  const saved = await persistOpenTournamentRecordsAsync(next);
+  triggerCloudOpenTournamentSync();
+  return saved;
+}
+
+/**
+ * 클라우드 복원 시 서버에 저장된 오픈 시합 기록과 로컬 기기 기록(원본 사진 포함)을 무손실 병합합니다.
+ */
+export async function mergeCloudOpenTournamentsAsync(
+  cloudRecords: ClubChronicleTournament[] = [],
+  cloudDeletedIds: string[] = []
+): Promise<{ merged: ClubChronicleTournament[]; hasUnsyncedLocal: boolean }> {
+  const localRecords = await loadOpenTournamentRecordsAsync();
+  const deletedSet = new Set<string>([
+    ...getDeletedOpenTournamentIds(),
+    ...(Array.isArray(cloudDeletedIds) ? cloudDeletedIds : []),
+  ]);
+  saveDeletedOpenTournamentIds(Array.from(deletedSet));
+
+  const cloudIds = new Set(cloudRecords.map((r) => r?.id).filter(Boolean));
+  let hasUnsyncedLocal = false;
+  const map = new Map<string, ClubChronicleTournament>();
+
+  cloudRecords.forEach((rec) => {
+    if (!rec || !rec.id || deletedSet.has(rec.id)) return;
+    map.set(rec.id, rec);
+  });
+
+  localRecords.forEach((localRec) => {
+    if (!localRec || !localRec.id || deletedSet.has(localRec.id)) return;
+    if (!cloudIds.has(localRec.id)) hasUnsyncedLocal = true;
+    const prevCloud = map.get(localRec.id);
+    if (!prevCloud) {
+      map.set(localRec.id, localRec);
+    } else {
+      const tLocal = new Date(localRec.archivedAt || localRec.heldAt || 0).getTime();
+      const tCloud = new Date(prevCloud.archivedAt || prevCloud.heldAt || 0).getTime();
+      const winner = tLocal >= tCloud ? localRec : prevCloud;
+      // 로컬에만 원본 스코어카드 사진이 있는 경우 사진 보존
+      map.set(localRec.id, {
+        ...winner,
+        scorecardPhotos: winner.scorecardPhotos || localRec.scorecardPhotos,
+        awardCardUrl: winner.awardCardUrl || localRec.awardCardUrl,
+      });
+    }
+  });
+
+  const merged = Array.from(map.values()).sort((a, b) => {
+    const ta = new Date(a.archivedAt || a.heldAt || 0).getTime();
+    const tb = new Date(b.archivedAt || b.heldAt || 0).getTime();
+    return tb - ta;
+  });
+
+  await persistOpenTournamentRecordsAsync(merged);
+  return { merged, hasUnsyncedLocal };
 }

@@ -262,7 +262,8 @@ export function getOrGenerateMemberCode(forceGenerate = false): string {
     ];
 
     const userPhone = profile?.phoneNumber || (typeof window !== 'undefined' ? localStorage.getItem('parkon_user_phone') || '' : '');
-    const cleanDigits = userPhone.replace(/\D/g, '');
+
+const cleanDigits = userPhone.replace(/\D/g, '');
 
     const isVerifiedDaeheePhone =
       cleanDigits === '01099993399' ||
@@ -366,6 +367,18 @@ export async function syncMemberDataToCloud(forceImmediate = false): Promise<{ s
     const deletedClubEventIds = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('parkon_deleted_club_event_ids_v1') || '[]') : [];
     const userPhone = profile?.phoneNumber || (typeof window !== 'undefined' ? localStorage.getItem('parkon_user_phone') || '' : '');
 
+    // 📱↔💻 이미지 시합 성적 정리 (오픈 시합) 기록 경량화 동기화 (원본 base64 제외 후 점수/순위/옵션만 업로드)
+    let openTournaments: any[] = [];
+    let deletedOpenTournamentIds: string[] = [];
+    try {
+      const otMod = await import('./openTournamentStorage');
+      openTournaments = otMod
+        .loadOpenTournamentRecordsSync()
+        .slice(0, 60)
+        .map((item) => otMod.stripTournamentHeavyImages(item));
+      deletedOpenTournamentIds = otMod.getDeletedOpenTournamentIds();
+    } catch {}
+
     const payload = {
       memberCode,
       userName,
@@ -390,6 +403,8 @@ export async function syncMemberDataToCloud(forceImmediate = false): Promise<{ s
       deletedClubIds,
       leftClubIds,
       deletedClubEventIds,
+      openTournaments,
+      deletedOpenTournamentIds,
       updatedAt: new Date().toISOString(),
     };
 
@@ -838,6 +853,27 @@ export async function fetchAndRestoreMemberData(
       }
     } catch (clubErr) {
       console.warn('Club merge during restore failed:', clubErr);
+    }
+
+    // 7-C. 📱↔💻 스마트폰 ↔ PC 이미지 시합 성적 정리(openTournaments) 무손실 양방향 동기화!
+    try {
+      const cloudOpenTournaments = Array.isArray((result.data as any).openTournaments)
+        ? (result.data as any).openTournaments
+        : [];
+      const cloudDeletedOpenIds = Array.isArray((result.data as any).deletedOpenTournamentIds)
+        ? (result.data as any).deletedOpenTournamentIds
+        : [];
+      const otMod = await import('./openTournamentStorage');
+      const { hasUnsyncedLocal: hasUnsyncedOpen } = await otMod.mergeCloudOpenTournamentsAsync(
+        cloudOpenTournaments,
+        cloudDeletedOpenIds
+      );
+      if (hasUnsyncedOpen) {
+        hasUnsyncedLocalClubData = true;
+      }
+      window.dispatchEvent(new CustomEvent('parkon_open_tournaments_updated'));
+    } catch (otErr) {
+      console.warn('Open tournament merge during restore failed:', otErr);
     }
 
     // 만약 스마트폰 등 현재 기기에만 있던 클럽/대회 데이터가 있었다면, 복원 직후 즉시 클라우드로 자동 업로드!

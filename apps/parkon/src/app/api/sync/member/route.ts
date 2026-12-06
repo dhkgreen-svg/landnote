@@ -29,6 +29,8 @@ export interface MemberSyncRecord {
   deletedClubIds?: string[];
   leftClubIds?: string[];
   deletedClubEventIds?: string[];
+  openTournaments?: any[];
+  deletedOpenTournamentIds?: string[];
   updatedAt: string;
 }
 
@@ -1065,6 +1067,38 @@ export async function POST(req: NextRequest) {
     }
     const mergedCustomCourses = Array.from(customCourseMap.values()).map((c: any) => sanitizeLegacyDummyCourse(c));
     const cleanedCrowdSpecs = sanitizeLegacyCrowdSpecsMap(mergedCrowdSpecs);
+    const mergedDeletedOpenTournamentIds = Array.from(
+      new Set<string>([
+        ...(Array.isArray(existing?.deletedOpenTournamentIds) ? existing!.deletedOpenTournamentIds! : []),
+        ...(Array.isArray(body.deletedOpenTournamentIds) ? body.deletedOpenTournamentIds : []),
+      ])
+    );
+    const delOpenSet = new Set(mergedDeletedOpenTournamentIds);
+    const openTourneyMap = new Map<string, any>();
+    if (Array.isArray(existing?.openTournaments)) {
+      existing!.openTournaments!.forEach((t: any) => {
+        if (t && t.id && !delOpenSet.has(t.id)) openTourneyMap.set(t.id, t);
+      });
+    }
+    if (Array.isArray(body.openTournaments)) {
+      body.openTournaments.forEach((t: any) => {
+        if (!t || !t.id || delOpenSet.has(t.id)) return;
+        const prev = openTourneyMap.get(t.id);
+        if (!prev) {
+          openTourneyMap.set(t.id, t);
+        } else {
+          const tNew = new Date(t.archivedAt || t.heldAt || 0).getTime();
+          const tPrev = new Date(prev.archivedAt || prev.heldAt || 0).getTime();
+          if (tNew >= tPrev) openTourneyMap.set(t.id, t);
+        }
+      });
+    }
+    const mergedOpenTournaments = Array.from(openTourneyMap.values()).sort((a, b) => {
+      const ta = new Date(a.archivedAt || a.heldAt || 0).getTime();
+      const tb = new Date(b.archivedAt || b.heldAt || 0).getTime();
+      return tb - ta;
+    });
+
     const record: MemberSyncRecord = {
       ...existing,
       ...body,
@@ -1080,6 +1114,8 @@ export async function POST(req: NextRequest) {
       deletedClubIds: mergedDeletedClubIds,
       leftClubIds: mergedLeftClubIds,
       deletedClubEventIds: mergedDeletedEventIds,
+      openTournaments: mergedOpenTournaments,
+      deletedOpenTournamentIds: mergedDeletedOpenTournamentIds,
       memberCode: formattedCode,
       phoneNumber: finalPhone,
       altPhones: mergedAltPhones,
