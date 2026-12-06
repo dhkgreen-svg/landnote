@@ -214,6 +214,8 @@ export interface ClubChronicleTournament {
     scoringMethod?: 'STROKE' | 'NEW_PERIO' | 'FOURSOME';
     foursomeSubMode?: 'STROKE' | 'MATCH';
     foursomeSeniorTieBreak?: boolean;
+    newPerioMode?: 'AUTO' | 'MANUAL';
+    newPerioHiddenHoles?: Record<string, number[]>;
     divisionMode?: 'ALL' | 'GENDER' | 'SENIOR' | 'GENDER_SENIOR';
     seniorAgeThreshold?: number;
     useBackcount?: boolean;

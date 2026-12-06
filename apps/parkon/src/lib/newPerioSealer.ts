@@ -295,6 +295,70 @@ function shuffleArray<T>(array: T[]): void {
   }
 }
 
+/**
+ * 🎲 코스(9홀)당 신페리오 히든홀 6개 공정 추첨
+ * - 파3×3 + 파4×2 + 파5×1 (합계 파22) 우선 추첨
+ * - 파3 부족 등 특수 구장은 합계 파22 조합 우선 탐색 후, 불가 시 무작위 6홀 추첨
+ */
+export function drawStandardNewPerioHolesForCourse(
+  holePars?: Record<number, number>
+): number[] {
+  const all = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+  if (holePars) {
+    const par3 = all.filter((h) => holePars[h] === 3);
+    const par4 = all.filter((h) => holePars[h] === 4);
+    const par5 = all.filter((h) => holePars[h] === 5);
+
+    if (par3.length >= 3 && par4.length >= 2 && par5.length >= 1) {
+      shuffleArray(par3);
+      shuffleArray(par4);
+      shuffleArray(par5);
+      return [...par3.slice(0, 3), ...par4.slice(0, 2), ...par5.slice(0, 1)].sort((a, b) => a - b);
+    }
+
+    // Fallback: find any 6-hole combination whose sum of pars === 22
+    const valid22Combos: number[][] = [];
+    for (let a = 0; a < 9; a++) {
+      for (let b = a + 1; b < 9; b++) {
+        for (let c = b + 1; c < 9; c++) {
+          for (let d = c + 1; d < 9; d++) {
+            for (let e = d + 1; e < 9; e++) {
+              for (let f = e + 1; f < 9; f++) {
+                const combo = [all[a], all[b], all[c], all[d], all[e], all[f]];
+                const pSum = combo.reduce((s, h) => s + (holePars[h] || 4), 0);
+                if (pSum === 22) valid22Combos.push(combo);
+              }
+            }
+          }
+        }
+      }
+    }
+    if (valid22Combos.length > 0) {
+      return valid22Combos[Math.floor(Math.random() * valid22Combos.length)];
+    }
+  }
+
+  const copy = [...all];
+  shuffleArray(copy);
+  return copy.slice(0, 6).sort((a, b) => a - b);
+}
+
+export function validateNewPerioCourseHoles(
+  holes: number[],
+  holePars?: Record<number, number>
+): { isValid: boolean; count: number; parSum: number; label: string } {
+  const unique = Array.from(new Set(holes.filter((h) => h >= 1 && h <= 9)));
+  const count = unique.length;
+  const parSum = unique.reduce((s, h) => s + (holePars?.[h] || 4), 0);
+  if (count === 6 && parSum === 22) {
+    return { isValid: true, count, parSum, label: '✓ 6/6홀 (파22)' };
+  }
+  if (count === 6) {
+    return { isValid: false, count, parSum, label: `⚠️ 6/6홀 (파${parSum})` };
+  }
+  return { isValid: false, count, parSum, label: `⚠️ ${count}/6홀 (파${parSum})` };
+}
+
 function generateRandomSalt(length: number): string {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()';
   let result = '';

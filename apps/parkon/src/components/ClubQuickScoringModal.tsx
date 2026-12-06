@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Check,
@@ -64,6 +64,10 @@ import {
   rankFoursomeHoleMatch,
   rankFoursomeStroke,
 } from '@/lib/foursomeEngine';
+import {
+  drawStandardNewPerioHolesForCourse,
+  validateNewPerioCourseHoles,
+} from '@/lib/newPerioSealer';
 
 export interface QuickScorePlayer {
   id: string;
@@ -829,6 +833,8 @@ export function ClubQuickScoringModal({
   const [scoringMethod, setScoringMethod] = useState<'STROKE' | 'NEW_PERIO' | 'FOURSOME'>('STROKE');
   const [foursomeSubMode, setFoursomeSubMode] = useState<'STROKE' | 'MATCH'>('STROKE');
   const [foursomeSeniorTieBreak, setFoursomeSeniorTieBreak] = useState<boolean>(true);
+  const [newPerioMode, setNewPerioMode] = useState<'AUTO' | 'MANUAL'>('AUTO');
+  const [newPerioHiddenHoles, setNewPerioHiddenHoles] = useState<Record<string, number[]>>({});
   const [divisionMode, setDivisionMode] = useState<'ALL' | 'GENDER' | 'SENIOR' | 'GENDER_SENIOR'>('ALL');
   const [seniorAgeThreshold, setSeniorAgeThreshold] = useState<number>(65);
   const [showRankingOptionsPopup, setShowRankingOptionsPopup] = useState<boolean>(false);
@@ -1045,6 +1051,8 @@ export function ClubQuickScoringModal({
         setScoringMethod('STROKE');
         setFoursomeSubMode('STROKE');
         setFoursomeSeniorTieBreak(true);
+        setNewPerioMode('AUTO');
+        setNewPerioHiddenHoles({});
         setDivisionMode('ALL');
         setSeniorAgeThreshold(65);
         setShowRankingOptionsPopup(false);
@@ -1058,6 +1066,7 @@ export function ClubQuickScoringModal({
   useBackHandler(Boolean(isOpen && showPastHistoryPopup), () => setShowPastHistoryPopup(false));
   useBackHandler(Boolean(isOpen && showOverflowChoicePopup), () => setShowOverflowChoicePopup(false));
   useBackHandler(Boolean(isOpen && showRankingOptionsPopup), () => setShowRankingOptionsPopup(false));
+  useBackHandler(Boolean(isOpen && confirmDeleteChronicle), () => setConfirmDeleteChronicle(false));
   useBackHandler(Boolean(isOpen && editingPlayerCtx), () => setEditingPlayerCtx(null));
   useBackHandler(Boolean(isOpen && zoomedPhotoUrl), () => setZoomedPhotoUrl(null));
   useBackHandler(Boolean(isOpen && generatedCardUrl), () => setGeneratedCardUrl(null));
@@ -1114,6 +1123,55 @@ export function ClubQuickScoringModal({
     const seq = Array.from({ length: totalHolesCount }, (_, i) => i + 1);
     return seq.reduce((sum, seqH) => sum + getStandardHolePar(seqH, matchedCourseObj, selectedCourses), 0);
   }, [totalHolesCount, matchedCourseObj, selectedCourses]);
+
+  const getCourseNineHolePars = useCallback(
+    (courseCode: string, courseIdx: number): Record<number, number> => {
+      const pars: Record<number, number> = {};
+      for (let h = 1; h <= 9; h++) {
+        pars[h] = getStandardHolePar(courseIdx * 9 + h, matchedCourseObj, selectedCourses, groups[0]?.holePars);
+      }
+      void courseCode;
+      return pars;
+    },
+    [matchedCourseObj, selectedCourses, groups]
+  );
+
+  // 신페리오 최초 진입 또는 코스 변경 시, 아직 히든홀이 없는 코스만 1회 자동 추첨 (기존 추첨값 고정)
+  useEffect(() => {
+    if (scoringMethod !== 'NEW_PERIO') return;
+    setNewPerioHiddenHoles((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      selectedCourses.forEach((cCode, cIdx) => {
+        const key = String(cCode || '').trim().toUpperCase();
+        if (!Array.isArray(next[key]) || next[key].length === 0) {
+          next[key] = drawStandardNewPerioHolesForCourse(getCourseNineHolePars(key, cIdx));
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [scoringMethod, selectedCourses, getCourseNineHolePars]);
+
+  const handleRerollNewPerioHoles = () => {
+    const next: Record<string, number[]> = {};
+    selectedCourses.forEach((cCode, cIdx) => {
+      const key = String(cCode || '').trim().toUpperCase();
+      next[key] = drawStandardNewPerioHolesForCourse(getCourseNineHolePars(key, cIdx));
+    });
+    setNewPerioHiddenHoles(next);
+  };
+
+  const handleToggleManualNewPerioHole = (courseKey: string, holeNum: number) => {
+    setNewPerioHiddenHoles((prev) => {
+      const cur = Array.isArray(prev[courseKey]) ? prev[courseKey] : [];
+      const exists = cur.includes(holeNum);
+      const updated = exists
+        ? cur.filter((h) => h !== holeNum)
+        : [...cur, holeNum].sort((a, b) => a - b);
+      return { ...prev, [courseKey]: updated };
+    });
+  };
 
   // Compute Traditional Stroke Rankings (or optional New Perio) via KPGA 4-Stage sortLeaderboardWithBackCount
   const computeRankings = (
@@ -1185,12 +1243,17 @@ export function ClubQuickScoringModal({
         let effScore = grossTot;
         let computedHdcp: number | undefined;
 
-        // 보조 옵션: 신페리오(New Perio) 선택 시 숨은 홀(각 코스 2,3,4,6,7,8번홀) 기준 핸디캡 네트스코어 산출
+        // 보조 옵션: 신페리오(New Perio) 선택 시 코스당 지정된 6개 히든홀 기준 핸디캡 네트스코어 산출
         if (scoringMethod === 'NEW_PERIO' && grossTot > 0) {
           let hiddenSum = 0;
           let hiddenCount = 0;
-          gCourses.forEach((_, ci) => {
-            [2, 3, 4, 6, 7, 8].forEach((hi) => {
+          gCourses.forEach((cCode, ci) => {
+            const key = String(cCode || '').trim().toUpperCase();
+            const cHidden =
+              Array.isArray(newPerioHiddenHoles[key]) && newPerioHiddenHoles[key].length > 0
+                ? newPerioHiddenHoles[key]
+                : [2, 3, 4, 6, 7, 8];
+            cHidden.forEach((hi) => {
               const sv = Number(p.scores?.[ci * 9 + hi]) || 0;
               if (sv > 0) {
                 hiddenSum += sv;
@@ -1326,6 +1389,7 @@ export function ClubQuickScoringModal({
     club,
     myJoinedClubs,
     scoringMethod,
+    newPerioHiddenHoles,
     seniorAgeThreshold,
   ];
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1619,6 +1683,8 @@ export function ClubQuickScoringModal({
         scoringMethod,
         foursomeSubMode,
         foursomeSeniorTieBreak,
+        newPerioMode,
+        newPerioHiddenHoles,
         divisionMode,
         seniorAgeThreshold,
         useBackcount,
@@ -1723,6 +1789,8 @@ export function ClubQuickScoringModal({
     );
     setFoursomeSubMode(rec.quickScoreSettings?.foursomeSubMode || 'STROKE');
     setFoursomeSeniorTieBreak(rec.quickScoreSettings?.foursomeSeniorTieBreak ?? true);
+    setNewPerioMode(rec.quickScoreSettings?.newPerioMode || 'AUTO');
+    setNewPerioHiddenHoles(rec.quickScoreSettings?.newPerioHiddenHoles || {});
     setDivisionMode(rec.quickScoreSettings?.divisionMode || 'ALL');
     if (typeof rec.quickScoreSettings?.seniorAgeThreshold === 'number') {
       setSeniorAgeThreshold(rec.quickScoreSettings.seniorAgeThreshold);
@@ -2528,6 +2596,8 @@ export function ClubQuickScoringModal({
         scoringMethod,
         foursomeSubMode,
         foursomeSeniorTieBreak,
+        newPerioMode,
+        newPerioHiddenHoles,
         divisionMode,
         seniorAgeThreshold,
         useBackcount,
@@ -3360,71 +3430,6 @@ export function ClubQuickScoringModal({
           {/* ================================================================= */}
           {step === 'RANKING' && (
             <div className="space-y-3.5">
-              {/* 📜 자동 연대기 등록 상태 바 & 즉시 삭제 */}
-              <div
-                data-testid="auto-chronicle-status-bar"
-                className="px-3 py-2 bg-emerald-100/90 border-2 border-emerald-400 rounded-2xl flex items-center justify-between gap-2 flex-wrap"
-              >
-                <div className="flex items-center gap-1.5 text-xs font-black text-emerald-950">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-                  <span>
-                    {isIndividual
-                      ? '나의 파크골프 연대기에 자동 등록됨'
-                      : isOpenTournament
-                      ? '시합 성적 보관함에 자동 저장됨'
-                      : '클럽 연대기에 자동 등록됨'}
-                    {autoSavedAt ? ` (${autoSavedAt})` : ''} · 탭하여 수정 시 실시간 반영
-                  </span>
-                </div>
-                {!confirmDeleteChronicle ? (
-                  <button
-                    type="button"
-                    data-testid="btn-delete-active-chronicle"
-                    onClick={() => setConfirmDeleteChronicle(true)}
-                    className="px-2.5 py-1 bg-white hover:bg-rose-50 text-rose-600 border border-rose-300 rounded-lg text-[11px] font-black flex items-center gap-1 cursor-pointer shrink-0"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                    <span>{isOpenTournament ? '기록 삭제' : '연대기 삭제'}</span>
-                  </button>
-                ) : (
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      data-testid="btn-confirm-delete-active-chronicle"
-                      onClick={() => {
-                        if (!activeChronicleId) return;
-                        isDeletedRef.current = true;
-                        if (isIndividual) {
-                          ParkOnStorage.deleteCompletedRound(activeChronicleId);
-                          window.dispatchEvent(new Event('storage'));
-                          onShowToast?.('🗑️ 해당 라운드가 나의 연대기에서 삭제되었습니다.');
-                        } else if (isOpenTournament && !club) {
-                          deleteOpenTournamentRecordAsync(activeChronicleId)
-                            .then((updated) => setOpenTournamentHistory(updated))
-                            .catch(() => {});
-                          onShowToast?.('🗑️ 정리한 시합 성적 기록이 삭제되었습니다.');
-                        } else if (club) {
-                          const updated = ClubStorage.deleteClubChronicle(club.id, activeChronicleId);
-                          if (updated && onClubUpdated) onClubUpdated(updated);
-                          onShowToast?.('🗑️ 해당 시합 기록이 클럽 연대기에서 삭제되었습니다.');
-                        }
-                        onClose();
-                      }}
-                      className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[11px] font-black cursor-pointer"
-                    >
-                      삭제 확정
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteChronicle(false)}
-                      className="px-2 py-1 bg-stone-200 text-stone-700 rounded-lg text-[11px] font-bold cursor-pointer"
-                    >
-                      취소
-                    </button>
-                  </div>
-                )}
-              </div>
-
               {/* 📋 [대표님 지시] 개인 = 공식 스코어보드 그대로 / 클럽 = 조별 공식 스코어보드 + 전체 순위표 듀얼 뷰 */}
               {!isIndividual && (
                 <div className="grid grid-cols-2 gap-1.5">
@@ -3950,6 +3955,33 @@ export function ClubQuickScoringModal({
                     <span>✓ 나의 파크골프 연대기 등록 완료 (닫기)</span>
                   </button>
                 )}
+              </div>
+
+              {/* 📜 자동 저장 상태 & 기록 삭제 바 (제일 아래 배치 · 클릭 시 재확인 팝업) */}
+              <div
+                data-testid="auto-chronicle-status-bar"
+                className="px-3 py-2.5 bg-emerald-50/90 border border-emerald-300 rounded-2xl flex items-center justify-between gap-2 flex-wrap"
+              >
+                <div className="flex items-center gap-1.5 text-[11px] font-black text-emerald-950">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>
+                    {isIndividual
+                      ? '나의 파크골프 연대기에 자동 등록됨'
+                      : isOpenTournament
+                      ? '시합 성적 보관함에 자동 저장됨'
+                      : '클럽 연대기에 자동 등록됨'}
+                    {autoSavedAt ? ` (${autoSavedAt})` : ''} · 수정 시 실시간 반영
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="btn-delete-active-chronicle"
+                  onClick={() => setConfirmDeleteChronicle(true)}
+                  className="px-3 py-1.5 bg-white hover:bg-rose-50 text-rose-600 border border-rose-300 rounded-xl text-[11px] font-black flex items-center gap-1 cursor-pointer shrink-0 shadow-2xs transition active:scale-95"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{isOpenTournament ? '기록 삭제' : '연대기 삭제'}</span>
+                </button>
               </div>
             </div>
           )}
@@ -5322,6 +5354,72 @@ export function ClubQuickScoringModal({
         </div>
       )}
 
+      {/* SUB-POPUP: 기록 영구 삭제 재확인 모달 */}
+      {confirmDeleteChronicle && (
+        <div
+          className="fixed inset-0 z-[10065] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setConfirmDeleteChronicle(false)}
+        >
+          <div
+            data-testid="delete-chronicle-confirm-popup"
+            className="bg-white w-full max-w-sm rounded-3xl overflow-hidden shadow-2xl border-2 border-rose-200 p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-base font-black text-stone-900">
+                  {isOpenTournament ? '시합 기록을 정말 삭제할까요?' : '연대기 기록을 정말 삭제할까요?'}
+                </h3>
+                <p className="text-xs text-stone-600 font-medium mt-1 leading-relaxed">
+                  &ldquo;{eventTitle || courseName}&rdquo; 기록이 보관함에서 영구 삭제되며, 삭제 후에는 되돌릴 수 없습니다.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                data-testid="btn-cancel-delete-chronicle"
+                onClick={() => setConfirmDeleteChronicle(false)}
+                className="py-2.5 px-3 bg-stone-100 hover:bg-stone-200 text-stone-800 font-black text-xs rounded-xl cursor-pointer transition"
+              >
+                취소 (유지하기)
+              </button>
+              <button
+                type="button"
+                data-testid="btn-confirm-delete-active-chronicle"
+                onClick={() => {
+                  if (!activeChronicleId) return;
+                  isDeletedRef.current = true;
+                  setConfirmDeleteChronicle(false);
+                  if (isIndividual) {
+                    ParkOnStorage.deleteCompletedRound(activeChronicleId);
+                    window.dispatchEvent(new Event('storage'));
+                    onShowToast?.('🗑️ 해당 라운드가 나의 연대기에서 삭제되었습니다.');
+                  } else if (isOpenTournament && !club) {
+                    deleteOpenTournamentRecordAsync(activeChronicleId)
+                      .then((updated) => setOpenTournamentHistory(updated))
+                      .catch(() => {});
+                    onShowToast?.('🗑️ 정리한 시합 성적 기록이 삭제되었습니다.');
+                  } else if (club) {
+                    const updated = ClubStorage.deleteClubChronicle(club.id, activeChronicleId);
+                    if (updated && onClubUpdated) onClubUpdated(updated);
+                    onShowToast?.('🗑️ 해당 시합 기록이 클럽 연대기에서 삭제되었습니다.');
+                  }
+                  onClose();
+                }}
+                className="py-2.5 px-3 bg-rose-600 hover:bg-rose-700 text-white font-black text-xs rounded-xl shadow-md cursor-pointer transition active:scale-95"
+              >
+                🗑️ 삭제 확정
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* SUB-POPUP: 등수 매기는 옵션 선택 (경기방식 · 남녀/시니어 · 게스트 · 백카운트 · 독식방지) */}
       {showRankingOptionsPopup && (
         <div
@@ -5417,6 +5515,141 @@ export function ClubQuickScoringModal({
                     </div>
                   </button>
                 </div>
+
+                {scoringMethod === 'NEW_PERIO' && (
+                  <div
+                    data-testid="new-perio-subpanel"
+                    className="p-3 rounded-xl bg-emerald-50/90 border border-emerald-200 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-black text-emerald-950">
+                        🎲 신페리오 세부 설정 (코스당 히든홀 6홀)
+                      </span>
+                      {newPerioMode === 'AUTO' && (
+                        <button
+                          type="button"
+                          data-testid="btn-reroll-newperio-holes"
+                          onClick={handleRerollNewPerioHoles}
+                          className="px-2 py-1 rounded-lg bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10.5px] font-black cursor-pointer transition active:scale-95"
+                        >
+                          🔄 재추첨
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        data-testid="opt-newperio-auto"
+                        onClick={() => setNewPerioMode('AUTO')}
+                        className={`p-2 rounded-lg border text-left cursor-pointer transition ${
+                          newPerioMode === 'AUTO'
+                            ? 'bg-amber-400 text-stone-950 border-amber-500 shadow-xs'
+                            : 'bg-white text-stone-700 border-stone-200'
+                        }`}
+                      >
+                        <div className="text-[11px] font-black">🎲 자동 추첨 (코스당 6홀)</div>
+                        <div
+                          className={`text-[9.5px] mt-0.5 ${
+                            newPerioMode === 'AUTO' ? 'text-stone-800 font-bold' : 'text-stone-500'
+                          }`}
+                        >
+                          파3×3 + 파4×2 + 파5×1 (파22)
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="opt-newperio-manual"
+                        onClick={() => setNewPerioMode('MANUAL')}
+                        className={`p-2 rounded-lg border text-left cursor-pointer transition ${
+                          newPerioMode === 'MANUAL'
+                            ? 'bg-amber-400 text-stone-950 border-amber-500 shadow-xs'
+                            : 'bg-white text-stone-700 border-stone-200'
+                        }`}
+                      >
+                        <div className="text-[11px] font-black">✋ 수동 선택 (본부 지정)</div>
+                        <div
+                          className={`text-[9.5px] mt-0.5 ${
+                            newPerioMode === 'MANUAL' ? 'text-stone-800 font-bold' : 'text-stone-500'
+                          }`}
+                        >
+                          코스별 1~9홀 직접 터치 지정
+                        </div>
+                      </button>
+                    </div>
+
+                    {/* 코스별 추첨/수동 히든홀 목록 & 실시간 파22 검증 배지 */}
+                    <div className="space-y-2">
+                      {selectedCourses.map((cCode, cIdx) => {
+                        const key = String(cCode || '').trim().toUpperCase();
+                        const pars = getCourseNineHolePars(key, cIdx);
+                        const chosen = Array.isArray(newPerioHiddenHoles[key]) ? newPerioHiddenHoles[key] : [];
+                        const check = validateNewPerioCourseHoles(chosen, pars);
+
+                        return (
+                          <div
+                            key={key}
+                            data-testid={`newperio-course-box-${key}`}
+                            className="p-2 rounded-xl bg-white border border-emerald-200 space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-black text-stone-800">
+                                ⛳ {key}코스 히든홀
+                              </span>
+                              <span
+                                data-testid={`newperio-badge-${key}`}
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-black border ${
+                                  check.isValid
+                                    ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                    : 'bg-amber-100 text-amber-900 border-amber-300'
+                                }`}
+                              >
+                                {check.label}
+                              </span>
+                            </div>
+
+                            {newPerioMode === 'AUTO' ? (
+                              <div
+                                data-testid={`newperio-auto-list-${key}`}
+                                className="flex flex-wrap gap-1"
+                              >
+                                {chosen.map((h) => (
+                                  <span
+                                    key={h}
+                                    className="px-2 py-0.5 rounded-md bg-emerald-800 text-white text-[10px] font-black"
+                                  >
+                                    {h}홀(P{pars[h] || 4})
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="grid grid-cols-5 sm:grid-cols-9 gap-1">
+                                {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((h) => {
+                                  const selected = chosen.includes(h);
+                                  return (
+                                    <button
+                                      key={h}
+                                      type="button"
+                                      data-testid={`newperio-manual-hole-${key}-${h}`}
+                                      onClick={() => handleToggleManualNewPerioHole(key, h)}
+                                      className={`py-1 px-1 rounded-lg text-[10px] font-black border cursor-pointer transition ${
+                                        selected
+                                          ? 'bg-emerald-800 text-white border-emerald-900 shadow-2xs'
+                                          : 'bg-stone-50 text-stone-600 border-stone-200 hover:border-emerald-300'
+                                      }`}
+                                    >
+                                      {h}H(P{pars[h] || 4})
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {scoringMethod === 'FOURSOME' && (
                   <div
