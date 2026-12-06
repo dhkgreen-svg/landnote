@@ -166,14 +166,9 @@ export function getCourseMismatchStatus(
     };
   }
 
-  // 총타수만 불일치하고 코스별 소계가 전혀 없을 때: 의심 홀이 속한 1개 9홀 코스만 노란색 표기
-  const suspiciousHole = findPlayerSuspiciousHole(p, safeCourses, course, holePars);
-  const suspiciousCourseIdx = Math.min(
-    safeCourses.length - 1,
-    Math.max(0, Math.floor((suspiciousHole - 1) / 9))
-  );
+  // 총타수만 불일치하고 코스별 종이 소계 데이터가 전혀 없을 때는 추측으로 잘못된 코스를 놓치지 않도록 전체 코스 노란색 표기
   return {
-    isBad: courseIdx === suspiciousCourseIdx,
+    isBad: true,
     holeSum,
     paperSub: 0,
     hasCourseSpecificSub: false,
