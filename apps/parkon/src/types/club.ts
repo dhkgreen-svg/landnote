@@ -82,7 +82,7 @@ export interface ClubEventRoom {
   entryFee?: number;   // [NEW] 1인 참가비 (예: 10000원, 0이면 무료)
   bankAccount?: string; // [NEW] 총무 입금 계좌 안내 (예: '농협 352-1234-5678-93 홍길동')
   startMode?: 'SEQUENTIAL' | 'SHOTGUN'; // [NEW] 'SEQUENTIAL' (1번홀 순차 출발) | 'SHOTGUN' (전 홀 동시 분산 출발)
-  gameMode?: 'STROKE' | 'NEW_PERIO' | 'SCRAMBLE' | 'STABLEFORD' | 'CASUAL'; // [NEW] 경기 방식
+  gameMode?: 'STROKE' | 'NEW_PERIO' | 'FOURSOME' | 'SCRAMBLE' | 'STABLEFORD' | 'CASUAL'; // [NEW] 경기 방식
   gameModeTitle?: string; // [NEW] 경기 방식 표기명 (예: '신페리오 방식 (핸디캡 적용)')
   gameRuleNotes?: string; // [NEW] 대회 요강 및 로컬 룰 공시 (예: 'OB 시 2벌타 특설티, 컨시드 1클럽 샤프트')
   nearPinHole?: number; // [NEW] 니어핀 지정 홀 번호 (선택)
@@ -211,7 +211,9 @@ export interface ClubChronicleTournament {
   magazineStory?: string; // [NEW] 매거진 리포트용 행사 후기·스케치 본문
   quickScoreGroups?: any[]; // [NEW] 독립 채점 조별 원본 스냅샷 (연대기 재수정·보완용)
   quickScoreSettings?: {
-    scoringMethod?: 'STROKE' | 'NEW_PERIO';
+    scoringMethod?: 'STROKE' | 'NEW_PERIO' | 'FOURSOME';
+    foursomeSubMode?: 'STROKE' | 'MATCH';
+    foursomeSeniorTieBreak?: boolean;
     divisionMode?: 'ALL' | 'GENDER' | 'SENIOR' | 'GENDER_SENIOR';
     seniorAgeThreshold?: number;
     useBackcount?: boolean;

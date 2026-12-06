@@ -1102,7 +1102,7 @@ export const ClubStorage = {
     regionScope?: string;
     entryFee?: number;
     bankAccount?: string;
-    gameMode?: 'STROKE' | 'NEW_PERIO' | 'SCRAMBLE' | 'STABLEFORD' | 'CASUAL';
+    gameMode?: 'STROKE' | 'NEW_PERIO' | 'FOURSOME' | 'SCRAMBLE' | 'STABLEFORD' | 'CASUAL';
     gameModeTitle?: string;
     gameRuleNotes?: string;
     nearPinHole?: number;
@@ -1383,8 +1383,17 @@ export const ClubStorage = {
   },
 
   // 9-1. 경기 방식 메타데이터 안내 (90% 이상 표준인 '정통 스트로크'가 무조건 기본값, 신페리오 등은 총무 선택 옵션)
-  getGameModeInfo(mode?: 'STROKE' | 'NEW_PERIO' | 'SCRAMBLE' | 'STABLEFORD' | 'CASUAL') {
+  getGameModeInfo(mode?: 'STROKE' | 'NEW_PERIO' | 'FOURSOME' | 'SCRAMBLE' | 'STABLEFORD' | 'CASUAL') {
     switch (mode) {
+      case 'FOURSOME':
+        return {
+          key: 'FOURSOME',
+          title: '포섬 팀전 (총타수 · 홀매치)',
+          badge: '👥 포섬 팀전(옵션)',
+          shortDesc: '2인 1팀 공 1개 교대 플레이 · 총타수 기준 또는 홀매치 승점 기준',
+          ruleDetail:
+            '2명이 1팀이 되어 한 개의 공을 번갈아 치는 포섬 경기 방식입니다. 팀별 총타수 최저타순 또는 같은 조 맞상대 팀과의 홀매치(승3·무1·패0) 승점제로 순위를 결정합니다.',
+        };
       case 'NEW_PERIO':
         return {
           key: 'NEW_PERIO',

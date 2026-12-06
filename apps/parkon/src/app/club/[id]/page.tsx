@@ -240,7 +240,7 @@ function ClubRoomDetailContent() {
 
   // ⚙️ 경기 방식 & 시상 룰 맞춤 마법사 모달 상태
   const [showAwardConfigModal, setShowAwardConfigModal] = useState<boolean>(false);
-  const [cfgGameMode, setCfgGameMode] = useState<'STROKE' | 'NEW_PERIO' | 'SCRAMBLE' | 'STABLEFORD' | 'CASUAL'>('STROKE');
+  const [cfgGameMode, setCfgGameMode] = useState<'STROKE' | 'NEW_PERIO' | 'FOURSOME' | 'SCRAMBLE' | 'STABLEFORD' | 'CASUAL'>('STROKE');
   const [cfgRuleNotes, setCfgRuleNotes] = useState<string>('');
   const [cfgWinnerGraceMonths, setCfgWinnerGraceMonths] = useState<number>(0);
   const [cfgLastWinnerNames, setCfgLastWinnerNames] = useState<string>('');
@@ -6269,6 +6269,7 @@ ${origin}/club/${room.id}`;
                   {[
                     { mode: 'STROKE', title: isJapanese ? '🏆 正統ストローク (90%基本)' : '🏆 정통 스트로크 (90% 기본)', desc: isJapanese ? '実打数(グロス)最少打数順' : '정상 타수 최저타순 (기본 표준)' },
                     { mode: 'NEW_PERIO', title: isJapanese ? '🎯 新ペリア方式 (オプション)' : '🎯 신페리오 방식 (선택 옵션)', desc: isJapanese ? '隠しホールHDCP適用' : '숨은 홀 핸디캡 차감 옵션' },
+                    { mode: 'FOURSOME', title: isJapanese ? '👥 フォーサムチーム戦 (オプション)' : '👥 포섬 팀전 (총타수 · 홀매치)', desc: isJapanese ? '2人1組チーム戦' : '2인 1팀 총타수·홀매치 순위' },
                     { mode: 'SCRAMBLE', title: isJapanese ? '🤝 スクランブル (オプション)' : '🤝 팀 스크램블 (선택 옵션)', desc: isJapanese ? '4人1組ベストボール' : '4인 1조 베스트볼 옵션' },
                     { mode: 'STABLEFORD', title: isJapanese ? '🎖️ ステーブルフォード (オプション)' : '🎖️ 스테이블포드 (선택 옵션)', desc: isJapanese ? 'ホール別勝点換算' : '홀별 타수 승점제 옵션' },
                     { mode: 'CASUAL', title: isJapanese ? '⛳ 親善エンジョイ (オプション)' : '⛳ 친선 명랑 라운드 (선택 옵션)', desc: isJapanese ? '順位プレッシャーなし' : '순위 부담 없는 화합 모임' },

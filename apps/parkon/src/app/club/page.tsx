@@ -317,7 +317,7 @@ export default function ClubGatheringHomePage() {
   const [selectedLetters, setSelectedLetters] = useState<string[]>(['A', 'B']);
   const [entryFee, setEntryFee] = useState<number>(10000); // 1인 참가비 (기본 10,000원)
   const [bankAccount, setBankAccount] = useState('농협 352-1234-5678 김대희(총무)'); // 입금 계좌 안내
-  const [gameMode, setGameMode] = useState<'STROKE' | 'NEW_PERIO' | 'SCRAMBLE' | 'STABLEFORD' | 'CASUAL'>('STROKE');
+  const [gameMode, setGameMode] = useState<'STROKE' | 'NEW_PERIO' | 'FOURSOME' | 'SCRAMBLE' | 'STABLEFORD' | 'CASUAL'>('STROKE');
   const [gameRuleNotes, setGameRuleNotes] = useState('정통 스트로크(18홀 최저타순), 동타 시 백카운트(후반 9홀 합산) 우선, 컨시드 1클럽 샤프트 이내, OB 2벌타');
 
   // 모임 방 수정 및 삭제 상태
@@ -328,7 +328,7 @@ export default function ClubGatheringHomePage() {
   const [editStatus, setEditStatus] = useState<'RECRUITING' | 'GROUPED' | 'PLAYING' | 'FINISHED'>('PLAYING');
   const [editEntryFee, setEditEntryFee] = useState<number>(10000);
   const [editBankAccount, setEditBankAccount] = useState('');
-  const [editGameMode, setEditGameMode] = useState<'STROKE' | 'NEW_PERIO' | 'SCRAMBLE' | 'STABLEFORD' | 'CASUAL'>('STROKE');
+  const [editGameMode, setEditGameMode] = useState<'STROKE' | 'NEW_PERIO' | 'FOURSOME' | 'SCRAMBLE' | 'STABLEFORD' | 'CASUAL'>('STROKE');
   const [editGameRuleNotes, setEditGameRuleNotes] = useState('');
   const [roomToDelete, setRoomToDelete] = useState<ClubEventRoom | null>(null);
 
@@ -8334,6 +8334,7 @@ ${shareUrl}`;
 
                   {[
                     { mode: 'NEW_PERIO' as const, label: '🎯 신페리오 (옵션)', sub: '숨은 홀 핸디캡 차감' },
+                    { mode: 'FOURSOME' as const, label: '👥 포섬 팀전 (옵션)', sub: '2인 1팀 총타수·홀매치' },
                     { mode: 'SCRAMBLE' as const, label: '🤝 팀 스크램블 (옵션)', sub: '단체 베스트볼 합산' },
                     { mode: 'STABLEFORD' as const, label: '🎖️ 스테이블포드 (옵션)', sub: '홀별 타수 승점제' },
                     { mode: 'CASUAL' as const, label: '⛳ 친선 명랑 (옵션)', sub: '순위 무관 화합 라운드' },
@@ -9283,7 +9284,7 @@ ${shareUrl}`;
                 {isJapanese ? '大会の趣旨に合った競技方式を選択してください。ルーム開設後も変更可能です。' : '대회 성격에 맞는 경기 방식을 선택하세요. 방 개설 후에도 변경 가능합니다.'}
               </p>
 
-              {(['STROKE', 'NEW_PERIO', 'SCRAMBLE', 'CASUAL', 'STABLEFORD'] as const).map((mode) => {
+              {(['STROKE', 'NEW_PERIO', 'FOURSOME', 'SCRAMBLE', 'CASUAL', 'STABLEFORD'] as const).map((mode) => {
                 const info = ClubStorage.getGameModeInfo(mode);
                 const isSelected = gameMode === mode;
                 return (
@@ -9296,6 +9297,8 @@ ${shareUrl}`;
                         setGameRuleNotes(isJapanese ? '正統ストローク(18ホール最少打数順)、同打時バックカウント(後半9ホール合算)優先、OKパット1クラブシャフト以内、OB2打罰' : '정통 스트로크(18홀 최저타순), 동타 시 백카운트(후반 9홀 합산) 우선, 컨시드 1클럽 샤프트 이내, OB 2벌타');
                       } else if (mode === 'NEW_PERIO') {
                         setGameRuleNotes(isJapanese ? '新ペリア方式(12個隠しホールハンディキャップ算出)、OKパット1クラブシャフト以内認定、OB時2打罰後特設ティー進行' : '신페리오 방식(12개 숨은 홀 핸디캡 산출), 컨시드 1클럽 샤프트 길이 이내 인정, OB 시 2벌타 후 특설티 진행');
+                      } else if (mode === 'FOURSOME') {
+                        setGameRuleNotes('포섬 팀전(2인 1팀 공 1개 교대 플레이), 총타수 최저타순 또는 같은 조 맞상대 팀 홀매치(승3·무1·패0) 순위 산정');
                       } else if (mode === 'SCRAMBLE') {
                         setGameRuleNotes(isJapanese ? 'チームスクランブル(ベストボール団体戦)、組員全員ティーショット後ベストボール位置から2打目進行' : '팀 스크램블(베스트볼 단체전), 조원 모두 티샷 후 최고 위치 볼에서 2번째 샷 진행');
                       } else if (mode === 'CASUAL') {

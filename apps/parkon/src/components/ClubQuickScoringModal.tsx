@@ -55,13 +55,25 @@ import {
   TieComparisonCandidate,
   TournamentTieRuleAccordion,
 } from '@/components/BackCountRuleAndModals';
+import {
+  ClubMatchStanding,
+  computeClubMatchStandings,
+  convertGroupPlayersToFoursomeTeams,
+  FoursomeRankedRow,
+  FoursomeTeamEntry,
+  rankFoursomeHoleMatch,
+  rankFoursomeStroke,
+} from '@/lib/foursomeEngine';
 
 export interface QuickScorePlayer {
   id: string;
   name: string;
+  partnerName?: string;
+  clubName?: string;
   gender: 'M' | 'F';
   isGuest: boolean;
   scores: Record<number, number>; // 1..(courses.length*9) projected hole scores for active target courses
+  concededHoles?: Record<number, boolean>; // 포섬 홀매치 기권/빈칸/X 처리 홀 기록
   courseTotals?: Record<string, number>; // projected subtotals for active target courses
   paperCourseTotals?: Record<string, number>; // projected WRITTEN subtotals read from paper per course
   allCourseScores?: Record<string, Record<number, number>>; // full raw scores per course code (e.g., F, G, A, B, C)
@@ -813,8 +825,10 @@ export function ClubQuickScoringModal({
   const [manualIsGuest, setManualIsGuest] = useState<boolean>(false);
   const [manualTotal, setManualTotal] = useState<string>('60');
 
-  // Ranking rules (100% Traditional Stroke Standard + KPGA 4-Stage TieRule + Ranking Options Popup)
-  const [scoringMethod, setScoringMethod] = useState<'STROKE' | 'NEW_PERIO'>('STROKE');
+  // Ranking rules (100% Traditional Stroke Standard + New Perio + Foursome + Ranking Options Popup)
+  const [scoringMethod, setScoringMethod] = useState<'STROKE' | 'NEW_PERIO' | 'FOURSOME'>('STROKE');
+  const [foursomeSubMode, setFoursomeSubMode] = useState<'STROKE' | 'MATCH'>('STROKE');
+  const [foursomeSeniorTieBreak, setFoursomeSeniorTieBreak] = useState<boolean>(true);
   const [divisionMode, setDivisionMode] = useState<'ALL' | 'GENDER' | 'SENIOR' | 'GENDER_SENIOR'>('ALL');
   const [seniorAgeThreshold, setSeniorAgeThreshold] = useState<number>(65);
   const [showRankingOptionsPopup, setShowRankingOptionsPopup] = useState<boolean>(false);
@@ -1013,6 +1027,8 @@ export function ClubQuickScoringModal({
         setTieRule({ ...DEFAULT_TIE_RULE });
         setPlayoffResolution(null);
         setScoringMethod('STROKE');
+        setFoursomeSubMode('STROKE');
+        setFoursomeSeniorTieBreak(true);
         setDivisionMode('ALL');
         setSeniorAgeThreshold(65);
         setShowRankingOptionsPopup(false);
@@ -1316,7 +1332,14 @@ export function ClubQuickScoringModal({
   const generalFemaleRankings = useMemo(() => computeRankings('F', false), rankingDeps);
 
   const rankingSections = useMemo(() => {
-    const modeTag = scoringMethod === 'NEW_PERIO' ? '신페리오' : '전통 스트로크';
+    const modeTag =
+      scoringMethod === 'NEW_PERIO'
+        ? '신페리오'
+        : scoringMethod === 'FOURSOME'
+        ? foursomeSubMode === 'MATCH'
+          ? '포섬(홀매치)'
+          : '포섬(총타수)'
+        : '전통 스트로크';
     if (divisionMode === 'GENDER') {
       return [
         { title: `👨 남자부 순위 (${maleRankings.length}명)`, rows: maleRankings },
@@ -1351,7 +1374,74 @@ export function ClubQuickScoringModal({
     seniorFemaleRankings,
     generalMaleRankings,
     generalFemaleRankings,
+    foursomeSubMode,
   ]);
+
+  // 포섬(팀전) 팀 목록 & 순위 & 클럽 대항전 종합 전광판
+  const foursomeTeams: FoursomeTeamEntry[] = useMemo(() => {
+    if (scoringMethod !== 'FOURSOME') return [];
+    const resolveMemberMeta = (p: QuickScorePlayer) => {
+      let resolvedBirth = p.birthDate;
+      let resolvedSenior = p.isSeniorOverride;
+      if (!resolvedBirth || resolvedSenior === undefined) {
+        const cleanName = p.name.trim();
+        const memberPool = [...(club?.members || []), ...myJoinedClubs.flatMap((c) => c.members || [])];
+        const found = memberPool.find((m) => m.name.trim() === cleanName);
+        if (found) {
+          if (!resolvedBirth && found.birthDate) resolvedBirth = found.birthDate;
+          if (resolvedSenior === undefined && found.isSeniorOverride !== undefined) {
+            resolvedSenior = found.isSeniorOverride;
+          }
+        }
+      }
+      return { resolvedBirth, resolvedSenior };
+    };
+
+    return groups.flatMap((g) => {
+      const gCourses = g.courses && g.courses.length > 0 ? g.courses : selectedCourses;
+      const gTotalHoles = gCourses.length * 9;
+      const gHolePars: Record<number, number> = {};
+      for (let h = 1; h <= gTotalHoles; h++) {
+        gHolePars[h] = getStandardHolePar(h, matchedCourseObj, gCourses);
+      }
+      const gPar = Object.values(gHolePars).reduce((s, v) => s + v, 0);
+      return convertGroupPlayersToFoursomeTeams({
+        groupId: g.groupId,
+        groupNumber: g.groupNumber,
+        players: g.players.map((p) => {
+          const { resolvedBirth, resolvedSenior } = resolveMemberMeta(p);
+          return {
+            ...p,
+            birthDate: resolvedBirth,
+            isSeniorOverride: resolvedSenior,
+          };
+        }),
+        totalHoles: gTotalHoles,
+        subMode: foursomeSubMode,
+        holePars: gHolePars,
+        coursePar: gPar,
+        imageUrl: g.imageUrl,
+      });
+    });
+  }, [scoringMethod, groups, selectedCourses, matchedCourseObj, foursomeSubMode, club, myJoinedClubs]);
+
+  const foursomeRankings: FoursomeRankedRow[] = useMemo(() => {
+    if (scoringMethod !== 'FOURSOME' || foursomeTeams.length === 0) return [];
+    const opts = {
+      selectedCourses,
+      totalHoles: totalHolesCount,
+      tieRule,
+      elderFirst: foursomeSeniorTieBreak,
+    };
+    return foursomeSubMode === 'MATCH'
+      ? rankFoursomeHoleMatch(foursomeTeams, opts)
+      : rankFoursomeStroke(foursomeTeams, opts);
+  }, [scoringMethod, foursomeTeams, selectedCourses, totalHolesCount, tieRule, foursomeSeniorTieBreak, foursomeSubMode]);
+
+  const clubMatchStandings: ClubMatchStanding[] = useMemo(() => {
+    if (scoringMethod !== 'FOURSOME') return [];
+    return computeClubMatchStandings(foursomeRankings);
+  }, [scoringMethod, foursomeRankings]);
 
   const unregisteredRegularPlayers = useMemo(() => {
     const seen = new Set<string>();
@@ -1487,7 +1577,12 @@ export function ClubQuickScoringModal({
       courseId: selectedCourseId || club?.homeCourseId || 'course_custom',
       courseName: courseName || club?.homeCourseName || '파크골프장',
       totalHoles: totalHolesCount,
-      gameMode: scoringMethod === 'NEW_PERIO' ? '신페리오' : '전통 스트로크',
+      gameMode:
+        scoringMethod === 'FOURSOME'
+          ? 'FOURSOME'
+          : scoringMethod === 'NEW_PERIO'
+          ? '신페리오'
+          : '전통 스트로크',
       totalParticipants: totalPlayersCount,
       winnerName: winner.player.name,
       winnerScore: winner.totalStrokes,
@@ -1506,6 +1601,8 @@ export function ClubQuickScoringModal({
       quickScoreGroups: groups,
       quickScoreSettings: {
         scoringMethod,
+        foursomeSubMode,
+        foursomeSeniorTieBreak,
         divisionMode,
         seniorAgeThreshold,
         useBackcount,
@@ -1600,7 +1697,16 @@ export function ClubQuickScoringModal({
         ? rec.quickScoreSettings.selectedCourses
         : facLetters.slice(0, Math.min(2, facLetters.length));
     setSelectedCourses(restoredCourses);
-    setScoringMethod(rec.quickScoreSettings?.scoringMethod || (rec.gameMode === '신페리오' ? 'NEW_PERIO' : 'STROKE'));
+    setScoringMethod(
+      rec.quickScoreSettings?.scoringMethod ||
+        (rec.gameMode === 'FOURSOME' || rec.gameMode?.includes('포섬')
+          ? 'FOURSOME'
+          : rec.gameMode === '신페리오'
+          ? 'NEW_PERIO'
+          : 'STROKE')
+    );
+    setFoursomeSubMode(rec.quickScoreSettings?.foursomeSubMode || 'STROKE');
+    setFoursomeSeniorTieBreak(rec.quickScoreSettings?.foursomeSeniorTieBreak ?? true);
     setDivisionMode(rec.quickScoreSettings?.divisionMode || 'ALL');
     if (typeof rec.quickScoreSettings?.seniorAgeThreshold === 'number') {
       setSeniorAgeThreshold(rec.quickScoreSettings.seniorAgeThreshold);
@@ -1648,7 +1754,12 @@ export function ClubQuickScoringModal({
       courseId: selectedCourseId || targetClub.homeCourseId || 'course_custom',
       courseName: courseName || targetClub.homeCourseName || '파크골프장',
       totalHoles: totalHolesCount,
-      gameMode: scoringMethod === 'NEW_PERIO' ? '신페리오' : '전통 스트로크',
+      gameMode:
+        scoringMethod === 'FOURSOME'
+          ? 'FOURSOME'
+          : scoringMethod === 'NEW_PERIO'
+          ? '신페리오'
+          : '전통 스트로크',
       totalParticipants: totalPlayersCount,
       winnerName: winner.player.name,
       winnerScore: winner.totalStrokes,
@@ -1811,13 +1922,26 @@ export function ClubQuickScoringModal({
                 });
               }
 
+              const rawConceded: Record<number, boolean> = {};
+              if (p.scores && typeof p.scores === 'object') {
+                Object.entries(p.scores).forEach(([hk, hv]) => {
+                  const hn = Number(hk);
+                  const s = String(hv ?? '').trim().toUpperCase();
+                  if (hn > 0 && (s === '-' || s === 'X' || s === '기권')) {
+                    rawConceded[hn] = true;
+                  }
+                });
+              }
+
               const rawPaperTotal = Number(p.reportedTotal) || Number(p.calculatedTotal) || 0;
               return {
                 id: `qp_${Date.now()}_${globalIdx}_${pi}`,
                 name: (p.name || '').trim() || `선수 ${pi + 1}`,
+                clubName: typeof p.clubName === 'string' && p.clubName.trim() ? p.clubName.trim() : undefined,
                 gender: p.gender === 'F' ? 'F' : 'M',
                 isGuest: false,
                 scores: p.scores || {},
+                concededHoles: Object.keys(rawConceded).length > 0 ? rawConceded : undefined,
                 courseTotals: Object.keys(allCTotals).length > 0 ? allCTotals : undefined,
                 paperCourseTotals:
                   Object.keys(allPaperCTotals).length > 0 ? allPaperCTotals : undefined,
@@ -2362,7 +2486,12 @@ export function ClubQuickScoringModal({
       courseId: club?.homeCourseId || 'course_custom',
       courseName: courseName || club?.homeCourseName || '파크골프장',
       totalHoles: totalHolesCount,
-      gameMode: scoringMethod === 'NEW_PERIO' ? '신페리오' : '전통 스트로크',
+      gameMode:
+        scoringMethod === 'FOURSOME'
+          ? 'FOURSOME'
+          : scoringMethod === 'NEW_PERIO'
+          ? '신페리오'
+          : '전통 스트로크',
       totalParticipants: totalPlayersCount,
       winnerName: winner.player.name,
       winnerScore: winner.totalStrokes,
@@ -2381,6 +2510,8 @@ export function ClubQuickScoringModal({
       quickScoreGroups: groups,
       quickScoreSettings: {
         scoringMethod,
+        foursomeSubMode,
+        foursomeSeniorTieBreak,
         divisionMode,
         seniorAgeThreshold,
         useBackcount,
@@ -3306,7 +3437,9 @@ export function ClubQuickScoringModal({
                         : 'bg-white text-stone-700 border-stone-200'
                     }`}
                   >
-                    {scoringMethod === 'NEW_PERIO'
+                    {scoringMethod === 'FOURSOME'
+                      ? `🏆 포섬(${foursomeSubMode === 'MATCH' ? '홀매치' : '총타수'}) 순위 (${foursomeRankings.length}팀)`
+                      : scoringMethod === 'NEW_PERIO'
                       ? `🏆 전체 신페리오 순위 (${allRankings.length}명)`
                       : `🏆 전체 순위 보기 (${allRankings.length}명)`}
                   </button>
@@ -3353,7 +3486,166 @@ export function ClubQuickScoringModal({
                 </div>
               )}
 
-              {!isIndividual && rankingSubView === 'OVERALL' && (
+              {!isIndividual && rankingSubView === 'OVERALL' && scoringMethod === 'FOURSOME' && (
+                <div className="space-y-3">
+                  {/* 클럽 대항전 종합 승점 합산 전광판 (홀매치 기준 & 소속 클럽명 지정 시 자동 노출) */}
+                  {foursomeSubMode === 'MATCH' && clubMatchStandings.length > 0 && (
+                    <div
+                      data-testid="club-match-standings-board"
+                      className="rounded-2xl border-2 border-indigo-300 bg-gradient-to-br from-indigo-950 via-indigo-900 to-slate-900 text-white p-3.5 shadow-md space-y-2"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-black text-amber-300">
+                          🏟️ 클럽 대항전 종합 승점 합산 전광판
+                        </span>
+                        <span className="text-[10px] font-bold text-indigo-200">
+                          {clubMatchStandings.map((c) => c.clubName).join(' vs ')}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {clubMatchStandings.map((cs, cIdx) => (
+                          <div
+                            key={cs.clubName}
+                            className={`p-2.5 rounded-xl border flex items-center justify-between ${
+                              cIdx === 0
+                                ? 'bg-amber-400/15 border-amber-400/70'
+                                : 'bg-white/10 border-white/15'
+                            }`}
+                          >
+                            <div>
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs font-black text-amber-300">{cIdx + 1}위</span>
+                                <span className="text-sm font-black text-white">{cs.clubName}</span>
+                              </div>
+                              <div className="text-[10px] text-indigo-200 font-bold mt-0.5">
+                                {cs.teamCount}팀 · {cs.wins}승 {cs.draws}무 {cs.losses}패 · 득실 {cs.netUpSum >= 0 ? `+${cs.netUpSum}` : cs.netUpSum}UP
+                              </div>
+                            </div>
+                            <div className="text-right">
+                              <div className="text-base font-black text-amber-300">{cs.totalPoints}점</div>
+                              <div className="text-[10px] text-indigo-200 font-bold">합계 {cs.totalStrokes}타</div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 포섬(총타수 / 홀매치) 팀 순위표 */}
+                  <div
+                    data-testid="foursome-ranking-table"
+                    className="border-2 border-indigo-200 rounded-2xl overflow-hidden bg-white"
+                  >
+                    <div className="px-3.5 py-2 bg-indigo-950 text-white text-xs font-black flex items-center justify-between gap-2">
+                      <span>
+                        👥 포섬 {foursomeSubMode === 'MATCH' ? '홀매치 승점' : '총타수'} 순위 ({foursomeRankings.length}팀)
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="btn-open-ranking-options"
+                        onClick={() => setShowRankingOptionsPopup(true)}
+                        className="px-2 py-0.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-stone-950 text-[10px] font-black cursor-pointer transition shrink-0"
+                      >
+                        ⚙️ 등수 옵션
+                      </button>
+                    </div>
+                    <div className="divide-y divide-stone-100">
+                      {foursomeRankings.length === 0 ? (
+                        <div className="p-4 text-center text-xs font-bold text-stone-500">
+                          입력된 포섬 팀 기록이 없습니다. 스코어카드 사진을 등록하거나 선수를 입력해 주세요.
+                        </div>
+                      ) : (
+                        foursomeRankings.map((row) => (
+                          <div
+                            key={row.teamId}
+                            data-testid={`foursome-row-${row.teamName}`}
+                            className={`px-3 py-2.5 flex items-center justify-between gap-2 ${
+                              row.officialRank === 1 ? 'bg-amber-50/80' : 'bg-white'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`px-2 py-1 rounded-lg text-xs font-black shrink-0 ${
+                                  row.officialRank === 1
+                                    ? 'bg-amber-400 text-stone-950'
+                                    : row.officialRank === 2
+                                    ? 'bg-slate-200 text-slate-900'
+                                    : row.officialRank === 3
+                                    ? 'bg-orange-200 text-orange-950'
+                                    : 'bg-stone-100 text-stone-700'
+                                }`}
+                              >
+                                {row.displayRankLabel}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1 flex-wrap">
+                                  <span className="font-black text-sm text-stone-900 truncate">{row.teamName}</span>
+                                  {row.clubName && (
+                                    <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 border border-indigo-200">
+                                      {row.clubName}
+                                    </span>
+                                  )}
+                                  {foursomeSubMode === 'MATCH' && row.matchResultBadge && (
+                                    <span
+                                      className={`text-[10px] font-black px-1.5 py-0.5 rounded border ${
+                                        (row.matchPoints ?? 0) === 3
+                                          ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                          : (row.matchPoints ?? 0) === 1
+                                          ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                          : 'bg-rose-100 text-rose-900 border-rose-300'
+                                      }`}
+                                    >
+                                      {row.matchResultBadge} · 승점 {row.matchPoints}점
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-stone-500 font-bold">
+                                  {row.groupNumber}
+                                  {row.opponentTeamName ? ` vs ${row.opponentTeamName}` : ''}
+                                  {` · 후반 ${row.backCourseScore}타`}
+                                  {row.combinedAge !== null ? ` · 합산 ${row.combinedAge}세` : ''}
+                                  {row.tieBreakReason ? ` · ${row.tieBreakReason}` : ''}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <div className="text-right">
+                                <div className="font-black text-base text-emerald-900 leading-tight">
+                                  {row.totalStrokes}타
+                                </div>
+                                <div className="text-[10px] font-bold text-stone-500">
+                                  {foursomeSubMode === 'MATCH'
+                                    ? `${row.wonHoles ?? 0}승 ${row.halvedHoles ?? 0}무 ${row.lostHoles ?? 0}패`
+                                    : `(${row.parDiff > 0 ? `+${row.parDiff}` : row.parDiff === 0 ? 'E' : row.parDiff})`}
+                                </div>
+                              </div>
+                              {row.players[0] && (
+                                <button
+                                  type="button"
+                                  data-testid={`btn-post-edit-${row.players[0].name}`}
+                                  onClick={() =>
+                                    setEditingPlayerCtx({
+                                      groupId: row.groupId,
+                                      playerId: row.players[0].id,
+                                      activeHole: 1,
+                                    })
+                                  }
+                                  className="px-2 py-1.5 bg-stone-100 hover:bg-emerald-100 text-stone-700 hover:text-emerald-900 border border-stone-300 rounded-lg text-[11px] font-black cursor-pointer"
+                                >
+                                  ✏️ 수정
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {!isIndividual && rankingSubView === 'OVERALL' && scoringMethod !== 'FOURSOME' && (
                 <>
               {/* 🏆 1위 동타 발생 시 안내 배너 & [1위 연장전 결과 입력] */}
               {divisionMode === 'ALL' &&
@@ -3811,6 +4103,27 @@ export function ClubQuickScoringModal({
                   className="w-32 px-2 py-1 bg-white border border-stone-300 rounded-lg text-xs font-bold text-stone-900 text-right"
                 />
               </div>
+
+              {scoringMethod === 'FOURSOME' && (
+                <div className="flex items-center justify-between gap-2 bg-indigo-50 border border-indigo-200 rounded-xl px-3 py-2">
+                  <span className="text-[11px] font-black text-indigo-950 shrink-0">
+                    🏟️ 소속 클럽명 (포섬 대항전)
+                  </span>
+                  <input
+                    type="text"
+                    data-testid="input-editor-player-clubname"
+                    value={editingPlayerData.player.clubName || ''}
+                    onChange={(e) =>
+                      updatePlayer(editingPlayerData.group.groupId, editingPlayerData.player.id, (p) => ({
+                        ...p,
+                        clubName: e.target.value,
+                      }))
+                    }
+                    placeholder="예: A클럽"
+                    className="w-32 px-2 py-1 bg-white border border-indigo-300 rounded-lg text-xs font-bold text-stone-900 text-right"
+                  />
+                </div>
+              )}
 
               {/* 상단: 홀별 합계 vs 기준 총타수(종이 카드) 실시간 비교 관리 */}
               {(() => {
@@ -5027,48 +5340,130 @@ export function ClubQuickScoringModal({
             {/* Body */}
             <div className="p-4 overflow-y-auto space-y-4">
               {/* 1. 경기 방식 */}
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 <div className="text-xs font-black text-stone-800">1. 경기 방식 선택</div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-3 gap-1.5">
                   <button
                     type="button"
                     data-testid="opt-scoring-stroke"
                     onClick={() => setScoringMethod('STROKE')}
-                    className={`p-2.5 rounded-xl border-2 text-left cursor-pointer transition ${
+                    className={`p-2 rounded-xl border-2 text-left cursor-pointer transition ${
                       scoringMethod === 'STROKE'
                         ? 'bg-emerald-800 text-white border-emerald-800 shadow-sm'
                         : 'bg-white text-stone-700 border-stone-200 hover:border-emerald-300'
                     }`}
                   >
-                    <div className="text-xs font-black">⛳ 전통 스트로크 (기본)</div>
+                    <div className="text-[11px] font-black">⛳ 스트로크</div>
                     <div
-                      className={`text-[10px] mt-0.5 ${
+                      className={`text-[9.5px] mt-0.5 leading-tight ${
                         scoringMethod === 'STROKE' ? 'text-emerald-100' : 'text-stone-500'
                       }`}
                     >
-                      실제 타수 합계 · 저타수 우선
+                      기본 · 저타수순
                     </div>
                   </button>
                   <button
                     type="button"
                     data-testid="opt-scoring-newperio"
                     onClick={() => setScoringMethod('NEW_PERIO')}
-                    className={`p-2.5 rounded-xl border-2 text-left cursor-pointer transition ${
+                    className={`p-2 rounded-xl border-2 text-left cursor-pointer transition ${
                       scoringMethod === 'NEW_PERIO'
                         ? 'bg-emerald-800 text-white border-emerald-800 shadow-sm'
                         : 'bg-white text-stone-700 border-stone-200 hover:border-emerald-300'
                     }`}
                   >
-                    <div className="text-xs font-black">🎲 신페리오 (보조)</div>
+                    <div className="text-[11px] font-black">🎲 신페리오</div>
                     <div
-                      className={`text-[10px] mt-0.5 ${
+                      className={`text-[9.5px] mt-0.5 leading-tight ${
                         scoringMethod === 'NEW_PERIO' ? 'text-emerald-100' : 'text-stone-500'
                       }`}
                     >
-                      숨겨진 홀 핸디캡 네트스코어
+                      핸디캡 네트점수
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="opt-scoring-foursome"
+                    onClick={() => setScoringMethod('FOURSOME')}
+                    className={`p-2 rounded-xl border-2 text-left cursor-pointer transition ${
+                      scoringMethod === 'FOURSOME'
+                        ? 'bg-indigo-700 text-white border-indigo-800 shadow-sm'
+                        : 'bg-white text-stone-700 border-stone-200 hover:border-indigo-300'
+                    }`}
+                  >
+                    <div className="text-[11px] font-black">👥 포섬(팀전)</div>
+                    <div
+                      className={`text-[9.5px] mt-0.5 leading-tight ${
+                        scoringMethod === 'FOURSOME' ? 'text-indigo-100' : 'text-stone-500'
+                      }`}
+                    >
+                      2인1팀 · 총타/매치
                     </div>
                   </button>
                 </div>
+
+                {scoringMethod === 'FOURSOME' && (
+                  <div
+                    data-testid="foursome-submode-panel"
+                    className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 space-y-2"
+                  >
+                    <div className="text-[11px] font-black text-indigo-950">포섬 세부 채점 기준</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        data-testid="opt-foursome-stroke"
+                        onClick={() => setFoursomeSubMode('STROKE')}
+                        className={`p-2 rounded-lg border text-left cursor-pointer transition ${
+                          foursomeSubMode === 'STROKE'
+                            ? 'bg-indigo-700 text-white border-indigo-800 shadow-xs'
+                            : 'bg-white text-stone-700 border-stone-200'
+                        }`}
+                      >
+                        <div className="text-[11px] font-black">① 총타수 기준 (기본)</div>
+                        <div
+                          className={`text-[9.5px] mt-0.5 ${
+                            foursomeSubMode === 'STROKE' ? 'text-indigo-100' : 'text-stone-500'
+                          }`}
+                        >
+                          팀 홀 타수 합산 최저타순
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="opt-foursome-match"
+                        onClick={() => setFoursomeSubMode('MATCH')}
+                        className={`p-2 rounded-lg border text-left cursor-pointer transition ${
+                          foursomeSubMode === 'MATCH'
+                            ? 'bg-indigo-700 text-white border-indigo-800 shadow-xs'
+                            : 'bg-white text-stone-700 border-stone-200'
+                        }`}
+                      >
+                        <div className="text-[11px] font-black">② 홀매치 기준</div>
+                        <div
+                          className={`text-[9.5px] mt-0.5 ${
+                            foursomeSubMode === 'MATCH' ? 'text-indigo-100' : 'text-stone-500'
+                          }`}
+                        >
+                          같은 조 맞대결 승점(3·1·0)
+                        </div>
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="opt-foursome-elder-toggle"
+                      onClick={() => setFoursomeSeniorTieBreak((v) => !v)}
+                      className={`w-full px-2.5 py-1.5 rounded-lg text-[11px] font-black border text-left cursor-pointer transition ${
+                        foursomeSeniorTieBreak
+                          ? 'bg-amber-100 text-amber-950 border-amber-300'
+                          : 'bg-white text-stone-600 border-stone-200'
+                      }`}
+                    >
+                      {foursomeSeniorTieBreak
+                        ? '✓ 동타·동점 시 팀 합산 연장자 우선 적용 (기본 ON)'
+                        : '동타·동점 시 공동 순위 처리 (연장자 우선 OFF)'}
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* 2. 부문 구분 (통합 / 남녀 / 시니어 / 남녀+시니어) */}
