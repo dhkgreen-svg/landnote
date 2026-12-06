@@ -13,6 +13,7 @@ export interface ScoreboardPlayerInput {
   scores: Record<number, number>;
   courseTotals?: Record<string, number>;
   paperCourseTotals?: Record<string, number>;
+  allPaperCourseTotals?: Record<string, number>;
   reportedTotal: number;
   useDirectTotal?: boolean;
 }
@@ -101,7 +102,7 @@ export function checkScoreboardPlayerMismatch(
     const startH = cIdx * 9 + 1;
     let hSum = 0;
     for (let i = 0; i < 9; i++) hSum += Number(p.scores?.[startH + i]) || 0;
-    const paperSub = Number(p.paperCourseTotals?.[cLetter]) || 0;
+    const paperSub = Number(p.paperCourseTotals?.[cLetter] || p.allPaperCourseTotals?.[cLetter]) || 0;
     if (paperSub > 0 && hSum > 0 && hSum !== paperSub) {
       courseDiffs.push({ course: cLetter, holeSum: hSum, paperSub, diff: hSum - paperSub });
     }
@@ -111,6 +112,72 @@ export function checkScoreboardPlayerMismatch(
   const totalDiff = expectedTotal > 0 ? calcTotal - expectedTotal : 0;
   const hasMismatch = totalDiff !== 0 || courseDiffs.length > 0;
   return { hasMismatch, calcTotal, expectedTotal, totalDiff, courseDiffs };
+}
+
+/**
+ * 특정 9홀 코스(A/B/C/D 중 1개)만 불일치인지 정확히 판별합니다.
+ * - 코스별 종이 소계가 있으면 해당 코스 소계 vs 9홀 합계 비교
+ * - 일부 코스만 소계가 있으면 나머지 코스 기대 소계를 역산해 불일치 코스만 특정
+ * - 총합계만 있고 코스별 소계가 전혀 없을 때는 가장 의심스러운 1개 9홀 코스만 노란색으로 표시 (두 코스 동시 노란색 방지)
+ */
+export function getCourseMismatchStatus(
+  p: ScoreboardPlayerInput,
+  courseLetter: string,
+  courseIdx: number,
+  courses: string[],
+  course?: Course | null,
+  holePars?: Record<number, number>
+): { isBad: boolean; holeSum: number; paperSub: number; hasCourseSpecificSub: boolean } {
+  const safeCourses = courses && courses.length > 0 ? courses : ['A', 'B'];
+  const startH = courseIdx * 9 + 1;
+  let holeSum = 0;
+  for (let i = 0; i < 9; i++) holeSum += Number(p.scores?.[startH + i]) || 0;
+  const paperSub = Number(p.paperCourseTotals?.[courseLetter] || p.allPaperCourseTotals?.[courseLetter]) || 0;
+  const hasCourseSpecificSub = paperSub > 0 && holeSum > 0;
+
+  if (hasCourseSpecificSub) {
+    return { isBad: paperSub !== holeSum, holeSum, paperSub, hasCourseSpecificSub: true };
+  }
+
+  const audit = checkScoreboardPlayerMismatch(p, safeCourses);
+  if (!audit.hasMismatch) {
+    return { isBad: false, holeSum, paperSub: 0, hasCourseSpecificSub: false };
+  }
+
+  if (audit.courseDiffs.length > 0) {
+    return { isBad: false, holeSum, paperSub: 0, hasCourseSpecificSub: false };
+  }
+
+  // 다른 코스에는 종이 소계가 있고 이 코스만 없는 경우 -> 기대 소계 역산
+  let knownSubSum = 0;
+  let unknownCount = 0;
+  safeCourses.forEach((cL) => {
+    const sub = Number(p.paperCourseTotals?.[cL] || p.allPaperCourseTotals?.[cL]) || 0;
+    if (sub > 0) knownSubSum += sub;
+    else unknownCount += 1;
+  });
+  if (knownSubSum > 0 && unknownCount === 1 && audit.expectedTotal > knownSubSum) {
+    const inferredPaperSub = audit.expectedTotal - knownSubSum;
+    return {
+      isBad: holeSum > 0 && holeSum !== inferredPaperSub,
+      holeSum,
+      paperSub: inferredPaperSub,
+      hasCourseSpecificSub: true,
+    };
+  }
+
+  // 총타수만 불일치하고 코스별 소계가 전혀 없을 때: 의심 홀이 속한 1개 9홀 코스만 노란색 표기
+  const suspiciousHole = findPlayerSuspiciousHole(p, safeCourses, course, holePars);
+  const suspiciousCourseIdx = Math.min(
+    safeCourses.length - 1,
+    Math.max(0, Math.floor((suspiciousHole - 1) / 9))
+  );
+  return {
+    isBad: courseIdx === suspiciousCourseIdx,
+    holeSum,
+    paperSub: 0,
+    hasCourseSpecificSub: false,
+  };
 }
 
 export interface ScoreboardGroupInput {
@@ -459,14 +526,9 @@ export function OfficialGroupScoreboard({
         );
 
         // Count how many players have mismatch on THIS specific course
-        const courseMismatchPlayers = sortedPlayers.filter((p) => {
-          const audit = playerAudits.get(p.id);
-          if (!audit || !audit.hasMismatch) return false;
-          const pSub = Number(p.paperCourseTotals?.[courseLetter]) || 0;
-          const hSum = holeNums.reduce((s, h) => s + (Number(p.scores?.[h]) || 0), 0);
-          if (pSub > 0 && hSum > 0) return pSub !== hSum;
-          return audit.courseDiffs.length === 0 && audit.totalDiff !== 0;
-        });
+        const courseMismatchPlayers = sortedPlayers.filter(
+          (p) => getCourseMismatchStatus(p, courseLetter, cIdx, courses, course, group.holePars).isBad
+        );
 
         return (
           <div
@@ -530,11 +592,17 @@ export function OfficialGroupScoreboard({
                           (courses.length === 1 ? totalAll : Math.round(totalAll / courses.length));
                     const rankMedal = pIdx === 0 ? '🥇' : pIdx === 1 ? '🥈' : pIdx === 2 ? '🥉' : `${pIdx + 1}`;
                     const audit = playerAudits.get(p.id)!;
-                    const paperSub = Number(p.paperCourseTotals?.[courseLetter]) || 0;
-                    const hasCourseSpecificSub = paperSub > 0 && holeSum > 0;
-                    const isThisCourseBad = hasCourseSpecificSub
-                      ? paperSub !== holeSum
-                      : audit.hasMismatch && audit.courseDiffs.length === 0;
+                    const courseStatus = getCourseMismatchStatus(
+                      p,
+                      courseLetter,
+                      cIdx,
+                      courses,
+                      course,
+                      group.holePars
+                    );
+                    const paperSub = courseStatus.paperSub;
+                    const hasCourseSpecificSub = courseStatus.hasCourseSpecificSub;
+                    const isThisCourseBad = courseStatus.isBad;
                     const effectiveDiff = hasCourseSpecificSub ? holeSum - paperSub : audit.totalDiff;
                     const targetJumpHole = isThisCourseBad
                       ? findPlayerSuspiciousHole(p, courses, course, group.holePars)

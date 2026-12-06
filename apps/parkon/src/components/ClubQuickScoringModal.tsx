@@ -38,6 +38,7 @@ import {
   buildRoundSessionFromGroup,
   checkScoreboardPlayerMismatch,
   generateOfficialGroupScoreboardImage,
+  getCourseMismatchStatus,
   getStandardHolePar,
 } from '@/components/OfficialGroupScoreboard';
 import {
@@ -4134,24 +4135,6 @@ export function ClubQuickScoringModal({
                 </div>
               </div>
 
-              {/* Optional BirthDate for Senior Tie-Break */}
-              <div className="flex items-center justify-between gap-2 bg-stone-50 border border-stone-200 rounded-xl px-3 py-2">
-                <span className="text-[11px] font-black text-stone-700 shrink-0">🎂 생년월일 (동타 시 연장자 판정)</span>
-                <input
-                  type="text"
-                  data-testid="input-editor-player-birthdate"
-                  value={editingPlayerData.player.birthDate || ''}
-                  onChange={(e) =>
-                    updatePlayer(editingPlayerData.group.groupId, editingPlayerData.player.id, (p) => ({
-                      ...p,
-                      birthDate: e.target.value,
-                    }))
-                  }
-                  placeholder="예: 1958-03-15"
-                  className="w-32 px-2 py-1 bg-white border border-stone-300 rounded-lg text-xs font-bold text-stone-900 text-right"
-                />
-              </div>
-
               {scoringMethod === 'FOURSOME' && (
                 <div className="flex items-center justify-between gap-2 bg-indigo-50 border border-indigo-200 rounded-xl px-3 py-2">
                   <span className="text-[11px] font-black text-indigo-950 shrink-0">
@@ -4226,12 +4209,6 @@ export function ClubQuickScoringModal({
                   });
                 };
 
-                const setSelectedHoleExact = (exactVal: number) => {
-                  const clamped = Math.max(1, Math.min(12, exactVal));
-                  const prevVal = Number(editingPlayerData.player.scores?.[selectedHole]) || 3;
-                  adjustSelectedHole(clamped - prevVal);
-                };
-
                 const editorAudit = checkScoreboardPlayerMismatch(
                   editingPlayerData.player,
                   editingPlayerData.group.courses
@@ -4240,155 +4217,6 @@ export function ClubQuickScoringModal({
 
                 return (
                   <>
-                    <div
-                      className={`border-2 rounded-2xl p-3 space-y-2.5 ${
-                        isAuditClean
-                          ? 'bg-emerald-50 border-emerald-400'
-                          : 'bg-yellow-100 border-amber-500'
-                      }`}
-                    >
-                      <div className="grid grid-cols-2 gap-2">
-                        {/* 좌측: 홀별 합계 (자동 계산) */}
-                        <div className="bg-white rounded-xl p-2.5 border border-stone-300 text-center">
-                          <div className="text-[10.5px] font-black text-stone-500">홀별 합계 (자동)</div>
-                          <div
-                            data-testid="editor-hole-sum-value"
-                            className={`text-xl font-black mt-0.5 ${
-                              isAuditClean ? 'text-emerald-800' : 'text-rose-700'
-                            }`}
-                          >
-                            {hasHoleScores ? `${holeSum}타` : '-'}
-                          </div>
-                        </div>
-
-                        {/* 우측: 기준 총타수 (카드 기재 · ± 조정 가능) */}
-                        <div className="bg-white rounded-xl p-2 border border-emerald-200 text-center flex flex-col justify-between">
-                          <div className="text-[10.5px] font-black text-stone-500">기준 총타수 (카드 기재)</div>
-                          <div className="flex items-center justify-center gap-1.5 mt-0.5">
-                            <button
-                              type="button"
-                              data-testid="btn-editor-total-minus"
-                              onClick={() => {
-                                updatePlayer(editingPlayerData.group.groupId, editingPlayerData.player.id, (p) => ({
-                                  ...p,
-                                  useDirectTotal: !hasHoleScores,
-                                  reportedTotal: Math.max(9, targetTotal - 1),
-                                }));
-                              }}
-                              className="w-7 h-7 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-400 font-black text-base text-emerald-900 cursor-pointer flex items-center justify-center active:scale-95"
-                            >
-                              −
-                            </button>
-                            <span
-                              data-testid="editor-total-value"
-                              className="min-w-[44px] text-center text-lg font-black text-stone-900"
-                            >
-                              {targetTotal}타
-                            </span>
-                            <button
-                              type="button"
-                              data-testid="btn-editor-total-plus"
-                              onClick={() => {
-                                updatePlayer(editingPlayerData.group.groupId, editingPlayerData.player.id, (p) => ({
-                                  ...p,
-                                  useDirectTotal: !hasHoleScores,
-                                  reportedTotal: targetTotal + 1,
-                                }));
-                              }}
-                              className="w-7 h-7 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-400 font-black text-base text-emerald-900 cursor-pointer flex items-center justify-center active:scale-95"
-                            >
-                              +
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* 실시간 총타수 & 코스별 소계 비교 검산 바 (노란색 경고 ➔ 일치 시 초록색 완료!) */}
-                      {hasHoleScores && (
-                        <div className="space-y-1.5">
-                          <div
-                            data-testid="editor-total-compare-bar"
-                            className={`rounded-xl px-3 py-2 text-[11px] font-black flex items-center justify-between gap-2 ${
-                              isAuditClean
-                                ? 'bg-emerald-700 text-white'
-                                : 'bg-yellow-200 border-2 border-amber-600 text-stone-950'
-                            }`}
-                          >
-                            <span className="truncate">
-                              {isAuditClean
-                                ? `✅ 완벽 일치! 홀합 ${holeSum}타 = 종이 ${targetTotal}타`
-                                : diff !== 0
-                                ? `⚠️ 합계 불일치 (${diff > 0 ? `+${diff}` : diff}타 차이: 홀합 ${holeSum} ≠ 종이 ${targetTotal})`
-                                : `⚠️ 코스별 소계 불일치 확인 필요`}
-                            </span>
-                            {!isAuditClean && (
-                              <button
-                                type="button"
-                                data-testid="btn-sync-target-to-holesum"
-                                onClick={() =>
-                                  updatePlayer(editingPlayerData.group.groupId, editingPlayerData.player.id, (p) => {
-                                    const syncedSubs: Record<string, number> = { ...(p.paperCourseTotals || {}) };
-                                    editingPlayerData.group.courses.forEach((cCode, cIdx) => {
-                                      let s = 0;
-                                      for (let i = 1; i <= 9; i++) s += Number(p.scores?.[cIdx * 9 + i]) || 0;
-                                      if (s > 0 && syncedSubs[cCode]) syncedSubs[cCode] = s;
-                                    });
-                                    return {
-                                      ...p,
-                                      useDirectTotal: false,
-                                      reportedTotal: holeSum,
-                                      paperCourseTotals:
-                                        Object.keys(syncedSubs).length > 0 ? syncedSubs : undefined,
-                                    };
-                                  })
-                                }
-                                className="px-2.5 py-1 rounded-lg bg-stone-950 hover:bg-stone-800 text-amber-300 text-[10.5px] font-black shrink-0 cursor-pointer whitespace-nowrap"
-                              >
-                                홀합({holeSum}타) 맞음 확정
-                              </button>
-                            )}
-                          </div>
-
-                          {/* 코스별(A코스/B코스) 소계 비교 칩 */}
-                          {editingPlayerData.group.courses.length > 1 && (
-                            <div className="flex flex-wrap gap-1.5">
-                              {editingPlayerData.group.courses.map((cCode, cIdx) => {
-                                let cSum = 0;
-                                for (let i = 1; i <= 9; i++) {
-                                  cSum += Number(editingPlayerData.player.scores?.[cIdx * 9 + i]) || 0;
-                                }
-                                const pSub = Number(editingPlayerData.player.paperCourseTotals?.[cCode]) || 0;
-                                const cBad = pSub > 0 && cSum > 0 && pSub !== cSum;
-                                return (
-                                  <button
-                                    key={cCode}
-                                    type="button"
-                                    onClick={() =>
-                                      setEditingPlayerCtx((prev) =>
-                                        prev ? { ...prev, activeHole: cIdx * 9 + 1 } : prev
-                                      )
-                                    }
-                                    className={`px-2.5 py-1 rounded-lg text-[10.5px] font-black border cursor-pointer ${
-                                      cBad
-                                        ? 'bg-amber-400 border-amber-700 text-stone-950'
-                                        : 'bg-white border-emerald-300 text-emerald-900'
-                                    }`}
-                                  >
-                                    {cCode}코스: {cSum}타
-                                    {pSub > 0
-                                      ? cBad
-                                        ? ` ≠ 종이 ${pSub}타 (⚠️${cSum - pSub > 0 ? `+${cSum - pSub}` : cSum - pSub})`
-                                        : ` = 종이 ${pSub}타 ✓`
-                                      : ''}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
                     {/* 중간: 코스별(9홀씩) 구분된 홀 선택 그리드 */}
                     <div className="space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
@@ -4396,7 +4224,7 @@ export function ClubQuickScoringModal({
                           홀별 타수 선택 (9홀씩 구분)
                         </span>
                         <span className="text-[10.5px] font-bold text-stone-500 whitespace-nowrap">
-                          선택 홀을 아래 숫자·−/+로 조정
+                          선택 홀을 아래 − / + 로 조정
                         </span>
                       </div>
 
@@ -4404,20 +4232,26 @@ export function ClubQuickScoringModal({
                         {editingPlayerData.group.courses.map((cCode, cIdx) => {
                           const startH = cIdx * 9 + 1;
                           const endH = startH + 8;
-                          let cSum = 0;
-                          for (let i = 0; i < 9; i++) {
-                            cSum += Number(editingPlayerData.player.scores?.[startH + i]) || 0;
-                          }
-                          const pSub = Number(editingPlayerData.player.paperCourseTotals?.[cCode]) || 0;
-                          const cBad = pSub > 0 && cSum > 0 && pSub !== cSum;
+                          const cStatus = getCourseMismatchStatus(
+                            editingPlayerData.player,
+                            cCode,
+                            cIdx,
+                            editingPlayerData.group.courses,
+                            matchedCourseObj,
+                            editingPlayerData.group.holePars
+                          );
+                          const cSum = cStatus.holeSum;
+                          const pSub = cStatus.paperSub;
+                          const cBad = cStatus.isBad;
 
                           return (
                             <div
                               key={`${cCode}_${cIdx}`}
                               data-testid={`editor-9hole-section-${cCode}`}
+                              data-mismatch={cBad ? 'true' : 'false'}
                               className={`rounded-2xl p-2.5 border-2 space-y-2 ${
                                 cBad
-                                  ? 'bg-yellow-50/90 border-amber-400'
+                                  ? 'bg-yellow-100/90 border-amber-400'
                                   : 'bg-stone-50/90 border-stone-200'
                               }`}
                             >
@@ -4435,8 +4269,15 @@ export function ClubQuickScoringModal({
                                       : 'bg-emerald-100 text-emerald-900'
                                   }`}
                                 >
+                                  {cBad ? '⚠️ ' : ''}
                                   소계 {cSum > 0 ? `${cSum}타` : '-'}
-                                  {cBad ? ` ≠ 종이 ${pSub}타` : pSub > 0 ? ' ✓' : ''}
+                                  {cBad
+                                    ? pSub > 0
+                                      ? ` ≠ 종이 ${pSub}타`
+                                      : ' · 오인식 의심'
+                                    : pSub > 0
+                                    ? ' ✓'
+                                    : ''}
                                 </span>
                               </div>
 
@@ -4521,28 +4362,6 @@ export function ClubQuickScoringModal({
                           </div>
                         </div>
 
-                        {/* ⚡ 1~8타 원터치 즉시 교정 숫자 패드 (예: 8로 잘못 읽힌 홀을 [4] 한 번 눌러 즉시 수정!) */}
-                        <div className="grid grid-cols-8 gap-1">
-                          {[1, 2, 3, 4, 5, 6, 7, 8].map((num) => {
-                            const isCur = selectedHoleScore === num && Boolean(editingPlayerData.player.scores?.[selectedHole]);
-                            return (
-                              <button
-                                key={num}
-                                type="button"
-                                data-testid={`btn-hole-exact-${num}`}
-                                onClick={() => setSelectedHoleExact(num)}
-                                className={`py-2 rounded-xl font-black text-sm border cursor-pointer active:scale-95 transition ${
-                                  isCur
-                                    ? 'bg-emerald-700 text-white border-emerald-800 shadow-xs'
-                                    : 'bg-white hover:bg-amber-100 text-stone-900 border-stone-300'
-                                }`}
-                              >
-                                {num}
-                              </button>
-                            );
-                          })}
-                        </div>
-
                         <div className="grid grid-cols-3 items-center gap-2.5">
                           <button
                             type="button"
@@ -4577,6 +4396,153 @@ export function ClubQuickScoringModal({
                           </button>
                         </div>
                       </div>
+                    </div>
+
+                    {/* 제일 아래: 홀별 합계 vs 기준 총타수 비교 검산 패널 */}
+                    <div
+                      data-testid="editor-bottom-compare-panel"
+                      className={`border-2 rounded-2xl p-3 space-y-2.5 ${
+                        isAuditClean
+                          ? 'bg-emerald-50 border-emerald-400'
+                          : 'bg-yellow-100 border-amber-500'
+                      }`}
+                    >
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="bg-white rounded-xl p-2.5 border border-stone-300 text-center">
+                          <div className="text-[10.5px] font-black text-stone-500">홀별 합계 (자동)</div>
+                          <div
+                            data-testid="editor-hole-sum-value"
+                            className={`text-xl font-black mt-0.5 ${
+                              isAuditClean ? 'text-emerald-800' : 'text-rose-700'
+                            }`}
+                          >
+                            {hasHoleScores ? `${holeSum}타` : '-'}
+                          </div>
+                        </div>
+
+                        <div className="bg-white rounded-xl p-2 border border-emerald-200 text-center flex flex-col justify-between">
+                          <div className="text-[10.5px] font-black text-stone-500">기준 총타수 (카드 기재)</div>
+                          <div className="flex items-center justify-center gap-1.5 mt-0.5">
+                            <button
+                              type="button"
+                              data-testid="btn-editor-total-minus"
+                              onClick={() => {
+                                updatePlayer(editingPlayerData.group.groupId, editingPlayerData.player.id, (p) => ({
+                                  ...p,
+                                  useDirectTotal: !hasHoleScores,
+                                  reportedTotal: Math.max(9, targetTotal - 1),
+                                }));
+                              }}
+                              className="w-7 h-7 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-400 font-black text-base text-emerald-900 cursor-pointer flex items-center justify-center active:scale-95"
+                            >
+                              −
+                            </button>
+                            <span
+                              data-testid="editor-total-value"
+                              className="min-w-[44px] text-center text-lg font-black text-stone-900"
+                            >
+                              {targetTotal}타
+                            </span>
+                            <button
+                              type="button"
+                              data-testid="btn-editor-total-plus"
+                              onClick={() => {
+                                updatePlayer(editingPlayerData.group.groupId, editingPlayerData.player.id, (p) => ({
+                                  ...p,
+                                  useDirectTotal: !hasHoleScores,
+                                  reportedTotal: targetTotal + 1,
+                                }));
+                              }}
+                              className="w-7 h-7 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-400 font-black text-base text-emerald-900 cursor-pointer flex items-center justify-center active:scale-95"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {hasHoleScores && (
+                        <div className="space-y-1.5">
+                          <div
+                            data-testid="editor-total-compare-bar"
+                            className={`rounded-xl px-3 py-2 text-[11px] font-black flex items-center justify-between gap-2 ${
+                              isAuditClean
+                                ? 'bg-emerald-700 text-white'
+                                : 'bg-yellow-200 border-2 border-amber-600 text-stone-950'
+                            }`}
+                          >
+                            <span className="truncate">
+                              {isAuditClean
+                                ? `✅ 완벽 일치! 홀합 ${holeSum}타 = 종이 ${targetTotal}타`
+                                : diff !== 0
+                                ? `⚠️ 합계 불일치 (${diff > 0 ? `+${diff}` : diff}타 차이: 홀합 ${holeSum} ≠ 종이 ${targetTotal})`
+                                : `⚠️ 코스별 소계 불일치 확인 필요`}
+                            </span>
+                            {!isAuditClean && (
+                              <button
+                                type="button"
+                                data-testid="btn-sync-target-to-holesum"
+                                onClick={() =>
+                                  updatePlayer(editingPlayerData.group.groupId, editingPlayerData.player.id, (p) => {
+                                    const syncedSubs: Record<string, number> = { ...(p.paperCourseTotals || {}) };
+                                    editingPlayerData.group.courses.forEach((cCode, cIdx) => {
+                                      let s = 0;
+                                      for (let i = 1; i <= 9; i++) s += Number(p.scores?.[cIdx * 9 + i]) || 0;
+                                      if (s > 0 && syncedSubs[cCode]) syncedSubs[cCode] = s;
+                                    });
+                                    return {
+                                      ...p,
+                                      useDirectTotal: false,
+                                      reportedTotal: holeSum,
+                                      paperCourseTotals:
+                                        Object.keys(syncedSubs).length > 0 ? syncedSubs : undefined,
+                                    };
+                                  })
+                                }
+                                className="px-2.5 py-1 rounded-lg bg-stone-950 hover:bg-stone-800 text-amber-300 text-[10.5px] font-black shrink-0 cursor-pointer whitespace-nowrap"
+                              >
+                                홀합({holeSum}타) 맞음 확정
+                              </button>
+                            )}
+                          </div>
+
+                          {editingPlayerData.group.courses.length > 1 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {editingPlayerData.group.courses.map((cCode, cIdx) => {
+                                let cSum = 0;
+                                for (let i = 1; i <= 9; i++) {
+                                  cSum += Number(editingPlayerData.player.scores?.[cIdx * 9 + i]) || 0;
+                                }
+                                const pSub = Number(editingPlayerData.player.paperCourseTotals?.[cCode]) || 0;
+                                const cBad = pSub > 0 && cSum > 0 && pSub !== cSum;
+                                return (
+                                  <button
+                                    key={cCode}
+                                    type="button"
+                                    onClick={() =>
+                                      setEditingPlayerCtx((prev) =>
+                                        prev ? { ...prev, activeHole: cIdx * 9 + 1 } : prev
+                                      )
+                                    }
+                                    className={`px-2.5 py-1 rounded-lg text-[10.5px] font-black border cursor-pointer ${
+                                      cBad
+                                        ? 'bg-amber-400 border-amber-700 text-stone-950'
+                                        : 'bg-white border-emerald-300 text-emerald-900'
+                                    }`}
+                                  >
+                                    {cCode}코스: {cSum}타
+                                    {pSub > 0
+                                      ? cBad
+                                        ? ` ≠ 종이 ${pSub}타 (⚠️${cSum - pSub > 0 ? `+${cSum - pSub}` : cSum - pSub})`
+                                        : ` = 종이 ${pSub}타 ✓`
+                                      : ''}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </>
                 );
