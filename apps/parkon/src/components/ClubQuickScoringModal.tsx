@@ -1997,9 +1997,7 @@ export function ClubQuickScoringModal({
                   const code = String(ck).trim().toUpperCase();
                   const numT = Number(tv) || 0;
                   if (numT > 0) {
-                    if (p.paperCourseTotals) {
-                      allPaperCTotals[code] = numT;
-                    }
+                    allPaperCTotals[code] = numT;
                     if (!allCTotals[code]) {
                       allCTotals[code] = numT;
                     }
@@ -4054,36 +4052,6 @@ export function ClubQuickScoringModal({
             </div>
 
             <div className="p-4 space-y-3 overflow-y-auto">
-              {/* 📸 원본 스코어카드 사진 바로 대조 패널 (팝업 닫지 않고 종이 숫자와 즉시 비교!) */}
-              {editingPlayerData.group.imageUrl && (
-                <div
-                  data-testid="editor-inline-photo-panel"
-                  className="border-2 border-amber-400 rounded-2xl overflow-hidden bg-stone-900"
-                >
-                  <div className="px-3 py-1.5 bg-amber-100 flex items-center justify-between text-[11px] font-black text-stone-900">
-                    <span>📸 {editingPlayerData.group.groupNumber} 원본 종이카드 비교 (터치 시 확대)</span>
-                    <button
-                      type="button"
-                      onClick={() => setZoomedPhotoUrl(editingPlayerData.group.imageUrl!)}
-                      className="px-2 py-0.5 rounded bg-stone-900 text-amber-300 text-[10px] font-black cursor-pointer"
-                    >
-                      🔍 전체화면 확대
-                    </button>
-                  </div>
-                  <div
-                    onClick={() => setZoomedPhotoUrl(editingPlayerData.group.imageUrl!)}
-                    className="p-1.5 flex justify-center cursor-zoom-in bg-stone-100"
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={editingPlayerData.group.imageUrl}
-                      alt="원본 비교"
-                      className="max-h-36 w-auto object-contain rounded-lg border border-stone-300"
-                    />
-                  </div>
-                </div>
-              )}
-
               {/* Name + Gender + Guest */}
               <div className="space-y-1.5">
                 <label className="text-xs font-black text-stone-700">선수 성명 &amp; 구분</label>
@@ -4507,38 +4475,88 @@ export function ClubQuickScoringModal({
                           </div>
 
                           {editingPlayerData.group.courses.length > 1 && (
-                            <div className="flex flex-wrap gap-1.5">
-                              {editingPlayerData.group.courses.map((cCode, cIdx) => {
-                                let cSum = 0;
-                                for (let i = 1; i <= 9; i++) {
-                                  cSum += Number(editingPlayerData.player.scores?.[cIdx * 9 + i]) || 0;
-                                }
-                                const pSub = Number(editingPlayerData.player.paperCourseTotals?.[cCode]) || 0;
-                                const cBad = pSub > 0 && cSum > 0 && pSub !== cSum;
-                                return (
-                                  <button
-                                    key={cCode}
-                                    type="button"
-                                    onClick={() =>
-                                      setEditingPlayerCtx((prev) =>
-                                        prev ? { ...prev, activeHole: cIdx * 9 + 1 } : prev
-                                      )
-                                    }
-                                    className={`px-2.5 py-1 rounded-lg text-[10.5px] font-black border cursor-pointer ${
-                                      cBad
-                                        ? 'bg-amber-400 border-amber-700 text-stone-950'
-                                        : 'bg-white border-emerald-300 text-emerald-900'
-                                    }`}
-                                  >
-                                    {cCode}코스: {cSum}타
-                                    {pSub > 0
-                                      ? cBad
-                                        ? ` ≠ 종이 ${pSub}타 (⚠️${cSum - pSub > 0 ? `+${cSum - pSub}` : cSum - pSub})`
-                                        : ` = 종이 ${pSub}타 ✓`
-                                      : ''}
-                                  </button>
-                                );
-                              })}
+                            <div className="space-y-1.5">
+                              <div className="grid grid-cols-2 gap-1.5">
+                                {editingPlayerData.group.courses.map((cCode, cIdx) => {
+                                  let cSum = 0;
+                                  for (let i = 1; i <= 9; i++) {
+                                    cSum += Number(editingPlayerData.player.scores?.[cIdx * 9 + i]) || 0;
+                                  }
+                                  const pSub =
+                                    Number(
+                                      editingPlayerData.player.paperCourseTotals?.[cCode] ||
+                                        editingPlayerData.player.allPaperCourseTotals?.[cCode]
+                                    ) || 0;
+                                  const cBad = pSub > 0 && cSum > 0 && pSub !== cSum;
+                                  const adjustPaperSub = (delta: number) => {
+                                    updatePlayer(editingPlayerData.group.groupId, editingPlayerData.player.id, (p) => {
+                                      const base =
+                                        Number(p.paperCourseTotals?.[cCode] || p.allPaperCourseTotals?.[cCode]) ||
+                                        cSum ||
+                                        33;
+                                      const nextVal = Math.max(9, base + delta);
+                                      const nextSubs = { ...(p.paperCourseTotals || {}), [cCode]: nextVal };
+                                      const nextAllSubs = { ...(p.allPaperCourseTotals || {}), [cCode]: nextVal };
+                                      const sumAllSubs = editingPlayerData.group.courses.reduce(
+                                        (acc, cc) => acc + (Number(nextSubs[cc] || nextAllSubs[cc]) || 0),
+                                        0
+                                      );
+                                      const allCoursesHaveSub = editingPlayerData.group.courses.every(
+                                        (cc) => Number(nextSubs[cc] || nextAllSubs[cc]) > 0
+                                      );
+                                      return {
+                                        ...p,
+                                        paperCourseTotals: nextSubs,
+                                        allPaperCourseTotals: nextAllSubs,
+                                        reportedTotal: allCoursesHaveSub ? sumAllSubs : p.reportedTotal,
+                                      };
+                                    });
+                                  };
+                                  return (
+                                    <div
+                                      key={cCode}
+                                      className={`px-2 py-1.5 rounded-xl border text-[10.5px] font-black flex items-center justify-between gap-1 ${
+                                        cBad
+                                          ? 'bg-amber-300 border-amber-700 text-stone-950'
+                                          : 'bg-white border-emerald-300 text-emerald-900'
+                                      }`}
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEditingPlayerCtx((prev) =>
+                                            prev ? { ...prev, activeHole: cIdx * 9 + 1 } : prev
+                                          )
+                                        }
+                                        className="text-left cursor-pointer truncate"
+                                      >
+                                        <div>{cCode}코스 홀합 {cSum}타</div>
+                                        <div className="text-[9.5px] opacity-85">
+                                          {pSub > 0 ? `종이 ${pSub}타` : '종이소계 미입력'}
+                                        </div>
+                                      </button>
+                                      <div className="flex items-center gap-0.5 shrink-0">
+                                        <button
+                                          type="button"
+                                          data-testid={`btn-paper-sub-minus-${cCode}`}
+                                          onClick={() => adjustPaperSub(-1)}
+                                          className="w-5 h-5 rounded bg-white/90 border border-stone-300 text-stone-800 flex items-center justify-center cursor-pointer"
+                                        >
+                                          −
+                                        </button>
+                                        <button
+                                          type="button"
+                                          data-testid={`btn-paper-sub-plus-${cCode}`}
+                                          onClick={() => adjustPaperSub(1)}
+                                          className="w-5 h-5 rounded bg-white/90 border border-stone-300 text-stone-800 flex items-center justify-center cursor-pointer"
+                                        >
+                                          +
+                                        </button>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
                             </div>
                           )}
                         </div>
