@@ -306,8 +306,27 @@ export function BackNavigationProvider() {
     };
 
     window.addEventListener('popstate', handlePopState);
+
+    const handleEscapeKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
+      if (getBackStackSize() > 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        popAndRunBackHandler();
+        lastOverlayCountRef.current = Math.max(0, getVisibleFixedOverlays().length - 1);
+        return;
+      }
+      if (tryCloseTopDomModal()) {
+        e.preventDefault();
+        e.stopPropagation();
+        lastOverlayCountRef.current = Math.max(0, getVisibleFixedOverlays().length - 1);
+      }
+    };
+    window.addEventListener('keydown', handleEscapeKey, true);
+
     return () => {
       window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('keydown', handleEscapeKey, true);
       if (exitTimerRef.current) {
         clearTimeout(exitTimerRef.current);
       }

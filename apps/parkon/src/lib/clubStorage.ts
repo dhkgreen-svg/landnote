@@ -366,10 +366,19 @@ function normalizeClubRosterAndRoles(rawClub: ParkGolfClub): { club: ParkGolfClu
     changed = true;
   }
 
-  // 6) 명부 순서를 무조건 [1. 회장 ➔ 2. 총무 ➔ 부회장/임원 ➔ 일반 회원] 순으로 자동 정렬!
+  // 6) 명부 순서를 무조건 [1. 회장 ➔ 2. 총무 ➔ 부회장/임원 ➔ 일반 회원(가나다순)] 순으로 자동 정렬!
   const sortedMembers = dedupMembers
-    .map((m, idx) => ({ m, idx, order: getClubMemberRoleSortOrder(m) }))
-    .sort((a, b) => (a.order !== b.order ? a.order - b.order : a.idx - b.idx))
+    .map((m, idx) => ({
+      m,
+      idx,
+      order: getClubMemberRoleSortOrder(m),
+      cleanName: cleanClubPersonBaseName(m.name),
+    }))
+    .sort((a, b) => {
+      if (a.order !== b.order) return a.order - b.order;
+      const nameCmp = a.cleanName.localeCompare(b.cleanName, 'ko-KR');
+      return nameCmp !== 0 ? nameCmp : a.idx - b.idx;
+    })
     .map((x) => x.m);
 
   for (let i = 0; i < sortedMembers.length; i++) {
@@ -3089,11 +3098,17 @@ ${link}`;
       diamondTier: tier.code,
       totalCompleted9Holes: comp9H,
     });
-    club.memberCount = club.members.length;
+    const joinedClean = cleanClubPersonBaseName(pending.name);
+    if (joinedClean && club.removedMemberNames) {
+      club.removedMemberNames = club.removedMemberNames.filter((n) => cleanClubPersonBaseName(n) !== joinedClean);
+    }
+    const clubIdx = list.findIndex((c) => c.id === clubId);
+    const normalized = normalizeClubRosterAndRoles(club).club;
+    if (clubIdx >= 0) list[clubIdx] = normalized;
 
     try {
       localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(list));
-      this.syncClubToSupabase(club);
+      this.syncClubToSupabase(normalized);
       return { success: true, isRestored, originalJoinedAt: joinedAtDate };
     } catch {
       return { success: false };
@@ -3323,7 +3338,13 @@ ${shareUrl}`;
         joinedAt: joinedAtDate,
         phone: member.phone,
       });
-      club.memberCount = club.members.length;
+      const joinedClean = cleanClubPersonBaseName(member.name);
+      if (joinedClean && club.removedMemberNames) {
+        club.removedMemberNames = club.removedMemberNames.filter((n) => cleanClubPersonBaseName(n) !== joinedClean);
+      }
+      const clubIdx = list.findIndex((c) => c.id === clubId);
+      const normalized = normalizeClubRosterAndRoles(club).club;
+      if (clubIdx >= 0) list[clubIdx] = normalized;
     }
 
     const myClubs = this.getMyClubIds();
@@ -3397,8 +3418,15 @@ ${shareUrl}`;
         joinedAt: new Date().toISOString().slice(0, 10),
         phone,
       });
-      club.memberCount = club.members.length;
     }
+
+    const joinedClean = cleanClubPersonBaseName(memberName);
+    if (joinedClean && club.removedMemberNames) {
+      club.removedMemberNames = club.removedMemberNames.filter((n) => cleanClubPersonBaseName(n) !== joinedClean);
+    }
+    const clubIdx = list.findIndex((c) => c.id === clubId);
+    const normalized = normalizeClubRosterAndRoles(club).club;
+    if (clubIdx >= 0) list[clubIdx] = normalized;
 
     const myClubs = this.getMyClubIds();
     if (!myClubs.includes(clubId)) {
@@ -3605,13 +3633,19 @@ ${shareUrl}`;
         duesPaid: false,
       });
     }
+    const restoredClean = cleanClubPersonBaseName(target.name);
+    if (restoredClean && club.removedMemberNames) {
+      club.removedMemberNames = club.removedMemberNames.filter((n) => cleanClubPersonBaseName(n) !== restoredClean);
+    }
     club.archivedMembers = club.archivedMembers.filter((a) => a.id !== archivedId);
-    club.memberCount = club.members.length;
+    const clubIdx = list.findIndex((c) => c.id === clubId);
+    const normalized = normalizeClubRosterAndRoles(club).club;
+    if (clubIdx >= 0) list[clubIdx] = normalized;
 
     try {
       localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(list));
       triggerCloudClubSync();
-      return { success: true, updatedClub: club };
+      return { success: true, updatedClub: normalized };
     } catch {
       return { success: false };
     }

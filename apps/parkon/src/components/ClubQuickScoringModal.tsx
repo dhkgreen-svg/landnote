@@ -3532,53 +3532,6 @@ export function ClubQuickScoringModal({
           </button>
         </div>
 
-        {/* 3-Step Navigation Bar */}
-        <div className="px-3 py-2 bg-stone-100 border-b border-stone-200 grid grid-cols-3 gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setStep('INPUT')}
-            className={`py-2 px-2 rounded-xl text-[11px] sm:text-xs font-black transition cursor-pointer ${
-              step === 'INPUT'
-                ? 'bg-emerald-700 text-white shadow-sm'
-                : 'bg-white text-stone-600 border border-stone-200 hover:bg-emerald-50'
-            }`}
-          >
-            ① 사진 · 입력
-          </button>
-          <button
-            type="button"
-            disabled={groups.length === 0}
-            onClick={() => setStep('REVIEW')}
-            className={`py-2 px-2 rounded-xl text-[11px] sm:text-xs font-black transition cursor-pointer disabled:opacity-40 flex items-center justify-center gap-1 ${
-              step === 'REVIEW'
-                ? 'bg-emerald-700 text-white shadow-sm'
-                : 'bg-white text-stone-600 border border-stone-200 hover:bg-emerald-50'
-            }`}
-          >
-            <span>② 수정 · 검수 ({totalPlayersCount}명)</span>
-            {mathErrorCount > 0 && (
-              <span className="px-1.5 py-0.2 bg-rose-500 text-white rounded-full text-[9px]">
-                !{mathErrorCount}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            disabled={totalPlayersCount === 0}
-            onClick={() => {
-              if (!isIndividual) setRankingSubView('OVERALL');
-              setStep('RANKING');
-            }}
-            className={`py-2 px-2 rounded-xl text-[11px] sm:text-xs font-black transition cursor-pointer disabled:opacity-40 ${
-              step === 'RANKING'
-                ? 'bg-amber-500 text-stone-950 shadow-sm'
-                : 'bg-white text-stone-600 border border-stone-200 hover:bg-amber-50'
-            }`}
-          >
-            ③ 결과 보기
-          </button>
-        </div>
-
         {/* Body */}
         <div ref={bodyScrollRef} className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-3.5 overscroll-contain">
           {/* ================================================================= */}
@@ -6442,7 +6395,7 @@ export function ClubQuickScoringModal({
                       }}
                       className="w-full py-3 bg-amber-400 hover:bg-amber-300 text-stone-950 font-black text-sm rounded-xl shadow-sm cursor-pointer"
                     >
-                      ② 입력된 {totalPlayersCount}명 검수 &amp; 등수표 보기 ▶
+                      입력된 {totalPlayersCount}명 검수 &amp; 등수표 보기 ▶
                     </button>
                   )}
                 </div>
