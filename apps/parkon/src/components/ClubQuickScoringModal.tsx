@@ -256,6 +256,37 @@ function getFacilityCourseLetters(course: Course | null): string[] {
 }
 
 /**
+ * OCR 응답 선수 1명의 '종이에 적힌 코스별 소계'만 추출합니다.
+ * - 종이 소계는 AI가 실제로 읽은 paperCourseTotals만 인정합니다.
+ * - 서버 courseTotals는 홀 합계로 채워진 값이라 종이 소계로 쓰면 항상 '일치'가 되어 노란색 검산이 무력화됩니다.
+ * - allCourseTotals(홀 합계 보조값)는 비어 있는 코스만 보완합니다.
+ */
+export function extractOcrPaperCourseTotals(
+  p: any,
+  allCourseTotals: Record<string, number>
+): Record<string, number> {
+  const paperTotals: Record<string, number> = {};
+  if (p?.paperCourseTotals && typeof p.paperCourseTotals === 'object') {
+    Object.entries(p.paperCourseTotals).forEach(([ck, tv]) => {
+      const code = String(ck).trim().toUpperCase();
+      const numT = Number(tv) || 0;
+      if (numT > 0) {
+        paperTotals[code] = numT;
+        if (!allCourseTotals[code]) allCourseTotals[code] = numT;
+      }
+    });
+  }
+  if (p?.courseTotals && typeof p.courseTotals === 'object') {
+    Object.entries(p.courseTotals).forEach(([ck, tv]) => {
+      const code = String(ck).trim().toUpperCase();
+      const numT = Number(tv) || 0;
+      if (numT > 0 && !allCourseTotals[code]) allCourseTotals[code] = numT;
+    });
+  }
+  return paperTotals;
+}
+
+/**
  * 판독된 전체 다중 코스 데이터(예: F·G·A·B·C 5개 코스) 중에서
  * 시합 지정 코스(예: ['F', 'G'])만 핀셋 추출하여 1..(N*9) 스코어보드로 즉시 투영합니다.
  * 종이에 코스 알파벳이 안 적힌 경우(ROW1..ROW5 등)에는 순서대로 1·2번째 줄을 자동 매핑합니다.
@@ -276,25 +307,64 @@ export function projectGroupToTargetCourses(
     return { ...group, courses: effectiveTargets };
   }
 
-  const allTargetsMatched = effectiveTargets.every((tc) => detected.includes(tc));
-  const anyExactMatch = effectiveTargets.some((tc) => detected.includes(tc));
-  // 4줄(A/B/C/D) 종이카드에서 조마다 A·C 또는 B·D 줄에만 2개 코스(18홀)를 적는 변칙 배치 자동 정규화:
-  // 기록된 유효 코스 개수와 시합 코스 개수가 같고 인쇄 문자가 어긋날 때는 위->아래 순서로 1:1 매핑
-  const useSparsePositional =
-    group.rowMappingMode !== 'STRICT_LETTER' &&
-    !allTargetsMatched &&
-    detected.length === effectiveTargets.length;
+  // 실제 타수가 적힌 줄만 후보로 사용 (빈 줄 제외)
+  const rowHasData = (k: string) =>
+    group.players.some(
+      (p) =>
+        (p.allCourseScores?.[k] && Object.keys(p.allCourseScores[k]).length > 0) ||
+        Number(p.allCourseTotals?.[k]) > 0
+    );
+  const populatedRows = detected.filter(rowHasData);
+  const rowsPool = populatedRows.length > 0 ? populatedRows : detected;
 
-  const resolvedSourceKeys = effectiveTargets.map((tc, idx) => {
-    if (useSparsePositional) return detected[idx] || tc;
-    if (detected.includes(tc)) return tc;
-    if (!anyExactMatch) return detected[idx] || tc;
-    return tc;
-  });
+  // 신뢰할 수 없는 줄 (예: 바를 정(正)자 획을 숫자로 잘못 읽은 줄):
+  // - 홀 평균 2타 미만 (파크골프에서 사실상 불가능한 값)
+  // - 같은 조 2명 이상이 그 줄의 종이 소계와 홀 합계가 다르고, 그 수가 과반
+  const isUnreliableRow = (k: string) => {
+    let withData = 0;
+    let inconsistent = 0;
+    let holeCnt = 0;
+    let holeTotal = 0;
+    group.players.forEach((p) => {
+      const vals = Object.values(p.allCourseScores?.[k] || {})
+        .map((v) => Number(v) || 0)
+        .filter((v) => v > 0);
+      if (vals.length === 0) return;
+      withData += 1;
+      const s = vals.reduce((a, b) => a + b, 0);
+      holeCnt += vals.length;
+      holeTotal += s;
+      const paper = Number(p.allPaperCourseTotals?.[k]) || 0;
+      if (paper > 0 && vals.length >= 9 && paper !== s) inconsistent += 1;
+    });
+    if (withData === 0) return false;
+    const avg = holeCnt > 0 ? holeTotal / holeCnt : 0;
+    return avg < 2 || (inconsistent >= 2 && inconsistent * 2 > withData);
+  };
+  const reliableRows = rowsPool.filter((k) => !isUnreliableRow(k));
+  const pool = reliableRows.length >= effectiveTargets.length ? reliableRows : rowsPool;
+
+  let resolvedSourceKeys: string[];
+  if (group.rowMappingMode === 'STRICT_LETTER') {
+    const anyExact = effectiveTargets.some((tc) => detected.includes(tc));
+    resolvedSourceKeys = effectiveTargets.map((tc, idx) =>
+      detected.includes(tc) ? tc : !anyExact ? detected[idx] || tc : tc
+    );
+  } else if (effectiveTargets.every((tc) => pool.includes(tc))) {
+    // 시합 코스 글자가 종이에 모두 있음 (예: F·G·A·B·C 중 F·G 발췌)
+    resolvedSourceKeys = [...effectiveTargets];
+  } else if (pool.length === effectiveTargets.length || !effectiveTargets.some((tc) => pool.includes(tc))) {
+    // 4줄(A/B/C/D) 카드에서 A·B 줄에 적고 C·D 시합 등: 위->아래 순서로 1:1 매핑
+    resolvedSourceKeys = effectiveTargets.map((tc, idx) => pool[idx] || tc);
+  } else {
+    // 일부 글자만 맞고 줄 수가 다름: 맞는 글자는 그대로, 나머지는 남은 줄을 위에서부터 채움 (빈 코스 방지)
+    const unused = pool.filter((k) => !effectiveTargets.includes(k));
+    resolvedSourceKeys = effectiveTargets.map((tc) => (pool.includes(tc) ? tc : unused.shift() || tc));
+  }
 
   const isExactSameCourseSet =
-    detected.length === effectiveTargets.length &&
-    effectiveTargets.every((tc, idx) => resolvedSourceKeys[idx] === detected[idx]);
+    rowsPool.length === effectiveTargets.length &&
+    effectiveTargets.every((tc, idx) => resolvedSourceKeys[idx] === rowsPool[idx]);
 
   const nextHolePars: Record<number, number> = {};
   if (group.allCourseHolePars) {
@@ -306,7 +376,7 @@ export function projectGroupToTargetCourses(
     });
   }
 
-  const isSameCourseCountAsPaper = detected.length === effectiveTargets.length;
+  const isSameCourseCountAsPaper = rowsPool.length === effectiveTargets.length;
 
   const nextPlayers: QuickScorePlayer[] = group.players.map((p) => {
     const nextScores: Record<number, number> = {};
@@ -1990,20 +2060,7 @@ export function ClubQuickScoringModal({
                 });
               }
 
-              const allPaperCTotals: Record<string, number> = {};
-              const rawPaperSubSource = p.paperCourseTotals || p.courseTotals;
-              if (rawPaperSubSource && typeof rawPaperSubSource === 'object') {
-                Object.entries(rawPaperSubSource).forEach(([ck, tv]) => {
-                  const code = String(ck).trim().toUpperCase();
-                  const numT = Number(tv) || 0;
-                  if (numT > 0) {
-                    allPaperCTotals[code] = numT;
-                    if (!allCTotals[code]) {
-                      allCTotals[code] = numT;
-                    }
-                  }
-                });
-              }
+              const allPaperCTotals = extractOcrPaperCourseTotals(p, allCTotals);
 
               const rawConceded: Record<number, boolean> = {};
               if (p.scores && typeof p.scores === 'object') {
@@ -4055,7 +4112,7 @@ export function ClubQuickScoringModal({
               {/* Name + Gender + Guest */}
               <div className="space-y-1.5">
                 <label className="text-xs font-black text-stone-700">선수 성명 &amp; 구분</label>
-                <div className="flex gap-1.5">
+                <div className="flex gap-1 items-center">
                   <input
                     type="text"
                     data-testid="input-editor-player-name"
@@ -4066,7 +4123,7 @@ export function ClubQuickScoringModal({
                         name: e.target.value,
                       }))
                     }
-                    className="flex-1 px-3 py-2 bg-stone-50 border-2 border-stone-300 rounded-xl text-sm font-black text-stone-900 focus:border-emerald-600 outline-hidden"
+                    className="flex-1 min-w-0 px-2.5 py-2 bg-stone-50 border-2 border-stone-300 rounded-xl text-sm font-black text-stone-900 focus:border-emerald-600 outline-hidden"
                   />
                   <button
                     type="button"
@@ -4076,7 +4133,7 @@ export function ClubQuickScoringModal({
                         gender: p.gender === 'M' ? 'F' : 'M',
                       }))
                     }
-                    className={`px-2.5 py-2 rounded-xl text-xs font-black border cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`px-2 py-2 rounded-xl text-xs font-black border cursor-pointer whitespace-nowrap shrink-0 ${
                       editingPlayerData.player.gender === 'F'
                         ? 'bg-pink-50 border-pink-300 text-pink-700'
                         : 'bg-blue-50 border-blue-300 text-blue-700'
@@ -4092,7 +4149,7 @@ export function ClubQuickScoringModal({
                         isGuest: !p.isGuest,
                       }))
                     }
-                    className={`px-2.5 py-2 rounded-xl text-xs font-black border cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`px-2 py-2 rounded-xl text-xs font-black border cursor-pointer whitespace-nowrap shrink-0 ${
                       editingPlayerData.player.isGuest
                         ? 'bg-amber-400 border-amber-500 text-stone-950'
                         : 'bg-stone-100 border-stone-300 text-stone-600'
@@ -4100,6 +4157,38 @@ export function ClubQuickScoringModal({
                   >
                     {editingPlayerData.player.isGuest ? '게스트✓' : '정회원'}
                   </button>
+                  {(() => {
+                    const ep = editingPlayerData.player;
+                    const cleanName = ep.name.replace(/\(본인\)/g, '').trim();
+                    const memberPool = [...(club?.members || []), ...myJoinedClubs.flatMap((c) => c.members || [])];
+                    const matchedMem = memberPool.find((m) => m.name.trim() === cleanName);
+                    const effBirth = ep.birthDate || matchedMem?.birthDate;
+                    const effOverride =
+                      ep.isSeniorOverride !== undefined ? ep.isSeniorOverride : matchedMem?.isSeniorOverride;
+                    const isSen = isSeniorPlayer(
+                      { birthDate: effBirth, isSeniorOverride: effOverride },
+                      seniorAgeThreshold
+                    );
+                    return (
+                      <button
+                        type="button"
+                        data-testid="btn-editor-toggle-senior"
+                        onClick={() =>
+                          updatePlayer(editingPlayerData.group.groupId, ep.id, (p) => ({
+                            ...p,
+                            isSeniorOverride: !isSen,
+                          }))
+                        }
+                        className={`px-2 py-2 rounded-xl text-xs font-black border cursor-pointer whitespace-nowrap shrink-0 ${
+                          isSen
+                            ? 'bg-amber-500 border-amber-600 text-stone-950 shadow-2xs'
+                            : 'bg-stone-100 border-stone-300 text-stone-600'
+                        }`}
+                      >
+                        {isSen ? '시니어✓' : '일반부'}
+                      </button>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -4240,7 +4329,9 @@ export function ClubQuickScoringModal({
                                   {cBad ? '⚠️ ' : ''}
                                   소계 {cSum > 0 ? `${cSum}타` : '-'}
                                   {cBad
-                                    ? pSub > 0
+                                    ? cStatus.reason === 'TOTAL_ONLY'
+                                      ? ' · 총합 칸 확인'
+                                      : pSub > 0
                                       ? ` ≠ 종이 ${pSub}타`
                                       : ' · 오인식 의심'
                                     : pSub > 0

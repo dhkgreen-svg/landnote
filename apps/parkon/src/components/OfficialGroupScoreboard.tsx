@@ -115,10 +115,11 @@ export function checkScoreboardPlayerMismatch(
 }
 
 /**
- * 특정 9홀 코스(A/B/C/D 중 1개)만 불일치인지 정확히 판별합니다.
- * - 코스별 종이 소계가 있으면 해당 코스 소계 vs 9홀 합계 비교
+ * 특정 9홀 코스(A/B/C/D 중 1개)만 불일치인지 판별합니다.
+ * - 코스별 종이 소계가 있으면 해당 코스 소계 vs 9홀 합계 비교 (틀린 코스만 노란색)
  * - 일부 코스만 소계가 있으면 나머지 코스 기대 소계를 역산해 불일치 코스만 특정
- * - 총합계만 있고 코스별 소계가 전혀 없을 때는 가장 의심스러운 1개 9홀 코스만 노란색으로 표시 (두 코스 동시 노란색 방지)
+ * - 코스 소계는 모두 맞는데 총합 칸만 다르면 어느 코스인지 특정할 수 없으므로 전체 코스 노란색 (reason: TOTAL_ONLY)
+ * - 코스 소계가 전혀 없고 총합만 다르면 놓치지 않도록 전체 코스 노란색 (reason: UNKNOWN)
  */
 export function getCourseMismatchStatus(
   p: ScoreboardPlayerInput,
@@ -127,7 +128,13 @@ export function getCourseMismatchStatus(
   courses: string[],
   course?: Course | null,
   holePars?: Record<number, number>
-): { isBad: boolean; holeSum: number; paperSub: number; hasCourseSpecificSub: boolean } {
+): {
+  isBad: boolean;
+  holeSum: number;
+  paperSub: number;
+  hasCourseSpecificSub: boolean;
+  reason?: 'COURSE_SUB' | 'TOTAL_ONLY' | 'INFERRED' | 'UNKNOWN';
+} {
   const safeCourses = courses && courses.length > 0 ? courses : ['A', 'B'];
   const startH = courseIdx * 9 + 1;
   let holeSum = 0;
@@ -136,7 +143,21 @@ export function getCourseMismatchStatus(
   const hasCourseSpecificSub = paperSub > 0 && holeSum > 0;
 
   if (hasCourseSpecificSub) {
-    return { isBad: paperSub !== holeSum, holeSum, paperSub, hasCourseSpecificSub: true };
+    if (paperSub !== holeSum) {
+      return { isBad: true, holeSum, paperSub, hasCourseSpecificSub: true, reason: 'COURSE_SUB' };
+    }
+    // 이 코스 소계는 맞음. 단, 모든 코스 소계가 다 맞는데 총합 칸만 다르면 총합 칸 오기/오독 → 전체 코스 확인 필요
+    const auditAll = checkScoreboardPlayerMismatch(p, safeCourses);
+    const allCoursesHaveSub = safeCourses.every((cL, ci) => {
+      const sub = Number(p.paperCourseTotals?.[cL] || p.allPaperCourseTotals?.[cL]) || 0;
+      let hs = 0;
+      for (let i = 0; i < 9; i++) hs += Number(p.scores?.[ci * 9 + 1 + i]) || 0;
+      return sub > 0 && hs > 0;
+    });
+    if (auditAll.totalDiff !== 0 && auditAll.courseDiffs.length === 0 && allCoursesHaveSub) {
+      return { isBad: true, holeSum, paperSub: 0, hasCourseSpecificSub: false, reason: 'TOTAL_ONLY' };
+    }
+    return { isBad: false, holeSum, paperSub, hasCourseSpecificSub: true };
   }
 
   const audit = checkScoreboardPlayerMismatch(p, safeCourses);
@@ -163,6 +184,7 @@ export function getCourseMismatchStatus(
       holeSum,
       paperSub: inferredPaperSub,
       hasCourseSpecificSub: true,
+      reason: 'INFERRED',
     };
   }
 
@@ -172,6 +194,7 @@ export function getCourseMismatchStatus(
     holeSum,
     paperSub: 0,
     hasCourseSpecificSub: false,
+    reason: 'UNKNOWN',
   };
 }
 
