@@ -255,6 +255,7 @@ export interface ClubChronicleTournament {
     playersCount: number;
   }[];
   notes?: string;
+  rosterSynced?: boolean;
   archivedAt: string;
 }
 
@@ -273,6 +274,7 @@ export interface ParkGolfClub {
   memberCount: number;       // 회원 수
   members: ClubMember[];     // 소속 활성 회원 명부
   archivedMembers?: ArchivedClubMember[]; // [NEW] 탈퇴 회원 비밀 보관함 (복귀 시 원상 회복)
+  removedMemberNames?: string[]; // [NEW] 명시적 삭제/탈퇴 처리된 이름 목록 (자동 재편입 방지)
   chronicles?: ClubChronicleTournament[]; // [NEW] 클럽 영구 대회 연대기 (실록)
   pendingMembers?: { id: string; name: string; phone?: string; requestedAt: string; message?: string; memberCode?: string; diamondTier?: string; totalCompleted9Holes?: number }[]; // 가입 승인 대기 명단
   isPublic: boolean;         // 공개 여부

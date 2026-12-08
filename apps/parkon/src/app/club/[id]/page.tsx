@@ -489,12 +489,12 @@ function ClubRoomDetailContent() {
   const effectiveUserName = currentUser;
 
   // 3. 엄격한 권한(Role) 기반 단방향 자동 판정:
-  // 오직 클럽 주관자/총무로 지정된 계정(isHost)만 총무 관제 모드로 진입.
-  // 그 외의 모든 일반 회원은 선택권 없이 무조건 '일반 참가자 초단순 모드'로만 고정 렌더링.
+  // 클럽 주관자/회장/총무(공동 최고 운영진) 계정만 운영 관제 모드로 진입.
   const isHost =
     currentUser === '김총무' ||
     currentUser.includes('김총무') ||
-    Boolean(room?.hostName && (currentUser.includes(room.hostName) || room.hostName.includes(currentUser)));
+    Boolean(room?.hostName && (currentUser.includes(room.hostName) || room.hostName.includes(currentUser))) ||
+    Boolean(room?.clubId && currentUser && ClubStorage.isCurrentUserClubExecutive(ClubStorage.getClubById(room.clubId), currentUser));
 
   const isDev = process.env.NODE_ENV !== 'production';
 

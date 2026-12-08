@@ -170,6 +170,7 @@ export default function ClubGatheringHomePage() {
   const [showCreateClubModal, setShowCreateClubModal] = useState(false);
   const [showClubBrowseModal, setShowClubBrowseModal] = useState(false);
   const [selectedClubDetail, setSelectedClubDetail] = useState<ParkGolfClub | null>(null);
+  useBackHandler(Boolean(selectedClubDetail), () => setSelectedClubDetail(null));
   const [clubInvitations, setClubInvitations] = useState<ClubInvitation[]>([]);
 
   // 클럽 환경 설정(톱니바퀴) 모달 및 안전 탈퇴/삭제 2중 확인 모달 상태
@@ -177,9 +178,15 @@ export default function ClubGatheringHomePage() {
   const [confirmLeaveTarget, setConfirmLeaveTarget] = useState<ParkGolfClub | null>(null);
   const [confirmDeleteClubTarget, setConfirmDeleteClubTarget] = useState<ParkGolfClub | null>(null);
   const [memberRemoveTarget, setMemberRemoveTarget] = useState<{ clubId: string; clubName: string; memberId: string; memberName: string } | null>(null);
+  const [detailAddMemberModalOpen, setDetailAddMemberModalOpen] = useState<boolean>(false);
+  const [detailNewMemberName, setDetailNewMemberName] = useState<string>('');
+  const [detailNewMemberGender, setDetailNewMemberGender] = useState<'M' | 'F'>('M');
+  const [detailNewMemberSenior, setDetailNewMemberSenior] = useState<boolean>(false);
+  const [detailNewMemberRole, setDetailNewMemberRole] = useState<'MEMBER' | 'MANAGER' | 'PRESIDENT'>('MEMBER');
   useBackHandler(Boolean(confirmLeaveTarget), () => setConfirmLeaveTarget(null));
   useBackHandler(Boolean(confirmDeleteClubTarget), () => setConfirmDeleteClubTarget(null));
   useBackHandler(Boolean(memberRemoveTarget), () => setMemberRemoveTarget(null));
+  useBackHandler(Boolean(detailAddMemberModalOpen), () => setDetailAddMemberModalOpen(false));
   const [clubNoticeAlertEnabled, setClubNoticeAlertEnabled] = useState<boolean>(true);
   const [clubRealtimeSyncEnabled, setClubRealtimeSyncEnabled] = useState<boolean>(true);
 
@@ -203,6 +210,7 @@ export default function ClubGatheringHomePage() {
   const [onlyRecruitingFilter, setOnlyRecruitingFilter] = useState(false);
 
   const [managingClub, setManagingClub] = useState<ParkGolfClub | null>(null);
+  useBackHandler(Boolean(managingClub), () => setManagingClub(null));
   const [managingClubTab, setManagingClubTab] = useState<'INVITE' | 'PENDING' | 'MEMBERS' | 'DUES' | 'CHRONICLE'>('MEMBERS');
   // [NEW] 오프라인(수기) 회원 등록 폼 상태
   const [showOfflineMemberForm, setShowOfflineMemberForm] = useState(false);
@@ -232,6 +240,10 @@ export default function ClubGatheringHomePage() {
     currentRole: string;
     customRoleName?: string;
   } | null>(null);
+  useBackHandler(Boolean(roleModalMember), () => {
+    setRoleModalMember(null);
+    setCustomRoleInput('');
+  });
   const [customRoleInput, setCustomRoleInput] = useState('');
   // [NEW] 50인 이상 대규모 클럽 회원 검색 및 직책 · 시니어부 필터 상태
   const [memberSearchTerm, setMemberSearchTerm] = useState('');
@@ -560,21 +572,9 @@ export default function ClubGatheringHomePage() {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  // [권한 제어] 특정 클럽의 총무/회장(임원진) 권한 여부 판별 (본인 실명 기준 엄격 판별)
+  // [권한 제어] 특정 클럽의 회장/총무(공동 최고 운영진) 권한 여부 판별
   const isClubExecutive = (club: ParkGolfClub | null | undefined): boolean => {
-    if (!club) return false;
-    const selfName = (ParkOnStorage.getUserDisplayName(club.id) || ParkOnStorage.getUserDisplayName()).trim();
-    if (!selfName || selfName === '플레이어' || selfName === '파크골퍼') return false;
-    const myMemberInfo = club.members?.find(
-      (m) => m.name.trim() === selfName || m.name.replace('(본인)', '').trim() === selfName
-    );
-    const actualManager =
-      myMemberInfo?.role === 'MANAGER' ||
-      Boolean(selfName && club.managerName?.includes(selfName));
-    const actualPresident =
-      myMemberInfo?.role === 'PRESIDENT' ||
-      Boolean(selfName && club.presidentName?.includes(selfName));
-    return Boolean(actualManager || actualPresident);
+    return ClubStorage.isCurrentUserClubExecutive(club);
   };
 
   // [권한 제어] 사용자가 속한 클럽 중 하나라도 총무/임원진 권한이 있는지 여부 (100% 자동 직책 판별)
@@ -1373,7 +1373,7 @@ ${shareUrl}`;
     showToast(`🚪 '${club.name}' 클럽에서 안전하게 탈퇴되었습니다. (과거 대회 이력은 비밀 보관소에 영구 보존되며 재가입 시 원상 복구됩니다)`);
   };
 
-  // 관리자/총무: 회원 탈퇴 처리(보관소 이동) 또는 영구 삭제 실행
+  // 관리자(회장·총무): 회원 탈퇴 처리(보관소 이동) 또는 영구 삭제 실행
   const handleExecuteRemoveMember = (mode: 'ARCHIVE' | 'DELETE') => {
     if (!memberRemoveTarget) return;
     const res = ClubStorage.removeClubMember(memberRemoveTarget.clubId, memberRemoveTarget.memberId, mode);
@@ -1381,6 +1381,9 @@ ${shareUrl}`;
       refreshAllData();
       if (managingClub?.id === memberRemoveTarget.clubId && res.updatedClub) {
         setManagingClub({ ...res.updatedClub });
+      }
+      if (selectedClubDetail?.id === memberRemoveTarget.clubId && res.updatedClub) {
+        setSelectedClubDetail({ ...res.updatedClub });
       }
       showToast(
         mode === 'ARCHIVE'
@@ -1484,7 +1487,7 @@ ${shareUrl}`;
     }
   };
 
-  // 직책 임명 및 위임 (회장 / 부회장 / 총무 / 감사 / 이사 / 경기위원장 / 맞춤직책 / 일반 회원)
+  // 직책 임명 및 위임 (회장 / 총무 / 회장 겸 총무 / 부회장 / 감사 / 이사 / 경기위원장 / 맞춤직책 / 일반 회원)
   const handleAssignRole = (
     clubId: string,
     memberId: string,
@@ -1494,6 +1497,8 @@ ${shareUrl}`;
   ) => {
     const roleLabel = customRoleName?.trim()
       ? customRoleName.trim()
+      : newRole === 'PRESIDENT_MANAGER'
+      ? '회장 겸 총무'
       : newRole === 'PRESIDENT'
       ? '회장'
       : newRole === 'VICE_PRESIDENT'
@@ -1508,12 +1513,17 @@ ${shareUrl}`;
       ? '경기위원장'
       : '일반 회원';
 
-    const success = ClubStorage.updateMemberRole(clubId, memberId, newRole, customRoleName);
+    const effectiveCustom =
+      newRole === 'PRESIDENT_MANAGER' ? '회장 겸 총무' : customRoleName;
+    const success = ClubStorage.updateMemberRole(clubId, memberId, newRole, effectiveCustom);
     if (success) {
       refreshAllData();
       const updated = ClubStorage.getClubById(clubId);
       if (updated && managingClub?.id === clubId) {
-        setManagingClub(updated);
+        setManagingClub({ ...updated });
+      }
+      if (updated && selectedClubDetail?.id === clubId) {
+        setSelectedClubDetail({ ...updated });
       }
       showToast(`🎖️ '${memberName || '회원'}'님이 '${roleLabel}'(으)로 임명되었습니다.`);
       setRoleModalMember(null);
@@ -2229,16 +2239,16 @@ ${shareUrl}`;
 
                   const actualManager =
                     myMemberInfo?.role === 'MANAGER' ||
+                    Boolean(myMemberInfo?.customRoleName?.includes('총무')) ||
                     Boolean(selfName && club.managerName.includes(selfName));
                   const actualPresident =
                     myMemberInfo?.role === 'PRESIDENT' ||
+                    Boolean(myMemberInfo?.customRoleName?.includes('회장') && !myMemberInfo?.customRoleName?.includes('부회장')) ||
                     Boolean(selfName && club.presidentName.includes(selfName));
-                  const actualExecutive = actualManager || actualPresident;
-
-                  // 대표님 지시: 클럽별 실제 권한(총무/회장 등)에 따라 100% 자동 직책 판별
-                  const isExecutive = actualExecutive;
-                  const isManager = isExecutive && actualManager;
-                  const isPresident = isExecutive && !isManager && actualPresident;
+                  const isExecutive = isClubExecutive(club);
+                  const isDualPresMgr = isExecutive && actualPresident && actualManager;
+                  const isManager = isExecutive && !isDualPresMgr && actualManager;
+                  const isPresident = isExecutive && !isDualPresMgr && !isManager;
                   const pendingCount = club.pendingMembers?.length || 0;
 
                   const thisClubHasActiveGathering = Boolean(
@@ -2269,15 +2279,20 @@ ${shareUrl}`;
                               <ShieldCheck className="w-3 h-3 text-emerald-700" />
                               {isJapanese ? '所属クラブ' : '내 소속 클럽'}
                             </span>
-                            {isManager ? (
+                            {isDualPresMgr ? (
                               <span className="bg-amber-100 text-amber-950 border border-amber-400 text-[10px] font-black px-2 py-0.5 rounded-md flex items-center gap-1">
                                 <span>👑</span>
-                                <span>{isJapanese ? '総務 (管理者権限)' : '총무 (본인 관리 권한)'}</span>
+                                <span>{isJapanese ? '会長兼総務 (管理権限)' : '회장 겸 총무 (관리 권한)'}</span>
                               </span>
                             ) : isPresident ? (
-                              <span className="bg-purple-100 text-purple-950 border border-purple-400 text-[10px] font-black px-2 py-0.5 rounded-md flex items-center gap-1">
-                                <span>🎖️</span>
-                                <span>{isJapanese ? '会長 / 役員 (本人)' : '회장 / 임원 (본인)'}</span>
+                              <span className="bg-amber-100 text-amber-950 border border-amber-400 text-[10px] font-black px-2 py-0.5 rounded-md flex items-center gap-1">
+                                <span>👑</span>
+                                <span>{isJapanese ? '会長 (管理権限)' : '회장 (관리 권한)'}</span>
+                              </span>
+                            ) : isManager ? (
+                              <span className="bg-emerald-100 text-emerald-950 border border-emerald-400 text-[10px] font-black px-2 py-0.5 rounded-md flex items-center gap-1">
+                                <span>📋</span>
+                                <span>{isJapanese ? '総務 (管理権限)' : '총무 (관리 권한)'}</span>
                               </span>
                             ) : (
                               <span className="bg-emerald-50 text-emerald-800 border border-emerald-300 text-[10px] font-black px-2 py-0.5 rounded-md flex items-center gap-1">
@@ -6128,9 +6143,11 @@ ${shareUrl}`;
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL 3-0-1: 회원 직책 임명 & 맞춤 직책 직접 수정 모달 */}
+      {/* MODAL 3-0-1: 회원 직책 임명 & 맞춤 직책 직접 수정 모달 (회원 명부 & 회원 관리 공용) */}
       {/* ========================================================================= */}
-      {roleModalMember && managingClub && (
+      {roleModalMember && (managingClub || selectedClubDetail) && (() => {
+        const activeRoleClub = managingClub || selectedClubDetail!;
+        return (
         <div className="fixed inset-0 z-[100] bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-fadeIn">
           <div className="bg-white rounded-3xl w-full max-w-sm shadow-2xl border border-stone-200 overflow-hidden flex flex-col my-auto max-h-[92vh]">
             {/* 헤더 */}
@@ -6175,20 +6192,26 @@ ${shareUrl}`;
                     {
                       role: 'PRESIDENT',
                       label: isJapanese ? '👑 会長' : '👑 회장',
-                      desc: isJapanese ? 'クラブ統括代表' : '클럽 총괄 대표',
+                      desc: isJapanese ? 'クラブ統括代表' : '클럽 대표 · 명단/실록 관리',
                       style: 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-950 font-black',
+                    },
+                    {
+                      role: 'MANAGER',
+                      label: isJapanese ? '📋 総務' : '📋 총무',
+                      desc: isJapanese ? '事務・会計統括' : '살림 총괄 · 명단/실록 관리',
+                      style: 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-950 font-black',
+                    },
+                    {
+                      role: 'PRESIDENT_MANAGER',
+                      label: isJapanese ? '👑 会長兼総務' : '👑 회장 겸 총무',
+                      desc: isJapanese ? '代表・事務兼任' : '1인 대표·총무 겸직',
+                      style: 'bg-gradient-to-r from-amber-100 to-emerald-50 hover:from-amber-200 border-amber-400 text-stone-950 font-black col-span-2',
                     },
                     {
                       role: 'VICE_PRESIDENT',
                       label: isJapanese ? '🥈 副会長' : '🥈 부회장',
                       desc: isJapanese ? '会長補佐' : '회장단 보좌',
                       style: 'bg-amber-50/60 hover:bg-amber-100 border-amber-200 text-amber-900 font-black',
-                    },
-                    {
-                      role: 'MANAGER',
-                      label: isJapanese ? '📋 総務' : '📋 총무',
-                      desc: isJapanese ? '事務・会計統括' : '클럽 살림·재무 총괄',
-                      style: 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-950 font-black',
                     },
                     {
                       role: 'AUDITOR',
@@ -6212,9 +6235,10 @@ ${shareUrl}`;
                     <button
                       key={item.role}
                       type="button"
+                      data-testid={`btn-assign-role-${item.role}`}
                       onClick={() =>
                         handleAssignRole(
-                          managingClub.id,
+                          activeRoleClub.id,
                           roleModalMember.memberId,
                           item.role,
                           undefined,
@@ -6230,7 +6254,7 @@ ${shareUrl}`;
                 </div>
               </div>
 
-              {/* 2. 맞춤 직책 직접 입력 / 수정 (대표님 핵심 요구사항) */}
+              {/* 2. 맞춤 직책 직접 입력 / 수정 */}
               <div className="space-y-2 pt-2 border-t border-stone-200">
                 <div className="text-[11px] font-black text-stone-800 flex items-center justify-between">
                   <span className="flex items-center gap-1">
@@ -6245,7 +6269,6 @@ ${shareUrl}`;
                     {isJapanese ? '筆頭副会長、女性副会長、顧問、指導部長などクラブ独自の役職名を自由に入力できます。' : '수석부회장, 여성부회장, 고문, 훈련부장 등 우리 클럽만의 직책명을 원하는 대로 직접 적을 수 있습니다.'}
                   </p>
 
-                  {/* 빠른 추천 칩 버튼들 */}
                   <div className="flex flex-wrap gap-1.5">
                     {(isJapanese ? ['筆頭副会長', '女性副会長', '顧問', '指導部長', '広報理事', '競技部長'] : ['수석부회장', '여성부회장', '고문', '훈련부장', '홍보이사', '경기부장']).map((tag) => (
                       <button
@@ -6274,7 +6297,7 @@ ${shareUrl}`;
                       onClick={() => {
                         if (!customRoleInput.trim()) return;
                         handleAssignRole(
-                          managingClub.id,
+                          activeRoleClub.id,
                           roleModalMember.memberId,
                           'CUSTOM',
                           customRoleInput.trim(),
@@ -6297,9 +6320,10 @@ ${shareUrl}`;
               <div className="pt-2 border-t border-stone-200 flex justify-between items-center gap-2">
                 <button
                   type="button"
+                  data-testid="btn-assign-role-MEMBER"
                   onClick={() =>
                     handleAssignRole(
-                      managingClub.id,
+                      activeRoleClub.id,
                       roleModalMember.memberId,
                       'MEMBER',
                       undefined,
@@ -6324,7 +6348,8 @@ ${shareUrl}`;
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* ⚔️ 클럽 대항전(교류전) 공식 개설 모달 */}
       {clubMatchModal && (
@@ -6572,37 +6597,112 @@ ${shareUrl}`;
             </div>
 
             <div className="p-4 space-y-3 max-h-[70vh] overflow-y-auto text-xs">
-              {clubDetailTab === 'MEMBERS' && (
-                <div className="bg-emerald-50 p-3 rounded-2xl border border-emerald-200 text-emerald-950 space-y-1">
-                  <div className="flex justify-between font-black">
-                    <span>{isJapanese ? `会長: ${selectedClubDetail.presidentName}` : `회장: ${selectedClubDetail.presidentName}`}</span>
-                    <span>{isJapanese ? `総務: ${selectedClubDetail.managerName}` : `총무: ${selectedClubDetail.managerName}`}</span>
+              {/* 탭 1: 소속 회원 명부 (상단 불필요 박스 완전 제거 · 회장 ➔ 총무 ➔ 회원 직책순 자동 정렬 · 회장/총무 즉시 관리 지원) */}
+              {clubDetailTab === 'MEMBERS' && (() => {
+                const canManageHere = isClubExecutive(selectedClubDetail);
+                const sortedDetailMembers = [...(selectedClubDetail.members || [])];
+                const existingCleanSet = new Set(
+                  sortedDetailMembers.map((m) => m.name.replace(/\(본인\)/g, '').trim()).filter(Boolean)
+                );
+                const unsyncedChroniclePlayersCount = (() => {
+                  if (!canManageHere) return 0;
+                  const chrs = ClubStorage.getClubChronicles(selectedClubDetail.id);
+                  const missing = new Set<string>();
+                  chrs.forEach((chr) => {
+                    (chr.rankings || []).forEach((r) => {
+                      if (r.isGuest) return;
+                      const cn = (r.playerName || '').replace(/\(본인\)/g, '').trim();
+                      if (cn && cn.length >= 2 && !existingCleanSet.has(cn)) {
+                        missing.add(cn);
+                      }
+                    });
+                  });
+                  return missing.size;
+                })();
+
+                return (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <h4 data-testid="detail-members-heading" className="font-black text-stone-900">
+                      {isJapanese ? `所属会員名簿 (${sortedDetailMembers.length}名)` : `소속 회원 명부 (${sortedDetailMembers.length}명)`}
+                    </h4>
+                    {canManageHere && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {unsyncedChroniclePlayersCount > 0 && (
+                          <button
+                            type="button"
+                            data-testid="btn-detail-sync-chronicle-members"
+                            onClick={() => {
+                              const res = ClubStorage.syncMembersFromChronicles(selectedClubDetail.id);
+                              if (res.club) {
+                                setSelectedClubDetail({ ...res.club });
+                                refreshAllData();
+                                showToast(
+                                  res.addedCount > 0
+                                    ? `✅ 대회 실록 참가자 ${res.addedCount}명이 회원 명부에 반영되었습니다!`
+                                    : '모든 실록 참가자가 이미 회원 명부에 등록되어 있습니다.'
+                                );
+                              }
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 font-black text-[11px] cursor-pointer shadow-2xs transition active:scale-95"
+                          >
+                            📥 실록 명단 반영 (+{unsyncedChroniclePlayersCount})
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          data-testid="btn-detail-open-add-member"
+                          onClick={() => {
+                            setDetailNewMemberName('');
+                            setDetailNewMemberGender('M');
+                            setDetailNewMemberSenior(false);
+                            setDetailNewMemberRole('MEMBER');
+                            setDetailAddMemberModalOpen(true);
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-black text-[11px] cursor-pointer shadow-2xs transition active:scale-95"
+                        >
+                          + 회원 추가
+                        </button>
+                      </div>
+                    )}
                   </div>
-                  {selectedClubDetail.contactPhone && (
-                    <div className="text-stone-600 font-bold">
-                      {isJapanese ? `お問い合わせ: ${selectedClubDetail.contactPhone}` : `문의처: ${selectedClubDetail.contactPhone}`}
+
+                  {canManageHere && (
+                    <div className="px-2.5 py-1.5 rounded-xl bg-emerald-50/90 border border-emerald-200 text-[10.5px] font-bold text-emerald-950 flex items-center justify-between gap-2">
+                      <span>👑 회장 · 총무 관리 모드: 우측 직책 뱃지를 누르면 직책 변경이 가능합니다.</span>
                     </div>
                   )}
-                </div>
-              )}
 
-              {/* 탭 1: 소속 회원 명부 */}
-              {clubDetailTab === 'MEMBERS' && (
-                <div>
-                  <h4 className="font-black text-stone-900 mb-2">
-                    {isJapanese ? `所属会員名簿 (${selectedClubDetail.members.length}名)` : `소속 회원 명부 (${selectedClubDetail.members.length}명)`}
-                  </h4>
-                  <div className="space-y-1.5">
-                    {selectedClubDetail.members.map((m, idx) => {
+                  <div data-testid="detail-members-sorted-list" className="space-y-1.5">
+                    {sortedDetailMembers.map((m, idx) => {
                       const comp = getUserCompleted9Holes(m.name);
                       const tier = calculateTier(comp);
+                      const roleBadge = getRoleBadge(m.role, m.customRoleName);
+                      const cleanMName = m.name.replace(/\(본인\)/g, '').trim();
+                      const isTopExec =
+                        m.role === 'PRESIDENT' ||
+                        m.role === 'MANAGER' ||
+                        Boolean(m.customRoleName?.includes('회장') || m.customRoleName?.includes('총무'));
+                      const isSen = isSeniorPlayer(m, memberSeniorAgeThreshold);
+
                       return (
                         <div
                           key={m.id || idx}
-                          className="p-2.5 rounded-xl bg-stone-50 border border-stone-200 flex items-center justify-between font-bold text-stone-800"
+                          data-testid={`detail-member-row-${idx}`}
+                          className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 font-bold text-stone-800 ${
+                            isTopExec
+                              ? 'bg-amber-50/40 border-amber-200'
+                              : 'bg-stone-50 border-stone-200'
+                          }`}
                         >
-                          <span className="flex items-center gap-2 min-w-0">
-                            <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] flex items-center justify-center font-black shrink-0">
+                          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                            <span
+                              className={`w-5 h-5 rounded-full text-[10px] flex items-center justify-center font-black shrink-0 ${
+                                isTopExec
+                                  ? 'bg-amber-400 text-stone-950'
+                                  : 'bg-emerald-100 text-emerald-800'
+                              }`}
+                            >
                               {idx + 1}
                             </span>
                             <span className="truncate text-sm font-black text-stone-900">{m.name}</span>
@@ -6612,16 +6712,118 @@ ${shareUrl}`;
                               size="xs"
                               showLabel={true}
                             />
-                          </span>
-                          <span className="text-[10px] bg-stone-200 text-stone-700 px-2 py-0.5 rounded font-black shrink-0">
-                            {m.role === 'PRESIDENT' ? (isJapanese ? '👑 会長' : '👑 회장') : m.role === 'MANAGER' ? (isJapanese ? '📋 幹事' : '📋 총무') : (isJapanese ? '会員' : '회원')}
-                          </span>
+                            {canManageHere ? (
+                              <>
+                                <button
+                                  type="button"
+                                  data-testid={`btn-detail-gender-${cleanMName}`}
+                                  onClick={() => {
+                                    const nextG = m.gender === 'F' ? 'M' : 'F';
+                                    const upd = ClubStorage.updateMemberProfile(selectedClubDetail.id, m.id, {
+                                      gender: nextG,
+                                    });
+                                    if (upd) {
+                                      setSelectedClubDetail({ ...upd });
+                                      refreshAllData();
+                                    }
+                                  }}
+                                  className={`text-[10px] px-1.5 py-0.5 rounded font-black border cursor-pointer ${
+                                    m.gender === 'F'
+                                      ? 'bg-pink-50 text-pink-700 border-pink-200'
+                                      : 'bg-blue-50 text-blue-700 border-blue-200'
+                                  }`}
+                                >
+                                  {m.gender === 'F' ? '여' : '남'}
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`btn-detail-senior-${cleanMName}`}
+                                  onClick={() => {
+                                    const upd = ClubStorage.updateMemberProfile(selectedClubDetail.id, m.id, {
+                                      isSeniorOverride: !isSen,
+                                    });
+                                    if (upd) {
+                                      setSelectedClubDetail({ ...upd });
+                                      refreshAllData();
+                                    }
+                                  }}
+                                  className={`text-[10px] px-1.5 py-0.5 rounded font-black border cursor-pointer ${
+                                    isSen
+                                      ? 'bg-amber-100 text-amber-950 border-amber-300'
+                                      : 'bg-white text-stone-500 border-stone-200'
+                                  }`}
+                                >
+                                  {isSen ? '시니어✓' : '일반'}
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                {m.gender === 'F' && (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-pink-50 text-pink-700 border border-pink-200 font-black">
+                                    여
+                                  </span>
+                                )}
+                                {isSen && (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-300 font-black">
+                                    시니어
+                                  </span>
+                                )}
+                              </>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            {canManageHere ? (
+                              <>
+                                <button
+                                  type="button"
+                                  data-testid={`btn-detail-role-${cleanMName}`}
+                                  onClick={() => {
+                                    setCustomRoleInput(m.customRoleName || '');
+                                    setRoleModalMember({
+                                      memberId: m.id,
+                                      memberName: m.name,
+                                      currentRole: m.role,
+                                      customRoleName: m.customRoleName,
+                                    });
+                                  }}
+                                  className={`text-[10.5px] px-2 py-1 rounded-lg font-black cursor-pointer transition active:scale-95 ${roleBadge.style}`}
+                                  title="직책 변경"
+                                >
+                                  {roleBadge.text} ▾
+                                </button>
+                                {sortedDetailMembers.length > 1 && (
+                                  <button
+                                    type="button"
+                                    data-testid={`btn-detail-remove-${cleanMName}`}
+                                    onClick={() =>
+                                      setMemberRemoveTarget({
+                                        clubId: selectedClubDetail.id,
+                                        clubName: selectedClubDetail.name,
+                                        memberId: m.id,
+                                        memberName: m.name,
+                                      })
+                                    }
+                                    className="w-6 h-6 rounded-lg bg-white hover:bg-rose-50 text-stone-400 hover:text-rose-600 border border-stone-200 flex items-center justify-center text-xs font-black cursor-pointer transition"
+                                    title="회원 탈퇴 · 삭제"
+                                  >
+                                    ✕
+                                  </button>
+                                )}
+                              </>
+                            ) : (
+                              <span className={`text-[10px] px-2 py-0.5 rounded-lg font-black ${roleBadge.style}`}>
+                                {roleBadge.text}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       );
                     })}
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {/* 탭 2: 💎 클럽 다이아몬드 명예의 전당 (누적 완주 횟수 랭킹) */}
               {clubDetailTab === 'HALL_OF_FAME' && (
@@ -6903,6 +7105,150 @@ ${shareUrl}`;
                   {isJapanese ? '閉じる' : '닫기'}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: 회원 명부 내 1초 회원 직접 추가 팝업 (단계별 팝업창 UX 표준 · LIFO 뒤로가기 연동) */}
+      {detailAddMemberModalOpen && selectedClubDetail && (
+        <div
+          data-testid="modal-detail-add-member"
+          onClick={() => setDetailAddMemberModalOpen(false)}
+          className="fixed inset-0 z-[100] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl w-full max-w-sm shadow-2xl border-2 border-emerald-500 overflow-hidden"
+          >
+            <div className="px-4 py-3 bg-emerald-900 text-white flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setDetailAddMemberModalOpen(false)}
+                className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-black cursor-pointer"
+              >
+                ← 이전
+              </button>
+              <span className="font-black text-sm">+ 회원 명부 추가</span>
+              <button
+                type="button"
+                onClick={() => setDetailAddMemberModalOpen(false)}
+                className="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-xs cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3 text-xs">
+              <div>
+                <label className="font-black text-stone-700 block mb-1">회원 성함 (한 줄에 여러 명도 가능)</label>
+                <input
+                  type="text"
+                  data-testid="input-detail-add-member-name"
+                  value={detailNewMemberName}
+                  onChange={(e) => setDetailNewMemberName(e.target.value)}
+                  placeholder="예: 홍길동 (또는 김철수, 이영희)"
+                  className="w-full px-3 py-2.5 bg-stone-50 border-2 border-stone-300 rounded-xl text-sm font-black text-stone-900 focus:border-emerald-600 focus:outline-hidden"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setDetailNewMemberGender('M')}
+                    className={`py-2 rounded-xl font-black border cursor-pointer ${
+                      detailNewMemberGender === 'M'
+                        ? 'bg-blue-600 text-white border-blue-700'
+                        : 'bg-stone-50 text-stone-600 border-stone-200'
+                    }`}
+                  >
+                    남자
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailNewMemberGender('F')}
+                    className={`py-2 rounded-xl font-black border cursor-pointer ${
+                      detailNewMemberGender === 'F'
+                        ? 'bg-pink-600 text-white border-pink-700'
+                        : 'bg-stone-50 text-stone-600 border-stone-200'
+                    }`}
+                  >
+                    여자
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setDetailNewMemberSenior((v) => !v)}
+                  className={`py-2 rounded-xl font-black border cursor-pointer ${
+                    detailNewMemberSenior
+                      ? 'bg-amber-500 text-stone-950 border-amber-600'
+                      : 'bg-stone-50 text-stone-600 border-stone-200'
+                  }`}
+                >
+                  {detailNewMemberSenior ? '👴 시니어부 ✓' : '일반부'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { key: 'MEMBER', label: '일반 회원' },
+                    { key: 'MANAGER', label: '📋 총무' },
+                    { key: 'PRESIDENT', label: '👑 회장' },
+                  ] as const
+                ).map((rOpt) => (
+                  <button
+                    key={rOpt.key}
+                    type="button"
+                    onClick={() => setDetailNewMemberRole(rOpt.key)}
+                    className={`py-2 rounded-xl font-black border cursor-pointer ${
+                      detailNewMemberRole === rOpt.key
+                        ? 'bg-emerald-700 text-white border-emerald-800'
+                        : 'bg-stone-50 text-stone-600 border-stone-200'
+                    }`}
+                  >
+                    {rOpt.label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                data-testid="btn-detail-submit-add-member"
+                disabled={!detailNewMemberName.trim()}
+                onClick={() => {
+                  const names = detailNewMemberName
+                    .split(/[,/\n]+/)
+                    .map((s) => s.trim())
+                    .filter((s) => s.length >= 2);
+                  if (names.length === 0) return;
+                  const entries = names.map((nm, idx) => ({
+                    name: nm,
+                    gender: detailNewMemberGender,
+                    isSeniorOverride: detailNewMemberSenior ? true : undefined,
+                    role: idx === 0 ? detailNewMemberRole : ('MEMBER' as const),
+                  }));
+                  const res = ClubStorage.registerOfflineMembers(selectedClubDetail.id, entries);
+                  if (res.club) {
+                    if (detailNewMemberRole === 'PRESIDENT' || detailNewMemberRole === 'MANAGER') {
+                      const addedMem = res.club.members.find((m) => m.name.trim() === names[0]);
+                      if (addedMem) {
+                        ClubStorage.updateMemberRole(selectedClubDetail.id, addedMem.id, detailNewMemberRole);
+                      }
+                    }
+                    const latest = ClubStorage.getClubById(selectedClubDetail.id) || res.club;
+                    setSelectedClubDetail({ ...latest });
+                    refreshAllData();
+                    setDetailAddMemberModalOpen(false);
+                    showToast(`✅ 회원 명부에 ${res.addedCount}명이 추가되었습니다!`);
+                  }
+                }}
+                className="w-full py-3 rounded-2xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white font-black text-sm cursor-pointer shadow-md"
+              >
+                ✓ 명부에 바로 등록
+              </button>
             </div>
           </div>
         </div>
@@ -7366,7 +7712,7 @@ ${shareUrl}`;
                             title={isExec ? '클럽 정기 월례회 및 자체 대회 개설' : '대회 개설은 총무 및 임원진 전용 권한입니다.'}
                           >
                             <span>{isExec ? '🏆' : '🔒'}</span>
-                            <span>{isExec ? (isJapanese ? '大会開催 (月例会)' : '대회 개최 (월례회)') : (isJapanese ? '大会開催 (総務専用)' : '대회 개최 (총무 전용)')}</span>
+                            <span>{isExec ? (isJapanese ? '大会開催 (月例会)' : '대회 개최 (월례회)') : (isJapanese ? '大会開催 (役員専用)' : '대회 개최 (회장·총무 전용)')}</span>
                           </button>
                         );
                       })()}
@@ -7418,13 +7764,13 @@ ${shareUrl}`;
                             <span className="truncate">
                               {isExec
                                 ? (isJapanese ? 'スコアカード写真判読・集計' : '스코어카드 사진 판독 · 집계')
-                                : (isJapanese ? '画像スコアボード集計 (総務専用)' : '이미지 스코어보드 집계 (총무 전용)')}
+                                : (isJapanese ? '画像スコアボード集計 (役員専用)' : '이미지 스코어보드 집계 (회장·총무 전용)')}
                             </span>
                           </span>
                           <span className={`text-[10.5px] px-2.5 py-0.5 rounded-lg shrink-0 font-black whitespace-nowrap ${
                             isExec ? 'bg-stone-950 text-amber-300' : 'bg-white/10 text-emerald-100'
                           }`}>
-                            {isExec ? (isJapanese ? '開始 ▶' : '시작 ▶') : (isJapanese ? '役員専用' : '총무 전용')}
+                            {isExec ? (isJapanese ? '開始 ▶' : '시작 ▶') : (isJapanese ? '役員専用' : '회장·총무 전용')}
                           </span>
                         </button>
                       </div>

@@ -114,6 +114,303 @@ function generateDefaultSeedFlash(): FlashGathering[] {
   return [];
 }
 
+function cleanClubPersonBaseName(raw?: string | null): string {
+  return String(raw || '')
+    .replace(/\(본인\)|\(게스트\)|\[게스트\]/g, '')
+    .trim();
+}
+
+function isValidRealClubPersonName(raw?: string | null): boolean {
+  const clean = cleanClubPersonBaseName(raw);
+  if (!clean || clean.length < 2) return false;
+  if (
+    ['공석', '미지정', '회장', '총무', '임원', '플레이어', '파크골퍼', '골퍼', '회원', '본인'].includes(
+      clean
+    )
+  ) {
+    return false;
+  }
+  if (/이름확인|^선수\s*\d*$|^동반자\s*\d*$|^게스트|^회원\d+$/i.test(clean)) {
+    return false;
+  }
+  return true;
+}
+
+export function getClubMemberRoleSortOrder(m: Pick<ClubMember, 'role' | 'customRoleName'>): number {
+  const custom = (m.customRoleName || '').trim();
+  const isPres =
+    m.role === 'PRESIDENT' || (custom.includes('회장') && !custom.includes('부회장'));
+  if (isPres) return 0;
+  const isMgr = m.role === 'MANAGER' || custom.includes('총무');
+  if (isMgr) return 1;
+  const isVp = m.role === 'VICE_PRESIDENT' || custom.includes('부회장');
+  if (isVp) return 2;
+  if (m.role !== 'MEMBER' || Boolean(custom)) return 3;
+  return 4;
+}
+
+function normalizeClubRosterAndRoles(rawClub: ParkGolfClub): { club: ParkGolfClub; changed: boolean } {
+  let changed = false;
+  const today = new Date().toISOString().slice(0, 10);
+  const joinedDefault = rawClub.createdAt?.slice(0, 10) || today;
+
+  // 1) 과거 시뮬레이션 더미 회원(회원02~회원60) 정화 및 중복 이름 병합
+  const rawMembers = Array.isArray(rawClub.members) ? rawClub.members : [];
+  const dedupMembers: ClubMember[] = [];
+  const seenNames = new Map<string, number>();
+
+  for (const m of rawMembers) {
+    if (!m || !m.name) {
+      changed = true;
+      continue;
+    }
+    const cleanN = cleanClubPersonBaseName(m.name);
+    if (!cleanN || /^회원\d+$/.test(cleanN)) {
+      changed = true;
+      continue;
+    }
+    const prevIdx = seenNames.get(cleanN);
+    if (prevIdx !== undefined) {
+      changed = true;
+      const prev = dedupMembers[prevIdx];
+      if (getClubMemberRoleSortOrder(m) < getClubMemberRoleSortOrder(prev)) {
+        dedupMembers[prevIdx] = { ...prev, ...m, name: m.name };
+      }
+      continue;
+    }
+    seenNames.set(cleanN, dedupMembers.length);
+    dedupMembers.push({ ...m });
+  }
+  if (dedupMembers.length !== rawMembers.length) {
+    changed = true;
+  }
+
+  const removedSet = new Set<string>([
+    ...(rawClub.archivedMembers || []).map((a) => cleanClubPersonBaseName(a.name)).filter(Boolean),
+    ...(rawClub.removedMemberNames || []).map((n) => cleanClubPersonBaseName(n)).filter(Boolean),
+  ]);
+
+  const cleanPres = cleanClubPersonBaseName(rawClub.presidentName);
+  const cleanMgr = cleanClubPersonBaseName(rawClub.managerName);
+  const validPres = isValidRealClubPersonName(cleanPres) && !removedSet.has(cleanPres);
+  const validMgr = isValidRealClubPersonName(cleanMgr) && !removedSet.has(cleanMgr);
+
+  const isMemberPres = (m: ClubMember) =>
+    m.role === 'PRESIDENT' ||
+    Boolean(m.customRoleName && m.customRoleName.includes('회장') && !m.customRoleName.includes('부회장'));
+  const isMemberMgr = (m: ClubMember) =>
+    m.role === 'MANAGER' || Boolean(m.customRoleName && m.customRoleName.includes('총무'));
+
+  // 2) [핵심 복구]: 명부에 창립자 1명만 있는데 '총무: 공석' 및 평회원(MEMBER)으로 강등되어 권한이 잠긴 경우 자동 복구!
+  if (
+    dedupMembers.length === 1 &&
+    !isMemberPres(dedupMembers[0]) &&
+    !isMemberMgr(dedupMembers[0])
+  ) {
+    const soleClean = cleanClubPersonBaseName(dedupMembers[0].name);
+    if (validPres && cleanPres !== soleClean) {
+      // 회장이 별도로 기재된 경우: 기존 1인 창립자는 총무(MANAGER)로 복원하고 회장도 명부에 정식 합류 (총 2명)
+      dedupMembers[0] = { ...dedupMembers[0], role: 'MANAGER', customRoleName: undefined };
+      dedupMembers.unshift({
+        id: `m_pres_${rawClub.id}`,
+        name: cleanPres,
+        role: 'PRESIDENT',
+        joinedAt: joinedDefault,
+      });
+      seenNames.clear();
+      dedupMembers.forEach((m, idx) => seenNames.set(cleanClubPersonBaseName(m.name), idx));
+      changed = true;
+    } else {
+      // 혼자 운영하는 1인 클럽인 경우: '회장 겸 총무' 자동 부여
+      dedupMembers[0] = {
+        ...dedupMembers[0],
+        role: 'PRESIDENT',
+        customRoleName: '회장 겸 총무',
+      };
+      changed = true;
+    }
+  }
+
+  // 3) 상단 presidentName / managerName에 있던 실제 인물이 명부(members)에서 누락되어 인원수가 안 맞던 문제 해소
+  let hasPres = dedupMembers.some(isMemberPres);
+  if (!hasPres && validPres) {
+    const existIdx = seenNames.get(cleanPres);
+    if (existIdx !== undefined) {
+      const target = dedupMembers[existIdx];
+      dedupMembers[existIdx] = {
+        ...target,
+        role: 'PRESIDENT',
+        customRoleName: isMemberMgr(target) ? '회장 겸 총무' : target.customRoleName,
+      };
+    } else {
+      seenNames.set(cleanPres, dedupMembers.length);
+      dedupMembers.push({
+        id: `m_pres_${rawClub.id}`,
+        name: cleanPres,
+        role: 'PRESIDENT',
+        joinedAt: joinedDefault,
+      });
+    }
+    hasPres = true;
+    changed = true;
+  }
+
+  let hasMgr = dedupMembers.some(isMemberMgr);
+  if (!hasMgr && validMgr) {
+    const existIdx = seenNames.get(cleanMgr);
+    if (existIdx !== undefined) {
+      const target = dedupMembers[existIdx];
+      if (isMemberPres(target)) {
+        dedupMembers[existIdx] = { ...target, role: 'PRESIDENT', customRoleName: '회장 겸 총무' };
+      } else {
+        dedupMembers[existIdx] = { ...target, role: 'MANAGER' };
+      }
+    } else {
+      seenNames.set(cleanMgr, dedupMembers.length);
+      dedupMembers.push({
+        id: `m_mgr_${rawClub.id}`,
+        name: cleanMgr,
+        role: 'MANAGER',
+        joinedAt: joinedDefault,
+        phone: rawClub.contactPhone || undefined,
+      });
+    }
+    hasMgr = true;
+    changed = true;
+  }
+
+  // 4) 기존에 이미 올라간 대회 실록(rosterSynced === undefined)의 정회원 참가자들을 회원 명부에 1회 자동 반영
+  let nextChronicles = rawClub.chronicles;
+  if (Array.isArray(rawClub.chronicles) && rawClub.chronicles.length > 0) {
+    let chrChanged = false;
+    nextChronicles = rawClub.chronicles.map((chr) => {
+      if (!chr || chr.rosterSynced !== undefined) return chr;
+      chrChanged = true;
+      const candidateMap = new Map<
+        string,
+        { name: string; gender?: 'M' | 'F'; birthDate?: string; isSeniorOverride?: boolean }
+      >();
+      if (Array.isArray(chr.quickScoreGroups)) {
+        chr.quickScoreGroups.forEach((g: any) => {
+          (g?.players || []).forEach((p: any) => {
+            if (!p || p.isGuest) return;
+            const cn = cleanClubPersonBaseName(p.name);
+            if (!isValidRealClubPersonName(cn) || removedSet.has(cn)) return;
+            if (!candidateMap.has(cn)) {
+              candidateMap.set(cn, {
+                name: cn,
+                gender: p.gender === 'F' ? 'F' : 'M',
+                birthDate: p.birthDate,
+                isSeniorOverride: p.isSeniorOverride,
+              });
+            }
+          });
+        });
+      }
+      if (Array.isArray(chr.rankings)) {
+        chr.rankings.forEach((r) => {
+          if (!r || r.isGuest) return;
+          const cn = cleanClubPersonBaseName(r.playerName);
+          if (!isValidRealClubPersonName(cn) || removedSet.has(cn)) return;
+          if (!candidateMap.has(cn)) {
+            candidateMap.set(cn, {
+              name: cn,
+              gender: r.gender === 'F' ? 'F' : 'M',
+            });
+          }
+        });
+      }
+      candidateMap.forEach((cand, cn) => {
+        if (seenNames.has(cn)) return;
+        seenNames.set(cn, dedupMembers.length);
+        dedupMembers.push({
+          id: `mem_chr_${chr.id}_${dedupMembers.length}`,
+          name: cand.name,
+          role: 'MEMBER',
+          joinedAt: chr.heldAt?.slice(0, 10) || today,
+          phone: '',
+          isOfflineMember: true,
+          rosterStatus: 'PROVISIONAL',
+          gender: cand.gender || 'M',
+          ...(cand.birthDate ? { birthDate: cand.birthDate } : {}),
+          ...(cand.isSeniorOverride !== undefined ? { isSeniorOverride: cand.isSeniorOverride } : {}),
+        });
+      });
+      return { ...chr, rosterSynced: true };
+    });
+    if (chrChanged) {
+      changed = true;
+    }
+  }
+
+  // 5) 명부에 단 1명만 있는 클럽이면 무조건 '회장 겸 총무' 부여, 다인 클럽인데 임원이 0명이면 첫 번째 회원을 임원으로 보호
+  if (dedupMembers.length === 1) {
+    const onlyM = dedupMembers[0];
+    if (onlyM.role !== 'PRESIDENT' || onlyM.customRoleName !== '회장 겸 총무') {
+      dedupMembers[0] = {
+        ...onlyM,
+        role: 'PRESIDENT',
+        customRoleName: '회장 겸 총무',
+      };
+      changed = true;
+    }
+  } else if (
+    dedupMembers.length > 1 &&
+    !dedupMembers.some((m) => isMemberPres(m) || isMemberMgr(m))
+  ) {
+    dedupMembers[0] = {
+      ...dedupMembers[0],
+      role: 'PRESIDENT',
+      customRoleName: '회장 겸 총무',
+    };
+    changed = true;
+  }
+
+  // 6) 명부 순서를 무조건 [1. 회장 ➔ 2. 총무 ➔ 부회장/임원 ➔ 일반 회원] 순으로 자동 정렬!
+  const sortedMembers = dedupMembers
+    .map((m, idx) => ({ m, idx, order: getClubMemberRoleSortOrder(m) }))
+    .sort((a, b) => (a.order !== b.order ? a.order - b.order : a.idx - b.idx))
+    .map((x) => x.m);
+
+  for (let i = 0; i < sortedMembers.length; i++) {
+    if (sortedMembers[i].id !== dedupMembers[i]?.id) {
+      changed = true;
+      break;
+    }
+  }
+
+  // 7) presidentName / managerName / memberCount를 명부 단일 기준으로 100% 일치화 ('공석' 제거)
+  const activePres = sortedMembers.find(isMemberPres);
+  const activeMgr = sortedMembers.find(isMemberMgr);
+  const derivedPresName = activePres ? cleanClubPersonBaseName(activePres.name) : '';
+  const derivedMgrName = activeMgr
+    ? cleanClubPersonBaseName(activeMgr.name)
+    : activePres && activePres.customRoleName?.includes('총무')
+    ? cleanClubPersonBaseName(activePres.name)
+    : '';
+  const derivedCount = sortedMembers.length;
+
+  if (
+    rawClub.presidentName !== derivedPresName ||
+    rawClub.managerName !== derivedMgrName ||
+    rawClub.memberCount !== derivedCount
+  ) {
+    changed = true;
+  }
+
+  return {
+    club: {
+      ...rawClub,
+      presidentName: derivedPresName,
+      managerName: derivedMgrName,
+      memberCount: derivedCount,
+      members: sortedMembers,
+      ...(nextChronicles !== rawClub.chronicles ? { chronicles: nextChronicles } : {}),
+    },
+    changed,
+  };
+}
+
 export const ClubStorage = {
   // 1. 전체 방 목록 조회
   getAllRooms(): ClubEventRoom[] {
@@ -2490,20 +2787,11 @@ ${link}`;
               return true;
             })
             .map((c) => {
-              if (Array.isArray(c.members)) {
-                const realMembers = c.members.filter(
-                  (m: any) => m && !/^회원\d+$/.test(String(m.name || '').trim())
-                );
-                if (realMembers.length !== c.members.length) {
-                  sanitizedAnyMembers = true;
-                  return {
-                    ...c,
-                    members: realMembers,
-                    memberCount: Math.max(1, realMembers.length),
-                  };
-                }
+              const norm = normalizeClubRosterAndRoles(c);
+              if (norm.changed) {
+                sanitizedAnyMembers = true;
               }
-              return c;
+              return norm.club;
             });
           if (userClubs.length !== parsed.length || sanitizedAnyMembers) {
             localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(userClubs));
@@ -2600,26 +2888,53 @@ ${link}`;
     const rawPres = (clubData.presidentName || '').trim();
     const resolvedPresidentName = !rawPres || rawPres === '회장' ? currentSelfName : rawPres;
 
-    const newClub: ParkGolfClub = {
+    const cleanPresInit = cleanClubPersonBaseName(resolvedPresidentName);
+    const cleanMgrInit = cleanClubPersonBaseName(resolvedManagerName);
+    const sameExec =
+      !isValidRealClubPersonName(cleanPresInit) ||
+      !isValidRealClubPersonName(cleanMgrInit) ||
+      cleanPresInit === cleanMgrInit;
+    const todayDate = new Date().toISOString().slice(0, 10);
+
+    const initialMembers: ClubMember[] = sameExec
+      ? [
+          {
+            id: `m_${Date.now()}`,
+            name: resolvedManagerName,
+            role: 'PRESIDENT',
+            customRoleName: '회장 겸 총무',
+            joinedAt: todayDate,
+            phone: clubData.contactPhone,
+          },
+        ]
+      : [
+          {
+            id: `m_pres_${Date.now()}`,
+            name: cleanPresInit,
+            role: 'PRESIDENT',
+            joinedAt: todayDate,
+          },
+          {
+            id: `m_mgr_${Date.now() + 1}`,
+            name: resolvedManagerName,
+            role: 'MANAGER',
+            joinedAt: todayDate,
+            phone: clubData.contactPhone,
+          },
+        ];
+
+    const newClub: ParkGolfClub = normalizeClubRosterAndRoles({
       id: newId,
       name: clubData.name,
       region: clubData.region,
       homeCourseId: clubData.homeCourseId,
       homeCourseName: clubData.homeCourseName,
       description: clubData.description,
-      presidentName: resolvedPresidentName,
+      presidentName: sameExec ? cleanMgrInit || resolvedManagerName : cleanPresInit,
       managerName: resolvedManagerName,
       contactPhone: clubData.contactPhone || '',
-      memberCount: 1,
-      members: [
-        {
-          id: `m_${Date.now()}`,
-          name: resolvedManagerName,
-          role: 'MANAGER',
-          joinedAt: new Date().toISOString().slice(0, 10),
-          phone: clubData.contactPhone,
-        },
-      ],
+      memberCount: initialMembers.length,
+      members: initialMembers,
       pendingMembers: [],
       isPublic: clubData.isPublic !== false,
       badgeColor: clubData.badgeColor || 'emerald',
@@ -2628,8 +2943,8 @@ ${link}`;
       recruitQuota: clubData.recruitQuota,
       recruitNotes: clubData.recruitNotes,
       annualDuesAmount: clubData.annualDuesAmount || 50000,
-      createdAt: new Date().toISOString().slice(0, 10),
-    };
+      createdAt: todayDate,
+    }).club;
 
     list.unshift(newClub);
     try {
@@ -3243,20 +3558,27 @@ ${shareUrl}`;
       }
     }
 
-    club.members = (club.members || []).filter((m) => m.id !== memberId);
-    club.memberCount = club.members.length;
+    const removedClean = cleanClubPersonBaseName(target.name);
+    const prevRemoved = new Set(club.removedMemberNames || []);
+    if (removedClean) prevRemoved.add(removedClean);
+    club.removedMemberNames = Array.from(prevRemoved);
 
-    if (club.managerName === target.name && club.members.length > 0) {
-      club.managerName = club.members[0].name;
+    club.members = (club.members || []).filter((m) => m.id !== memberId);
+    if (cleanClubPersonBaseName(club.managerName) === removedClean) {
+      club.managerName = '';
     }
-    if (club.presidentName === target.name && club.members.length > 0) {
-      club.presidentName = club.members[0].name;
+    if (cleanClubPersonBaseName(club.presidentName) === removedClean) {
+      club.presidentName = '';
     }
+
+    const clubIdx = list.findIndex((c) => c.id === clubId);
+    const normalized = normalizeClubRosterAndRoles(club).club;
+    if (clubIdx >= 0) list[clubIdx] = normalized;
 
     try {
       localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(list));
       triggerCloudClubSync();
-      return { success: true, updatedClub: club };
+      return { success: true, updatedClub: normalized };
     } catch {
       return { success: false };
     }
@@ -3746,51 +4068,84 @@ ${shareUrl}`;
     }
   },
 
-  // 회원의 직책(회장/부회장/총무/감사/이사/경기위원장/맞춤직책) 배정 및 클럽 공식 직책자 정보 연동
+  // 회원의 직책(회장/부회장/총무/회장 겸 총무/감사/이사/경기위원장/맞춤직책) 배정 및 명부 직책순 자동 정렬
   updateMemberRole(
     clubId: string,
     memberId: string,
-    newRole: 'PRESIDENT' | 'VICE_PRESIDENT' | 'MANAGER' | 'AUDITOR' | 'DIRECTOR' | 'CAPTAIN' | 'MEMBER' | string,
+    newRole: 'PRESIDENT' | 'VICE_PRESIDENT' | 'MANAGER' | 'PRESIDENT_MANAGER' | 'AUDITOR' | 'DIRECTOR' | 'CAPTAIN' | 'MEMBER' | string,
     customRoleName?: string
   ): boolean {
     const list = this.getAllClubs();
-    const club = list.find((c) => c.id === clubId);
-    if (!club) return false;
+    const clubIdx = list.findIndex((c) => c.id === clubId);
+    if (clubIdx === -1) return false;
+    const club = { ...list[clubIdx], members: (list[clubIdx].members || []).map((m) => ({ ...m })) };
 
     const targetMember = club.members.find((m) => m.id === memberId);
     if (!targetMember) return false;
 
     const effectiveName = customRoleName?.trim() || '';
+    const isDualExec =
+      newRole === 'PRESIDENT_MANAGER' ||
+      (effectiveName.includes('회장') && effectiveName.includes('총무'));
 
-    if (newRole === 'PRESIDENT' || effectiveName === '회장') {
+    if (isDualExec) {
       club.members.forEach((m) => {
-        if ((m.role === 'PRESIDENT' || m.customRoleName === '회장') && m.id !== memberId) {
+        if (m.id === memberId) return;
+        const cName = (m.customRoleName || '').trim();
+        if (
+          m.role === 'PRESIDENT' ||
+          m.role === 'MANAGER' ||
+          cName === '회장' ||
+          cName === '총무' ||
+          (cName.includes('회장') && cName.includes('총무'))
+        ) {
           m.role = 'MEMBER';
           m.customRoleName = undefined;
         }
       });
-      club.presidentName = targetMember.name;
+      targetMember.role = 'PRESIDENT';
+      targetMember.customRoleName = '회장 겸 총무';
+    } else if (newRole === 'PRESIDENT' || effectiveName === '회장') {
+      club.members.forEach((m) => {
+        if (m.id === memberId) return;
+        const cName = (m.customRoleName || '').trim();
+        if (cName.includes('회장') && cName.includes('총무')) {
+          // 기존 '회장 겸 총무'는 회장을 넘겨주고 자동으로 '총무' 유지
+          m.role = 'MANAGER';
+          m.customRoleName = undefined;
+        } else if (m.role === 'PRESIDENT' || cName === '회장') {
+          m.role = 'MEMBER';
+          m.customRoleName = undefined;
+        }
+      });
+      targetMember.role = 'PRESIDENT';
+      targetMember.customRoleName = effectiveName && effectiveName !== '회장' ? effectiveName : undefined;
     } else if (newRole === 'MANAGER' || effectiveName === '총무') {
       club.members.forEach((m) => {
-        if ((m.role === 'MANAGER' || m.customRoleName === '총무') && m.id !== memberId) {
+        if (m.id === memberId) return;
+        const cName = (m.customRoleName || '').trim();
+        if (cName.includes('회장') && cName.includes('총무')) {
+          // 기존 '회장 겸 총무'는 총무를 넘겨주고 자동으로 '회장' 유지
+          m.role = 'PRESIDENT';
+          m.customRoleName = undefined;
+        } else if (m.role === 'MANAGER' || cName === '총무') {
           m.role = 'MEMBER';
           m.customRoleName = undefined;
         }
       });
-      club.managerName = targetMember.name;
+      targetMember.role = 'MANAGER';
+      targetMember.customRoleName = effectiveName && effectiveName !== '총무' ? effectiveName : undefined;
     } else {
-      if (targetMember.role === 'PRESIDENT') {
-        club.presidentName = '공석';
-      } else if (targetMember.role === 'MANAGER') {
-        club.managerName = '공석';
-      }
+      targetMember.role = newRole;
+      targetMember.customRoleName = effectiveName ? effectiveName : undefined;
     }
 
-    targetMember.role = newRole;
-    targetMember.customRoleName = customRoleName?.trim() ? customRoleName.trim() : undefined;
+    const normalized = normalizeClubRosterAndRoles(club).club;
+    list[clubIdx] = normalized;
 
     try {
       localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(list));
+      triggerCloudClubSync();
       return true;
     } catch {
       return false;
@@ -4547,8 +4902,14 @@ ${shareUrl}`;
     });
 
     if (addedCount > 0) {
-      club.memberCount = club.members.length;
+      const clubIdx = clubs.findIndex((c) => c.id === clubId);
+      const addedCleanSet = new Set(entries.map((e) => cleanClubPersonBaseName(e.name)).filter(Boolean));
+      club.removedMemberNames = (club.removedMemberNames || []).filter((n) => !addedCleanSet.has(cleanClubPersonBaseName(n)));
+      const normalized = normalizeClubRosterAndRoles(club).club;
+      if (clubIdx >= 0) clubs[clubIdx] = normalized;
       localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(clubs));
+      triggerCloudClubSync();
+      return { addedCount, club: normalized };
     }
     return { addedCount, club };
   },
@@ -4680,14 +5041,17 @@ ${shareUrl}`;
     return digits.length >= 10;
   },
 
-  // 👑 현재 기기 사용자가 해당 클럽의 담당 총무·회장(임원)인지 안전하게 판별
+  // 👑 현재 기기 사용자가 해당 클럽의 회장·총무(공동 최고 운영진)인지 안전하게 판별
   isCurrentUserClubExecutive(club: ParkGolfClub | null | undefined, explicitSelfName?: string): boolean {
     if (!club) return false;
     let rawSelf = (explicitSelfName || '').trim();
-    if (!rawSelf && typeof window !== 'undefined') {
+    let userPhoneDigits = '';
+    if (typeof window !== 'undefined') {
       try {
-        const clubAlias = localStorage.getItem(`parkon_club_alias_${club.id}`);
-        if (clubAlias && clubAlias.trim()) rawSelf = clubAlias.trim();
+        if (!rawSelf) {
+          const clubAlias = localStorage.getItem(`parkon_club_alias_${club.id}`);
+          if (clubAlias && clubAlias.trim()) rawSelf = clubAlias.trim();
+        }
         if (!rawSelf) {
           const rawKakao = localStorage.getItem('parkon_kakao_user_v1');
           if (rawKakao) {
@@ -4695,31 +5059,45 @@ ${shareUrl}`;
             if (ku?.realName) rawSelf = String(ku.realName).trim();
           }
         }
-        if (!rawSelf) {
-          const rawProf = localStorage.getItem('parkon_user_profile_v1');
-          if (rawProf) {
-            const pf = JSON.parse(rawProf);
-            if (pf?.userName) rawSelf = String(pf.userName).trim();
-          }
+        const rawProf = localStorage.getItem('parkon_user_profile_v1');
+        if (rawProf) {
+          const pf = JSON.parse(rawProf);
+          if (!rawSelf && pf?.userName) rawSelf = String(pf.userName).trim();
+          if (pf?.phoneNumber) userPhoneDigits = String(pf.phoneNumber).replace(/\D/g, '');
+        }
+        if (!userPhoneDigits) {
+          userPhoneDigits = (localStorage.getItem('parkon_user_phone') || '').replace(/\D/g, '');
         }
       } catch {}
     }
 
-    const cleanSelf = rawSelf.replace(/\(본인\)/g, '').trim();
+    const cleanSelf = cleanClubPersonBaseName(rawSelf);
     const hasRealSelf = Boolean(
       cleanSelf && cleanSelf !== '플레이어' && cleanSelf !== '파크골퍼' && cleanSelf !== '골퍼'
     );
 
     if (hasRealSelf) {
       const myMember = (club.members || []).find(
-        (m) => m.name.replace(/\(본인\)/g, '').trim() === cleanSelf
+        (m) => cleanClubPersonBaseName(m.name) === cleanSelf
       );
+      const customRole = (myMember?.customRoleName || '').trim();
       const isExecRole = Boolean(
-        myMember && ['MANAGER', 'PRESIDENT', 'VICE_PRESIDENT', 'CAPTAIN'].includes(myMember.role)
+        myMember &&
+          (['MANAGER', 'PRESIDENT', 'VICE_PRESIDENT', 'CAPTAIN'].includes(myMember.role) ||
+            customRole.includes('회장') ||
+            customRole.includes('총무'))
       );
-      const cleanMgr = (club.managerName || '').replace(/\(본인\)/g, '').trim();
-      const cleanPres = (club.presidentName || '').replace(/\(본인\)/g, '').trim();
-      if (isExecRole || (cleanMgr && cleanMgr === cleanSelf) || (cleanPres && cleanPres === cleanSelf)) {
+      const cleanMgr = cleanClubPersonBaseName(club.managerName);
+      const cleanPres = cleanClubPersonBaseName(club.presidentName);
+      if (
+        isExecRole ||
+        (isValidRealClubPersonName(cleanMgr) && cleanMgr === cleanSelf) ||
+        (isValidRealClubPersonName(cleanPres) && cleanPres === cleanSelf)
+      ) {
+        return true;
+      }
+      // 명부에 단 1명만 있고 그 1명이 본인인 경우 무조건 회장 겸 총무 권한 인정
+      if ((club.members || []).length === 1 && myMember) {
         return true;
       }
       if (myMember && myMember.role === 'MEMBER') {
@@ -4727,18 +5105,80 @@ ${shareUrl}`;
       }
     }
 
-    // 실명 로그인 전 로컬에서 직접 창단한 클럽인 경우 '(본인)' 표식으로 총무 본인 기기 판별
+    // 클럽 대표 연락처와 본인 기기 인증 전화번호가 일치하는 개설자 보호 (단, 다른 일반 회원으로 로그인한 경우 제외)
+    const clubPhoneDigits = (club.contactPhone || '').replace(/\D/g, '');
+    if (
+      !explicitSelfName &&
+      clubPhoneDigits.length >= 10 &&
+      userPhoneDigits.length >= 10 &&
+      clubPhoneDigits === userPhoneDigits
+    ) {
+      return true;
+    }
+
+    // 실명 로그인 전 로컬에서 직접 창단한 클럽인 경우 '(본인)' 표식으로 운영진 본인 기기 판별
     if (
       (club.managerName || '').includes('(본인)') ||
       (club.presidentName || '').includes('(본인)') ||
       (club.members || []).some(
-        (m) => m.name.includes('(본인)') && (m.role === 'MANAGER' || m.role === 'PRESIDENT')
+        (m) =>
+          m.name.includes('(본인)') &&
+          (m.role === 'MANAGER' || m.role === 'PRESIDENT' || (m.customRoleName || '').includes('회장'))
       )
     ) {
       return true;
     }
 
     return false;
+  },
+
+  // 📥 이미 저장된 대회 실록(연대기) 참가자 명단을 회원 명부로 원터치 일괄 반영 (회장·총무 공용)
+  syncMembersFromChronicles(clubId: string): { club: ParkGolfClub | null; addedCount: number } {
+    if (typeof window === 'undefined') return { club: null, addedCount: 0 };
+    const clubs = this.getAllClubs();
+    const club = clubs.find((c) => c.id === clubId);
+    if (!club) return { club: null, addedCount: 0 };
+
+    const chronicles = this.getClubChronicles(clubId);
+    const entries: { name: string; gender?: 'M' | 'F'; birthDate?: string; isSeniorOverride?: boolean }[] = [];
+    const seen = new Set<string>();
+
+    chronicles.forEach((chr) => {
+      if (Array.isArray(chr.quickScoreGroups)) {
+        chr.quickScoreGroups.forEach((g: any) => {
+          (g?.players || []).forEach((p: any) => {
+            if (!p || p.isGuest) return;
+            const cn = cleanClubPersonBaseName(p.name);
+            if (!isValidRealClubPersonName(cn) || seen.has(cn)) return;
+            seen.add(cn);
+            entries.push({
+              name: cn,
+              gender: p.gender === 'F' ? 'F' : 'M',
+              birthDate: p.birthDate,
+              isSeniorOverride: p.isSeniorOverride,
+            });
+          });
+        });
+      }
+      if (Array.isArray(chr.rankings)) {
+        chr.rankings.forEach((r) => {
+          if (!r || r.isGuest) return;
+          const cn = cleanClubPersonBaseName(r.playerName);
+          if (!isValidRealClubPersonName(cn) || seen.has(cn)) return;
+          seen.add(cn);
+          entries.push({
+            name: cn,
+            gender: r.gender === 'F' ? 'F' : 'M',
+          });
+        });
+      }
+    });
+
+    if (entries.length === 0) {
+      return { club, addedCount: 0 };
+    }
+    const res = this.registerProvisionalMembers(clubId, entries);
+    return { club: res.club || club, addedCount: res.addedCount };
   },
 
   // 📝 스코어카드 사진 판독 등 신규 정회원 자동 등록 (총무 전용 · 게스트 및 임시 표기 제외)
@@ -4800,11 +5240,15 @@ ${shareUrl}`;
         addedCount += 1;
       });
 
-      club.memberCount = club.members.length;
-      clubs[idx] = club;
+      const addedCleanSet = new Set(entries.map((e) => cleanClubPersonBaseName(e.name)).filter(Boolean));
+      club.removedMemberNames = (club.removedMemberNames || []).filter(
+        (n) => !addedCleanSet.has(cleanClubPersonBaseName(n))
+      );
+      const normalized = normalizeClubRosterAndRoles(club).club;
+      clubs[idx] = normalized;
       localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(clubs));
       triggerCloudClubSync();
-      return { club, addedCount, skippedCount };
+      return { club: normalized, addedCount, skippedCount };
     } catch (e) {
       console.error('Failed to register provisional members:', e);
       return { club: null, addedCount: 0, skippedCount: 0 };

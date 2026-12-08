@@ -751,18 +751,50 @@ export async function fetchAndRestoreMemberData(
             if (!prev) {
               clubMap.set(c.id, c);
             } else {
+              const cleanBase = (s: any) => String(s || '').replace(/\(본인\)/g, '').trim();
+              const mergedRemovedNames = Array.from(
+                new Set([
+                  ...(Array.isArray(prev.removedMemberNames) ? prev.removedMemberNames.map(cleanBase) : []),
+                  ...(Array.isArray(c.removedMemberNames) ? c.removedMemberNames.map(cleanBase) : []),
+                ].filter(Boolean))
+              );
+              const removedNameSet = new Set(mergedRemovedNames);
+              if ((c.removedMemberNames?.length || 0) > (prev.removedMemberNames?.length || 0)) {
+                hasUnsyncedLocalClubData = true;
+              }
+
+              const localMembers: any[] = Array.isArray(c.members) ? c.members : [];
+              const cloudMembers: any[] = Array.isArray(prev.members) ? prev.members : [];
+              const mergedMembersMap = new Map<string, any>();
+              localMembers.forEach((lm) => {
+                const nm = cleanBase(lm?.name);
+                if (nm && !removedNameSet.has(nm)) mergedMembersMap.set(nm, lm);
+              });
+              cloudMembers.forEach((cm) => {
+                const nm = cleanBase(cm?.name);
+                if (nm && !removedNameSet.has(nm) && !mergedMembersMap.has(nm)) {
+                  mergedMembersMap.set(nm, cm);
+                }
+              });
+
+              const chrMap = new Map<string, any>();
+              (Array.isArray(prev.chronicles) ? prev.chronicles : []).forEach((ch: any) => {
+                if (ch?.id) chrMap.set(ch.id, ch);
+              });
+              (Array.isArray(c.chronicles) ? c.chronicles : []).forEach((ch: any) => {
+                if (ch?.id) chrMap.set(ch.id, { ...(chrMap.get(ch.id) || {}), ...ch });
+              });
+
               clubMap.set(c.id, {
                 ...prev,
                 ...c,
-                members: Array.isArray(c.members) && c.members.length >= (prev.members?.length || 0) ? c.members : prev.members || c.members,
+                removedMemberNames: mergedRemovedNames,
+                members: Array.from(mergedMembersMap.values()),
+                chronicles: Array.from(chrMap.values()),
                 accountingEntries:
                   Array.isArray(c.accountingEntries) && c.accountingEntries.length >= (prev.accountingEntries?.length || 0)
                     ? c.accountingEntries
                     : prev.accountingEntries || c.accountingEntries,
-                chronicleEvents:
-                  Array.isArray(c.chronicleEvents) && c.chronicleEvents.length >= (prev.chronicleEvents?.length || 0)
-                    ? c.chronicleEvents
-                    : prev.chronicleEvents || c.chronicleEvents,
               });
             }
           }

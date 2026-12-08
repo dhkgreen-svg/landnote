@@ -2395,12 +2395,13 @@ export function ClubQuickScoringModal({
         awards: r.prizeLabel ? [r.prizeLabel] : undefined,
       })),
       notes: `대문 시합 성적 정리에서 연동됨 (${useBackcount ? '백카운트 적용' : '공동순위'})`,
+      rosterSynced: ClubStorage.isCurrentUserClubExecutive(targetClub),
       archivedAt: new Date().toISOString(),
     };
     let updated = ClubStorage.saveQuickStrokeTournamentChronicle(targetClub.id, clubRec);
     let autoAddedCount = 0;
 
-    // 👑 [총무·회장 전용 자동 회원 등록]: 소속 담당 총무(임원)가 공유할 때만 게스트를 제외한 미등록 참가자를 회원 명부에 자동 등재!
+    // 👑 [회장·총무 공동 자동 회원 등록]: 소속 회장 또는 총무가 공유할 때 게스트를 제외한 미등록 참가자를 회원 명부에 자동 등재!
     if (updated && ClubStorage.isCurrentUserClubExecutive(targetClub)) {
       const regularEntries = groups
         .flatMap((g) => g.players)
@@ -2428,7 +2429,7 @@ export function ClubQuickScoringModal({
       if (onClubUpdated) onClubUpdated(updated);
       const msg =
         autoAddedCount > 0
-          ? `✅ '${targetClub.name}' 대회 실록 저장 완료! (총무 권한으로 신규 회원 ${autoAddedCount}명 명부 자동 등록됨)`
+          ? `✅ '${targetClub.name}' 대회 실록 저장 완료! (회장·총무 권한으로 신규 회원 ${autoAddedCount}명 명부 자동 등록됨)`
           : `✅ '${targetClub.name}' 대회 실록에 공식 성적표가 함께 저장되었습니다!`;
       setSavedArchiveMsg(msg);
       onShowToast?.(msg);
@@ -3450,6 +3451,7 @@ export function ClubQuickScoringModal({
       notes: `${scoringMethod === 'NEW_PERIO' ? '신페리오(네트)' : '전통 스트로크'} 자동 집계 (${
         useBackcount ? '백카운트 적용' : '공동순위'
       } · ${excludeGuestsFromAwards ? '게스트 시상 제외' : '게스트 포함'})`,
+      rosterSynced: ClubStorage.isCurrentUserClubExecutive(club),
       archivedAt: new Date().toISOString(),
     };
 
