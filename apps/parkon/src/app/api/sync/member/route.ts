@@ -35,6 +35,80 @@ export interface MemberSyncRecord {
 }
 
 const MEMBER_SYNC_CACHE_FILE = path.join(os.tmpdir(), 'parkon_member_sync_cache.json');
+const SUPABASE_MEMBER_SYNC_TABLE = 'member_sync_records';
+let supabaseSyncTableUnavailable = false;
+
+function getServerSupabase() {
+  const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !key) return null;
+  try {
+    return createClient(url, key, { auth: { persistSession: false } });
+  } catch {
+    return null;
+  }
+}
+
+async function fetchMemberFromSupabaseFallback(candidateKeys: string[]): Promise<MemberSyncRecord | null> {
+  if (supabaseSyncTableUnavailable || candidateKeys.length === 0) return null;
+  const sb = getServerSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from(SUPABASE_MEMBER_SYNC_TABLE)
+      .select('member_code, payload')
+      .in('member_code', candidateKeys)
+      .limit(1);
+    if (error) {
+      if (
+        error.code === 'PGRST205' ||
+        error.code === '42P01' ||
+        String(error.message || '').includes('does not exist') ||
+        String(error.message || '').includes('Could not find the table')
+      ) {
+        supabaseSyncTableUnavailable = true;
+      }
+      return null;
+    }
+    const row = Array.isArray(data) ? data[0] : null;
+    if (row?.payload && typeof row.payload === 'object') {
+      return row.payload as MemberSyncRecord;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function upsertMemberToSupabaseFallback(cleanCode: string, record: MemberSyncRecord): Promise<void> {
+  if (supabaseSyncTableUnavailable || !cleanCode) return;
+  const sb = getServerSupabase();
+  if (!sb) return;
+  try {
+    const { error } = await sb.from(SUPABASE_MEMBER_SYNC_TABLE).upsert(
+      {
+        member_code: cleanCode,
+        user_name: record.userName || record.profile?.userName || null,
+        phone_number: record.phoneNumber || null,
+        payload: record,
+        updated_at: record.updatedAt || new Date().toISOString(),
+      },
+      { onConflict: 'member_code' }
+    );
+    if (
+      error &&
+      (error.code === 'PGRST205' ||
+        error.code === '42P01' ||
+        String(error.message || '').includes('does not exist') ||
+        String(error.message || '').includes('Could not find the table'))
+    ) {
+      supabaseSyncTableUnavailable = true;
+    }
+  } catch {}
+}
 
 const FAKE_TEST_ROUND_IDS = new Set([
   'round_rec_1',
@@ -710,6 +784,16 @@ export async function GET(req: NextRequest) {
     } catch {}
   }
 
+  // 3) Supabase 원격 테이블 Fallback (서버리스 재배포 / 다중 인스턴스 간 데이터 보존)
+  if (!record) {
+    const remoteRec = await fetchMemberFromSupabaseFallback(candidateKeys);
+    if (remoteRec) {
+      record = remoteRec;
+      map.set(candidateKeys[0], record);
+      persistMembers(map);
+    }
+  }
+
   if (!record) {
     return NextResponse.json(
       { success: false, message: `회원번호(${rawCode})에 해당하는 저장된 데이터를 찾을 수 없습니다.` },
@@ -877,7 +961,16 @@ export async function POST(req: NextRequest) {
       ? `${cleanCode.slice(0, 3)}${cleanCode.slice(4)}`
       : '';
 
-    const existing = map.get(cleanCode) || (legacyKey ? map.get(legacyKey) : undefined);
+    let existing = map.get(cleanCode) || (legacyKey ? map.get(legacyKey) : undefined);
+    if (!existing) {
+      const remoteExisting = await fetchMemberFromSupabaseFallback(
+        legacyKey ? [cleanCode, legacyKey] : [cleanCode]
+      );
+      if (remoteExisting) {
+        existing = remoteExisting;
+        map.set(cleanCode, remoteExisting);
+      }
+    }
 
     // 완주 경기 기록(전적) 무손실 병합: 클라우드 기록과 클라이언트 기록의 합집합 보존 (가짜/목업 필터링)
     const roundMap = new Map<string, any>();
@@ -1127,6 +1220,7 @@ export async function POST(req: NextRequest) {
       map.set(legacyKey, record);
     }
     persistMembers(map);
+    await upsertMemberToSupabaseFallback(cleanCode, record);
 
     return NextResponse.json({
       success: true,

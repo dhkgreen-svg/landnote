@@ -313,23 +313,33 @@ export function normalizeFixedScorecard(
   // 3) scores(전역 홀 번호 1..63 또는 순차 1..N*9)에서 비어 있는 고정 홀 채우기
   const pScores = player.scores;
   if (pScores && typeof pScores === 'object' && (!player.playOrder || player.playOrder.length === 0)) {
+    const totalSeqHoles = fixedCourses.length * 9;
+    const hasScoresInFirst9 = Array.from({ length: 9 }, (_, i) => Number(pScores[i + 1]) || 0).some((v) => v > 0);
+    const hasScoresBeyondSeq = Object.entries(pScores).some(
+      ([k, v]) => Number(k) > totalSeqHoles && (Number(v) || 0) > 0
+    );
+    // A코스가 포함되지 않은 시합(예: ['B','C'], ['B','D'])인데 1~9번 키에 점수가 있고 N*9 초과 키가 없다면 100% 순차(1..N*9) 맵임
+    const isPureSequentialMap = !fixedCourses.includes('A') && hasScoresInFirst9 && !hasScoresBeyondSeq;
+
     fixedCourses.forEach((code, seqCourseIdx) => {
       const canonicalIdx = CANONICAL_LETTERS.indexOf(code);
       const realStartHole = canonicalIdx >= 0 ? canonicalIdx * 9 + 1 : seqCourseIdx * 9 + 1;
       const seqStartHole = seqCourseIdx * 9 + 1;
 
-      // 먼저 실제 코스 고유 홀 번호(예: C코스=19..27, D코스=28..36)에 데이터가 있는지 확인
+      // 먼저 실제 코스 고유 홀 번호(예: C코스=19..27, D코스=28..36)에 데이터가 있는지 확인 (단, 순차 전용 맵이면 오매칭 차단)
       let hasRealBlockScores = false;
-      for (let i = 0; i < 9; i++) {
-        if ((Number(pScores[realStartHole + i]) || 0) > 0) {
-          hasRealBlockScores = true;
-          break;
+      if (!isPureSequentialMap) {
+        for (let i = 0; i < 9; i++) {
+          if ((Number(pScores[realStartHole + i]) || 0) > 0) {
+            hasRealBlockScores = true;
+            break;
+          }
         }
       }
 
       for (let i = 0; i < 9; i++) {
         if (fixedCourseHoles[code][i] > 0) continue;
-        const primaryVal = Number(pScores[realStartHole + i]) || 0;
+        const primaryVal = !isPureSequentialMap ? Number(pScores[realStartHole + i]) || 0 : 0;
         const fallbackSeqVal = !hasRealBlockScores ? Number(pScores[seqStartHole + i]) || 0 : 0;
         const chosen = primaryVal > 0 ? primaryVal : fallbackSeqVal;
         if (chosen > 0) {

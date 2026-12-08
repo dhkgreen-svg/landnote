@@ -98,6 +98,7 @@ export interface QuickScoreGroup {
   date: string;
   courses: string[]; // active target courses used for scoring, e.g. ['F', 'G']
   detectedCourses?: string[]; // ALL courses detected across uploaded card(s), e.g. ['F', 'G', 'A', 'B', 'C']
+  projectedSourceCourses?: string[]; // actual raw course/row keys mapped to each active target course slot
   holePars?: Record<number, number>;
   allCourseHolePars?: Record<string, Record<number, number>>;
   writingStyle?: 'ARABIC' | 'TALLY_AND_ARABIC_PAIR' | 'TALLY_ONLY';
@@ -319,10 +320,13 @@ export function projectGroupToTargetCourses(
 
   // 신뢰할 수 없는 줄 (예: 바를 정(正)자 획을 숫자로 잘못 읽은 줄):
   // - 홀 평균 2타 미만 (파크골프에서 사실상 불가능한 값)
-  // - 같은 조 2명 이상이 그 줄의 종이 소계와 홀 합계가 다르고, 그 수가 과반
+  // - 같은 조 소계 기입자 과반(2명 이상 중 과반)이 종이 소계와 홀 합계가 불일치
+  // - 1인 단독 기록 등 소계 기입자가 1명뿐인 다중 줄(3~4줄) 카드에서 정자 오인식으로 5타 이상 크게 어긋난 줄
   const isUnreliableRow = (k: string) => {
     let withData = 0;
+    let withPaperSub = 0;
     let inconsistent = 0;
+    let largeGapInconsistent = 0;
     let holeCnt = 0;
     let holeTotal = 0;
     group.players.forEach((p) => {
@@ -335,11 +339,22 @@ export function projectGroupToTargetCourses(
       holeCnt += vals.length;
       holeTotal += s;
       const paper = Number(p.allPaperCourseTotals?.[k]) || 0;
-      if (paper > 0 && vals.length >= 9 && paper !== s) inconsistent += 1;
+      if (paper > 0 && vals.length >= 9) {
+        withPaperSub += 1;
+        if (paper !== s) {
+          inconsistent += 1;
+          if (Math.abs(paper - s) >= 5) largeGapInconsistent += 1;
+        }
+      }
     });
     if (withData === 0) return false;
     const avg = holeCnt > 0 ? holeTotal / holeCnt : 0;
-    return avg < 2 || (inconsistent >= 2 && inconsistent * 2 > withData);
+    if (avg < 2) return true;
+    if (withPaperSub >= 2 && inconsistent * 2 > withPaperSub) return true;
+    if (rowsPool.length > effectiveTargets.length && withPaperSub === 1 && largeGapInconsistent === 1) {
+      return true;
+    }
+    return false;
   };
   const reliableRows = rowsPool.filter((k) => !isUnreliableRow(k));
   const pool = reliableRows.length >= effectiveTargets.length ? reliableRows : rowsPool;
@@ -445,6 +460,7 @@ export function projectGroupToTargetCourses(
   return {
     ...group,
     courses: effectiveTargets,
+    projectedSourceCourses: resolvedSourceKeys,
     holePars: Object.keys(nextHolePars).length > 0 ? nextHolePars : group.holePars,
     players: nextPlayers,
   };
@@ -925,6 +941,13 @@ export function ClubQuickScoringModal({
   const [graceWinnerName, setGraceWinnerName] = useState<string>('');
   const [autoRegisterProvisional, setAutoRegisterProvisional] = useState<boolean>(true);
 
+  // 대규모(100~1,000명) 검수·탐색 필터 및 DOM 렌더링 경량화 상태
+  const [reviewSearchQuery, setReviewSearchQuery] = useState<string>('');
+  const [onlyMismatchGroups, setOnlyMismatchGroups] = useState<boolean>(false);
+  const [rankingSearchQuery, setRankingSearchQuery] = useState<string>('');
+  const [rankingRenderLimit, setRankingRenderLimit] = useState<number>(100);
+  const [groupsRenderLimit, setGroupsRenderLimit] = useState<number>(20);
+
   // Popups (all wired with useBackHandler)
   const [editingPlayerCtx, setEditingPlayerCtx] = useState<{
     groupId: string;
@@ -1001,6 +1024,11 @@ export function ClubQuickScoringModal({
       setEditingPlayerCtx(null);
       setZoomedPhotoUrl(null);
       setGeneratedCardUrl(null);
+      setReviewSearchQuery('');
+      setOnlyMismatchGroups(false);
+      setRankingSearchQuery('');
+      setRankingRenderLimit(100);
+      setGroupsRenderLimit(20);
       lastAutoSavedHashRef.current = '';
 
       if (initialChronicle) {
@@ -1021,7 +1049,24 @@ export function ClubQuickScoringModal({
                 Math.max(1, Math.min(initFacilityLetters.length, Math.round((initialChronicle.totalHoles || 18) / 9)))
               );
         setSelectedCourses(restoredCourses);
+        setScoringMethod(
+          initialChronicle.quickScoreSettings?.scoringMethod ||
+            (initialChronicle.gameMode === 'FOURSOME' || initialChronicle.gameMode?.includes('포섬')
+              ? 'FOURSOME'
+              : initialChronicle.gameMode === '신페리오'
+              ? 'NEW_PERIO'
+              : 'STROKE')
+        );
+        setFoursomeSubMode(initialChronicle.quickScoreSettings?.foursomeSubMode || 'STROKE');
+        setFoursomeSeniorTieBreak(initialChronicle.quickScoreSettings?.foursomeSeniorTieBreak ?? true);
+        setNewPerioMode(initialChronicle.quickScoreSettings?.newPerioMode || 'AUTO');
+        setNewPerioHiddenHoles(initialChronicle.quickScoreSettings?.newPerioHiddenHoles || {});
         setDivisionMode(initialChronicle.quickScoreSettings?.divisionMode || 'ALL');
+        if (typeof initialChronicle.quickScoreSettings?.seniorAgeThreshold === 'number') {
+          setSeniorAgeThreshold(initialChronicle.quickScoreSettings.seniorAgeThreshold);
+        } else {
+          setSeniorAgeThreshold(65);
+        }
         if (initialChronicle.quickScoreSettings?.tieRule) {
           setTieRule({ ...DEFAULT_TIE_RULE, ...initialChronicle.quickScoreSettings.tieRule });
         } else {
@@ -1036,6 +1081,17 @@ export function ClubQuickScoringModal({
 
         if (Array.isArray(initialChronicle.quickScoreGroups) && initialChronicle.quickScoreGroups.length > 0) {
           setGroups(initialChronicle.quickScoreGroups as QuickScoreGroup[]);
+          // localStorage 용량 보호로 사진이 분리 보관된 대규모 대회인 경우 IndexedDB에서 원본 사진 자동 복원
+          const missingAnyPhoto = initialChronicle.quickScoreGroups.every((g: any) => !g?.imageUrl);
+          if (missingAnyPhoto) {
+            ClubStorage.hydrateChronicleFromIDB(initialChronicle.id)
+              .then((fullRec) => {
+                if (fullRec?.quickScoreGroups && fullRec.quickScoreGroups.some((g: any) => Boolean(g?.imageUrl))) {
+                  setGroups(fullRec.quickScoreGroups as QuickScoreGroup[]);
+                }
+              })
+              .catch(() => {});
+          }
         } else if (Array.isArray(initialChronicle.rankings) && initialChronicle.rankings.length > 0) {
           // Reconstruct editable groups from legacy chronicle rankings
           const byGroup = new Map<number, QuickScorePlayer[]>();
@@ -1463,24 +1519,70 @@ export function ClubQuickScoringModal({
     newPerioHiddenHoles,
     seniorAgeThreshold,
   ];
+  // 1,000명 대규모 대회 시 불필요한 9중 백카운트 재정렬을 차단하고 현재 선택된 부문(divisionMode)만 지연 계산
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const allRankings = useMemo(() => computeRankings(), rankingDeps);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const maleRankings = useMemo(() => computeRankings('M'), rankingDeps);
+  const maleRankings = useMemo(
+    () => (divisionMode === 'GENDER' ? computeRankings('M') : []),
+    [...rankingDeps, divisionMode]
+  );
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const femaleRankings = useMemo(() => computeRankings('F'), rankingDeps);
+  const femaleRankings = useMemo(
+    () => (divisionMode === 'GENDER' ? computeRankings('F') : []),
+    [...rankingDeps, divisionMode]
+  );
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const seniorRankings = useMemo(() => computeRankings(undefined, true), rankingDeps);
+  const seniorRankings = useMemo(
+    () => (divisionMode === 'SENIOR' ? computeRankings(undefined, true) : []),
+    [...rankingDeps, divisionMode]
+  );
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const generalRankings = useMemo(() => computeRankings(undefined, false), rankingDeps);
+  const generalRankings = useMemo(
+    () => (divisionMode === 'SENIOR' ? computeRankings(undefined, false) : []),
+    [...rankingDeps, divisionMode]
+  );
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const seniorMaleRankings = useMemo(() => computeRankings('M', true), rankingDeps);
+  const seniorMaleRankings = useMemo(
+    () => (divisionMode === 'GENDER_SENIOR' ? computeRankings('M', true) : []),
+    [...rankingDeps, divisionMode]
+  );
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const seniorFemaleRankings = useMemo(() => computeRankings('F', true), rankingDeps);
+  const seniorFemaleRankings = useMemo(
+    () => (divisionMode === 'GENDER_SENIOR' ? computeRankings('F', true) : []),
+    [...rankingDeps, divisionMode]
+  );
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const generalMaleRankings = useMemo(() => computeRankings('M', false), rankingDeps);
+  const generalMaleRankings = useMemo(
+    () => (divisionMode === 'GENDER_SENIOR' ? computeRankings('M', false) : []),
+    [...rankingDeps, divisionMode]
+  );
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const generalFemaleRankings = useMemo(() => computeRankings('F', false), rankingDeps);
+  const generalFemaleRankings = useMemo(
+    () => (divisionMode === 'GENDER_SENIOR' ? computeRankings('F', false) : []),
+    [...rankingDeps, divisionMode]
+  );
+
+  // 동명이인 감지 (대회 참가자 내 동명이인 또는 클럽 명부 내 동명이인 -> 시니어/일반부 수동 확인 안내)
+  const duplicatePlayerNameSet = useMemo(() => {
+    const gameCounts = new Map<string, number>();
+    groups.forEach((g) => {
+      g.players.forEach((p) => {
+        const nm = p.name.replace(/\(본인\)/g, '').trim();
+        if (nm) gameCounts.set(nm, (gameCounts.get(nm) || 0) + 1);
+      });
+    });
+    const rosterCounts = new Map<string, number>();
+    [...(club?.members || []), ...myJoinedClubs.flatMap((c) => c.members || [])].forEach((m) => {
+      const nm = (m.name || '').replace(/\(본인\)/g, '').trim();
+      if (nm) rosterCounts.set(nm, (rosterCounts.get(nm) || 0) + 1);
+    });
+    const dups = new Set<string>();
+    gameCounts.forEach((cnt, nm) => {
+      if (cnt >= 2 || (rosterCounts.get(nm) || 0) >= 2) dups.add(nm);
+    });
+    return dups;
+  }, [groups, club, myJoinedClubs]);
 
   const rankingSections = useMemo(() => {
     const modeTag =
@@ -1684,9 +1786,10 @@ export function ClubQuickScoringModal({
     const cid = activeChronicleId || (isOpenTournament ? `open_tourney_${Date.now()}` : `quick_stroke_${Date.now()}`);
     if (!activeChronicleId) setActiveChronicleId(cid);
 
+    const isFoursomeMode = scoringMethod === 'FOURSOME' && foursomeRankings.length > 0;
     const officialTop = allRankings.filter((r) => r.officialRank !== null && !r.isGraceWinner);
     const winner = officialTop[0] || allRankings[0];
-    if (!winner) return;
+    if (!winner && !isFoursomeMode) return;
 
     const fingerprint = JSON.stringify({
       cid,
@@ -1695,21 +1798,27 @@ export function ClubQuickScoringModal({
       heldDate,
       selectedCourses,
       scoringMethod,
+      foursomeSubMode,
+      foursomeSeniorTieBreak,
+      newPerioMode,
+      newPerioHiddenHoles,
       divisionMode,
       seniorAgeThreshold,
       useBackcount,
       excludeGuestsFromAwards,
       graceWinnerName,
       hasCard: Boolean(generatedCardUrl),
-      rankings: allRankings.map((r) => [
-        r.officialRank,
-        r.player.id,
-        r.player.name,
-        r.totalStrokes,
-        r.player.isGuest,
-        r.player.gender,
-        r.groupNumber,
-      ]),
+      rankings: isFoursomeMode
+        ? foursomeRankings.map((fr) => [fr.officialRank, fr.teamId, fr.teamName, fr.totalStrokes, fr.matchPoints])
+        : allRankings.map((r) => [
+            r.officialRank,
+            r.player.id,
+            r.player.name,
+            r.totalStrokes,
+            r.player.isGuest,
+            r.player.gender,
+            r.groupNumber,
+          ]),
     });
 
     if (fingerprint === lastAutoSavedHashRef.current) return;
@@ -1735,14 +1844,14 @@ export function ClubQuickScoringModal({
           ? '신페리오'
           : '전통 스트로크',
       totalParticipants: totalPlayersCount,
-      winnerName: winner.player.name,
-      winnerScore: winner.totalStrokes,
-      runnerUpName: officialTop[1]?.player.name,
-      runnerUpScore: officialTop[1]?.totalStrokes,
-      thirdPlaceName: officialTop[2]?.player.name,
-      thirdPlaceScore: officialTop[2]?.totalStrokes,
-      medalistName: allRankings[0]?.player.name,
-      medalistScore: allRankings[0]?.totalStrokes,
+      winnerName: isFoursomeMode ? foursomeRankings[0].teamName : winner.player.name,
+      winnerScore: isFoursomeMode ? foursomeRankings[0].totalStrokes : winner.totalStrokes,
+      runnerUpName: isFoursomeMode ? foursomeRankings[1]?.teamName : officialTop[1]?.player.name,
+      runnerUpScore: isFoursomeMode ? foursomeRankings[1]?.totalStrokes : officialTop[1]?.totalStrokes,
+      thirdPlaceName: isFoursomeMode ? foursomeRankings[2]?.teamName : officialTop[2]?.player.name,
+      thirdPlaceScore: isFoursomeMode ? foursomeRankings[2]?.totalStrokes : officialTop[2]?.totalStrokes,
+      medalistName: isFoursomeMode ? foursomeRankings[0]?.teamName : allRankings[0]?.player.name,
+      medalistScore: isFoursomeMode ? foursomeRankings[0]?.totalStrokes : allRankings[0]?.totalStrokes,
       awardCardUrl: generatedCardUrl || initialChronicle?.awardCardUrl || undefined,
       groupPhotoUrl: initialChronicle?.groupPhotoUrl || undefined,
       eventPhotos: initialChronicle?.eventPhotos || undefined,
@@ -1820,6 +1929,10 @@ export function ClubQuickScoringModal({
     heldDate,
     selectedCourses,
     scoringMethod,
+    foursomeSubMode,
+    foursomeSeniorTieBreak,
+    newPerioMode,
+    newPerioHiddenHoles,
     divisionMode,
     seniorAgeThreshold,
     useBackcount,
@@ -1827,6 +1940,7 @@ export function ClubQuickScoringModal({
     graceWinnerName,
     generatedCardUrl,
     allRankings,
+    foursomeRankings,
     groups,
     totalHolesCount,
     totalPlayersCount,
@@ -1881,6 +1995,9 @@ export function ClubQuickScoringModal({
       setGroups(rec.quickScoreGroups as QuickScoreGroup[]);
     }
     setActiveGroupIdx(0);
+    setRankingSearchQuery('');
+    setRankingRenderLimit(100);
+    setGroupsRenderLimit(20);
     setRankingSubView('OVERALL');
     setAutoSavedAt('불러옴');
     setStep('RANKING');
@@ -1892,9 +2009,10 @@ export function ClubQuickScoringModal({
       onShowToast?.('연동할 가입 클럽이 없습니다.');
       return;
     }
+    const isFoursomeMode = scoringMethod === 'FOURSOME' && foursomeRankings.length > 0;
     const officialTop = allRankings.filter((r) => r.officialRank !== null && !r.isGraceWinner);
     const winner = officialTop[0] || allRankings[0];
-    if (!winner) return;
+    if (!winner && !isFoursomeMode) return;
 
     const scorecardPhotos = groups
       .filter((g) => Boolean(g.imageUrl))
@@ -1916,19 +2034,25 @@ export function ClubQuickScoringModal({
           ? '신페리오'
           : '전통 스트로크',
       totalParticipants: totalPlayersCount,
-      winnerName: winner.player.name,
-      winnerScore: winner.totalStrokes,
-      runnerUpName: officialTop[1]?.player.name,
-      runnerUpScore: officialTop[1]?.totalStrokes,
-      thirdPlaceName: officialTop[2]?.player.name,
-      thirdPlaceScore: officialTop[2]?.totalStrokes,
-      medalistName: allRankings[0]?.player.name,
-      medalistScore: allRankings[0]?.totalStrokes,
+      winnerName: isFoursomeMode ? foursomeRankings[0].teamName : winner.player.name,
+      winnerScore: isFoursomeMode ? foursomeRankings[0].totalStrokes : winner.totalStrokes,
+      runnerUpName: isFoursomeMode ? foursomeRankings[1]?.teamName : officialTop[1]?.player.name,
+      runnerUpScore: isFoursomeMode ? foursomeRankings[1]?.totalStrokes : officialTop[1]?.totalStrokes,
+      thirdPlaceName: isFoursomeMode ? foursomeRankings[2]?.teamName : officialTop[2]?.player.name,
+      thirdPlaceScore: isFoursomeMode ? foursomeRankings[2]?.totalStrokes : officialTop[2]?.totalStrokes,
+      medalistName: isFoursomeMode ? foursomeRankings[0]?.teamName : allRankings[0]?.player.name,
+      medalistScore: isFoursomeMode ? foursomeRankings[0]?.totalStrokes : allRankings[0]?.totalStrokes,
       awardCardUrl: generatedCardUrl || undefined,
       scorecardPhotos: scorecardPhotos.length > 0 ? scorecardPhotos : undefined,
       quickScoreGroups: groups,
       quickScoreSettings: {
+        scoringMethod,
+        foursomeSubMode,
+        foursomeSeniorTieBreak,
+        newPerioMode,
+        newPerioHiddenHoles,
         divisionMode,
+        seniorAgeThreshold,
         useBackcount,
         tieRule,
         playoffResolution,
@@ -2410,15 +2534,24 @@ export function ClubQuickScoringModal({
     }
   };
 
-  // Generate 1080p Overall Club Traditional Stroke Podium Summary PNG
+  // Generate 1080p Overall Club Podium Summary PNG (supports Stroke / New Perio / Foursome / Senior Divisions)
   const handleGenerate1080pCard = async () => {
-    setCardPreviewTitle('🏆 클럽 전체 전통 스트로크 종합 순위표');
+    const isFoursomeMode = scoringMethod === 'FOURSOME';
+    const modeLabel = isFoursomeMode
+      ? foursomeSubMode === 'MATCH'
+        ? '포섬(팀 홀매치)'
+        : '포섬(팀 총타수)'
+      : scoringMethod === 'NEW_PERIO'
+      ? '신페리오(네트)'
+      : '전통 스트로크';
+    setCardPreviewTitle(`🏆 전체 ${modeLabel} 종합 순위표`);
     setIsGeneratingCard(true);
     try {
       const canvas = document.createElement('canvas');
       const W = 1080;
-      const rowsToRender = divisionMode === 'ALL' ? allRankings : [...maleRankings, ...femaleRankings];
-      const H = Math.max(1280, 560 + Math.min(rowsToRender.length, 28) * 58 + 140);
+      const flatSectionRows = rankingSections.flatMap((sec) => sec.rows);
+      const countForHeight = isFoursomeMode ? foursomeRankings.length : flatSectionRows.length;
+      const H = Math.max(1280, 560 + Math.min(countForHeight, 28) * 58 + 140);
       canvas.width = W;
       canvas.height = H;
       const ctx = canvas.getContext('2d');
@@ -2436,28 +2569,50 @@ export function ClubQuickScoringModal({
       ctx.fillStyle = '#fef3c7';
       ctx.font = 'bold 28px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('PARKY APP · 파키 앱 공식 전통 스트로크 결과표', W / 2, 74);
+      ctx.fillText(`PARKY APP · 파키 앱 공식 ${modeLabel} 결과표`, W / 2, 74);
 
       ctx.fillStyle = '#ffffff';
       ctx.font = '900 48px sans-serif';
-      ctx.fillText(eventTitle || `${club?.name || '파키'} 스트로크 시합`, W / 2, 140);
+      ctx.fillText(eventTitle || `${club?.name || '파키'} 시합 성적표`, W / 2, 140);
 
       ctx.fillStyle = '#d1fae5';
       ctx.font = 'bold 26px sans-serif';
       ctx.fillText(
-        `📍 ${courseName}   |   📅 ${heldDate}   |   🏌️ ${totalPlayersCount}명 참가 (${totalHolesCount}홀)`,
+        `📍 ${courseName}   |   📅 ${heldDate}   |   🏌️ ${
+          isFoursomeMode ? `${foursomeRankings.length}팀(${totalPlayersCount}명)` : `${totalPlayersCount}명`
+        } 참가 (${totalHolesCount}홀)`,
         W / 2,
         192
       );
 
       // Top 3 Podium Cards
-      const officialTop = allRankings.filter((r) => r.officialRank !== null && !r.isGraceWinner).slice(0, 3);
+      const podiumEntries = isFoursomeMode
+        ? foursomeRankings.slice(0, 3).map((fr) => ({
+            name: fr.teamName,
+            scoreText:
+              foursomeSubMode === 'MATCH'
+                ? `승점 ${fr.matchPoints ?? 0}점 (${fr.totalStrokes}타)`
+                : `${fr.totalStrokes}타 (${fr.parDiff === 0 ? 'E' : fr.parDiff > 0 ? `+${fr.parDiff}` : fr.parDiff})`,
+          }))
+        : allRankings
+            .filter((r) => r.officialRank !== null && !r.isGraceWinner)
+            .slice(0, 3)
+            .map((r) => {
+              const diffStr = r.parDiff === 0 ? 'E' : r.parDiff > 0 ? `+${r.parDiff}` : `${r.parDiff}`;
+              return {
+                name: r.player.name,
+                scoreText:
+                  scoringMethod === 'NEW_PERIO' && r.newPerioNetScore !== undefined
+                    ? `네트 ${r.newPerioNetScore.toFixed(1)} (${r.grossStrokes}타)`
+                    : `${r.totalStrokes}타 (${diffStr})`,
+              };
+            });
       const podiumColors = ['#f59e0b', '#94a3b8', '#d97706'];
       const podiumLabels = ['🏆 1위 우승', '🥈 2위 준우승', '🥉 3위'];
-      officialTop.forEach((row, idx) => {
+      podiumEntries.forEach((entry, idx) => {
         const cardW = 300;
         const gap = 30;
-        const startX = (W - (cardW * officialTop.length + gap * (officialTop.length - 1))) / 2;
+        const startX = (W - (cardW * podiumEntries.length + gap * (podiumEntries.length - 1))) / 2;
         const x = startX + idx * (cardW + gap);
         const y = 230;
         ctx.fillStyle = '#ffffff';
@@ -2473,13 +2628,12 @@ export function ClubQuickScoringModal({
         ctx.fillText(podiumLabels[idx], x + cardW / 2, y + 48);
 
         ctx.fillStyle = '#1c1917';
-        ctx.font = '900 36px sans-serif';
-        ctx.fillText(row.player.name, x + cardW / 2, y + 104);
+        ctx.font = '900 32px sans-serif';
+        ctx.fillText(entry.name, x + cardW / 2, y + 104);
 
         ctx.fillStyle = '#047857';
-        ctx.font = '900 30px sans-serif';
-        const diffStr = row.parDiff === 0 ? 'E' : row.parDiff > 0 ? `+${row.parDiff}` : `${row.parDiff}`;
-        ctx.fillText(`${row.totalStrokes}타 (${diffStr})`, x + cardW / 2, y + 150);
+        ctx.font = '900 26px sans-serif';
+        ctx.fillText(entry.scoreText, x + cardW / 2, y + 150);
       });
 
       // Ranking Table Card
@@ -2500,53 +2654,90 @@ export function ClubQuickScoringModal({
       ctx.font = 'bold 24px sans-serif';
       ctx.textAlign = 'left';
       ctx.fillText('순위', 88, tableY + 40);
-      ctx.fillText('성명', 245, tableY + 40);
-      ctx.fillText('조 / 구분', 500, tableY + 40);
+      ctx.fillText(isFoursomeMode ? '팀명' : '성명', 245, tableY + 40);
+      ctx.fillText(isFoursomeMode ? '조 / 클럽' : '조 / 구분', 500, tableY + 40);
       ctx.textAlign = 'right';
-      ctx.fillText('최종 타수', 825, tableY + 40);
+      ctx.fillText(scoringMethod === 'NEW_PERIO' ? '네트(실타)' : '최종 성적', 825, tableY + 40);
       ctx.fillText('후반(백카운트)', 995, tableY + 40);
 
-      rowsToRender.slice(0, 28).forEach((row, i) => {
-        const ry = tableY + 62 + i * 56;
-        if (i % 2 === 1) {
-          ctx.fillStyle = '#f8fafc';
-          ctx.fillRect(52, ry, W - 104, 56);
-        }
-        ctx.textAlign = 'left';
-        ctx.fillStyle = row.officialRank === 1 ? '#b45309' : row.player.isGuest ? '#78716c' : '#1c1917';
-        ctx.font = row.officialRank && row.officialRank <= 3 ? '900 25px sans-serif' : 'bold 23px sans-serif';
-        ctx.fillText(row.displayRankLabel, 88, ry + 37);
+      if (isFoursomeMode) {
+        foursomeRankings.slice(0, 28).forEach((fr, i) => {
+          const ry = tableY + 62 + i * 56;
+          if (i % 2 === 1) {
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(52, ry, W - 104, 56);
+          }
+          ctx.textAlign = 'left';
+          ctx.fillStyle = fr.officialRank === 1 ? '#b45309' : '#1c1917';
+          ctx.font = fr.officialRank && fr.officialRank <= 3 ? '900 24px sans-serif' : 'bold 22px sans-serif';
+          ctx.fillText(fr.displayRankLabel, 88, ry + 37);
+          ctx.fillText(fr.teamName, 245, ry + 37);
+          ctx.fillStyle = '#57534e';
+          ctx.font = 'bold 21px sans-serif';
+          ctx.fillText(`${fr.groupNumber}${fr.clubName ? ` · ${fr.clubName}` : ''}`, 500, ry + 37);
+          ctx.textAlign = 'right';
+          ctx.fillStyle = '#065f46';
+          ctx.font = '900 24px sans-serif';
+          ctx.fillText(
+            foursomeSubMode === 'MATCH'
+              ? `${fr.matchPoints ?? 0}점 (${fr.totalStrokes}타)`
+              : `${fr.totalStrokes}타`,
+            825,
+            ry + 37
+          );
+          ctx.fillStyle = '#64748b';
+          ctx.font = 'bold 22px sans-serif';
+          ctx.fillText(`${fr.backCourseScore}타`, 995, ry + 37);
+        });
+      } else {
+        flatSectionRows.slice(0, 28).forEach((row, i) => {
+          const ry = tableY + 62 + i * 56;
+          if (i % 2 === 1) {
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(52, ry, W - 104, 56);
+          }
+          ctx.textAlign = 'left';
+          ctx.fillStyle = row.officialRank === 1 ? '#b45309' : row.player.isGuest ? '#78716c' : '#1c1917';
+          ctx.font = row.officialRank && row.officialRank <= 3 ? '900 25px sans-serif' : 'bold 23px sans-serif';
+          ctx.fillText(row.displayRankLabel, 88, ry + 37);
 
-        const nameLabel = row.player.isGuest ? `${row.player.name} [게스트]` : row.player.name;
-        ctx.fillText(nameLabel, 245, ry + 37);
+          const nameLabel = row.player.isGuest ? `${row.player.name} [게스트]` : row.player.name;
+          ctx.fillText(nameLabel, 245, ry + 37);
 
-        ctx.fillStyle = '#57534e';
-        ctx.font = 'bold 21px sans-serif';
-        ctx.fillText(`${row.groupNumber} · ${row.player.gender === 'F' ? '여자' : '남자'}`, 500, ry + 37);
+          ctx.fillStyle = '#57534e';
+          ctx.font = 'bold 21px sans-serif';
+          ctx.fillText(`${row.groupNumber} · ${row.player.gender === 'F' ? '여자' : '남자'}`, 500, ry + 37);
 
-        ctx.textAlign = 'right';
-        ctx.fillStyle = '#065f46';
-        ctx.font = '900 26px sans-serif';
-        ctx.fillText(`${row.totalStrokes}타`, 825, ry + 37);
+          ctx.textAlign = 'right';
+          ctx.fillStyle = '#065f46';
+          ctx.font = '900 25px sans-serif';
+          ctx.fillText(
+            scoringMethod === 'NEW_PERIO' && row.newPerioNetScore !== undefined
+              ? `${row.newPerioNetScore.toFixed(1)} (${row.grossStrokes}타)`
+              : `${row.totalStrokes}타`,
+            825,
+            ry + 37
+          );
 
-        ctx.fillStyle = '#64748b';
-        ctx.font = 'bold 22px sans-serif';
-        ctx.fillText(`${row.backCourseScore}타`, 995, ry + 37);
-      });
+          ctx.fillStyle = '#64748b';
+          ctx.font = 'bold 22px sans-serif';
+          ctx.fillText(`${row.backCourseScore}타`, 995, ry + 37);
+        });
+      }
 
       // Footer watermark
       ctx.textAlign = 'center';
       ctx.fillStyle = '#44403c';
       ctx.font = 'bold 22px sans-serif';
       ctx.fillText(
-        `파키 앱 (PARKY APP) · 전통 스트로크 공식 집계 (${useBackcount ? '백카운트 적용' : '동타 공동순위'})`,
+        `파키 앱 (PARKY APP) · ${modeLabel} 공식 집계 (${useBackcount ? '백카운트 적용' : '동타 공동순위'})`,
         W / 2,
         H - 36
       );
 
       const url = canvas.toDataURL('image/png');
       setGeneratedCardUrl(url);
-      onShowToast?.('🏆 1080p 공식 스트로크 결과표 이미지가 생성되었습니다!');
+      onShowToast?.(`🏆 1080p 공식 ${modeLabel} 결과표 이미지가 생성되었습니다!`);
     } catch (e) {
       console.error('Card generation failed:', e);
       onShowToast?.('결과표 이미지 생성 중 오류가 발생했습니다.');
@@ -2565,29 +2756,67 @@ export function ClubQuickScoringModal({
   };
 
   const handleCopyKakaoText = async () => {
+    const modeLabel =
+      scoringMethod === 'FOURSOME'
+        ? foursomeSubMode === 'MATCH'
+          ? '포섬(홀매치)'
+          : '포섬(총타수)'
+        : scoringMethod === 'NEW_PERIO'
+        ? '신페리오(네트)'
+        : '전통 스트로크';
     const lines: string[] = [];
-    lines.push(`⛳ [${eventTitle || (club?.name || '나의 라운드')}] 전통 스트로크 최종 순위`);
-    lines.push(`📍 구장: ${courseName} (${totalHolesCount}홀)`);
-    lines.push(`📅 일자: ${heldDate} · 참가 ${totalPlayersCount}명`);
+    lines.push(`⛳ [${eventTitle || (club?.name || '나의 라운드')}] ${modeLabel} 최종 순위`);
+    lines.push(`📍 구장: ${courseName} (${selectedCourses.join('·')}코스 · ${totalHolesCount}홀)`);
+    lines.push(
+      `📅 일자: ${heldDate} · 참가 ${
+        scoringMethod === 'FOURSOME' ? `${foursomeRankings.length}팀(${totalPlayersCount}명)` : `${totalPlayersCount}명`
+      }`
+    );
     if (useBackcount) lines.push(`📏 동타 처리: 백카운트(후반 코스 저타수 우선)`);
     lines.push('');
 
-    const formatList = (rows: RankedStrokeRow[], heading?: string) => {
-      if (heading) lines.push(heading);
-      rows.forEach((r) => {
-        const diff = r.parDiff === 0 ? 'E' : r.parDiff > 0 ? `+${r.parDiff}` : `${r.parDiff}`;
-        const badge = r.prizeLabel ? ` ${r.prizeLabel}` : '';
-        const guestTag = r.player.isGuest ? ' [게스트]' : '';
-        lines.push(`${r.displayRankLabel} ${r.player.name}${guestTag} — ${r.totalStrokes}타 (${diff})${badge}`);
+    if (scoringMethod === 'FOURSOME') {
+      if (foursomeSubMode === 'MATCH' && clubMatchStandings.length > 0) {
+        lines.push('🏟️ [클럽 대항전 종합 승점]');
+        clubMatchStandings.forEach((cs, idx) => {
+          lines.push(
+            `${idx + 1}위 ${cs.clubName} — 승점 ${cs.totalPoints}점 (${cs.wins}승 ${cs.draws}무 ${cs.losses}패 · 합계 ${cs.totalStrokes}타)`
+          );
+        });
+        lines.push('');
+      }
+      lines.push(`👥 [포섬 팀 순위 (${foursomeRankings.length}팀)]`);
+      foursomeRankings.forEach((fr) => {
+        const clubTag = fr.clubName ? ` [${fr.clubName}]` : '';
+        if (foursomeSubMode === 'MATCH') {
+          lines.push(
+            `${fr.displayRankLabel} ${fr.teamName}${clubTag} — 승점 ${fr.matchPoints ?? 0}점 (${fr.matchResultBadge || ''} · ${fr.totalStrokes}타)`
+          );
+        } else {
+          const diff = fr.parDiff === 0 ? 'E' : fr.parDiff > 0 ? `+${fr.parDiff}` : `${fr.parDiff}`;
+          lines.push(`${fr.displayRankLabel} ${fr.teamName}${clubTag} — ${fr.totalStrokes}타 (${diff})`);
+        }
       });
       lines.push('');
-    };
-
-    if (divisionMode === 'GENDER') {
-      formatList(maleRankings, '👨 [남자부 순위]');
-      formatList(femaleRankings, '👩 [여자부 순위]');
     } else {
-      formatList(allRankings, '🏆 [전체 순위]');
+      const formatList = (rows: RankedStrokeRow[], heading?: string) => {
+        if (heading) lines.push(heading);
+        rows.forEach((r) => {
+          const diff = r.parDiff === 0 ? 'E' : r.parDiff > 0 ? `+${r.parDiff}` : `${r.parDiff}`;
+          const badge = r.prizeLabel ? ` ${r.prizeLabel}` : '';
+          const guestTag = r.player.isGuest ? ' [게스트]' : '';
+          const scoreDesc =
+            scoringMethod === 'NEW_PERIO' && r.newPerioNetScore !== undefined
+              ? `네트 ${r.newPerioNetScore.toFixed(1)}점 (실타 ${r.grossStrokes ?? r.totalStrokes}타 · HD ${(r.newPerioHandicap ?? 0).toFixed(1)})`
+              : `${r.totalStrokes}타 (${diff})`;
+          lines.push(`${r.displayRankLabel} ${r.player.name}${guestTag} — ${scoreDesc}${badge}`);
+        });
+        lines.push('');
+      };
+
+      rankingSections.forEach((sec) => {
+        formatList(sec.rows, `[${sec.title}]`);
+      });
     }
     lines.push('✨ 파키 앱 (PARKY APP)으로 1초 집계됨');
 
@@ -2603,9 +2832,10 @@ export function ClubQuickScoringModal({
 
   const handleSaveToClubChronicle = () => {
     if (!club) return;
+    const isFoursomeMode = scoringMethod === 'FOURSOME' && foursomeRankings.length > 0;
     const officialTop = allRankings.filter((r) => r.officialRank !== null && !r.isGraceWinner);
     const winner = officialTop[0] || allRankings[0];
-    if (!winner) {
+    if (!winner && !isFoursomeMode) {
       onShowToast?.('저장할 선수 기록이 없습니다.');
       return;
     }
@@ -2633,14 +2863,14 @@ export function ClubQuickScoringModal({
           ? '신페리오'
           : '전통 스트로크',
       totalParticipants: totalPlayersCount,
-      winnerName: winner.player.name,
-      winnerScore: winner.totalStrokes,
-      runnerUpName: officialTop[1]?.player.name,
-      runnerUpScore: officialTop[1]?.totalStrokes,
-      thirdPlaceName: officialTop[2]?.player.name,
-      thirdPlaceScore: officialTop[2]?.totalStrokes,
-      medalistName: allRankings[0]?.player.name,
-      medalistScore: allRankings[0]?.totalStrokes,
+      winnerName: isFoursomeMode ? foursomeRankings[0].teamName : winner.player.name,
+      winnerScore: isFoursomeMode ? foursomeRankings[0].totalStrokes : winner.totalStrokes,
+      runnerUpName: isFoursomeMode ? foursomeRankings[1]?.teamName : officialTop[1]?.player.name,
+      runnerUpScore: isFoursomeMode ? foursomeRankings[1]?.totalStrokes : officialTop[1]?.totalStrokes,
+      thirdPlaceName: isFoursomeMode ? foursomeRankings[2]?.teamName : officialTop[2]?.player.name,
+      thirdPlaceScore: isFoursomeMode ? foursomeRankings[2]?.totalStrokes : officialTop[2]?.totalStrokes,
+      medalistName: isFoursomeMode ? foursomeRankings[0]?.teamName : allRankings[0]?.player.name,
+      medalistScore: isFoursomeMode ? foursomeRankings[0]?.totalStrokes : allRankings[0]?.totalStrokes,
       awardCardUrl: generatedCardUrl || initialChronicle?.awardCardUrl || undefined,
       groupPhotoUrl: initialChronicle?.groupPhotoUrl || undefined,
       eventPhotos: initialChronicle?.eventPhotos || undefined,
@@ -3107,6 +3337,65 @@ export function ClubQuickScoringModal({
                 );
               })()}
 
+              {/* 대규모 조 검수용: 선수·조 검색 & [!오차 조만 보기] 1초 필터 */}
+              {(groups.length >= 3 || mathErrorCount > 0) && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <div className="relative flex-1 min-w-[160px]">
+                    <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      data-testid="input-review-player-search"
+                      value={reviewSearchQuery}
+                      onChange={(e) => {
+                        const q = e.target.value;
+                        setReviewSearchQuery(q);
+                        const cleanQ = q.trim().toLowerCase();
+                        if (cleanQ) {
+                          const foundIdx = groups.findIndex(
+                            (g) =>
+                              g.groupNumber.toLowerCase().includes(cleanQ) ||
+                              g.players.some((p) => p.name.toLowerCase().includes(cleanQ))
+                          );
+                          if (foundIdx >= 0) {
+                            setActiveGroupIdx(foundIdx);
+                            setActivePhotoIndex(0);
+                          }
+                        }
+                      }}
+                      placeholder="선수 성명 또는 조 번호(예: 25조) 빠른 이동"
+                      className="w-full pl-8 pr-2.5 py-1.5 bg-white border border-stone-300 rounded-xl text-xs font-bold text-stone-900"
+                    />
+                  </div>
+                  {mathErrorCount > 0 && (
+                    <button
+                      type="button"
+                      data-testid="btn-filter-mismatch-groups"
+                      onClick={() => {
+                        const nextOnly = !onlyMismatchGroups;
+                        setOnlyMismatchGroups(nextOnly);
+                        if (nextOnly) {
+                          const firstBadIdx = groups.findIndex((g) => {
+                            const gCourses = g.courses?.length ? g.courses : selectedCourses;
+                            return g.players.some((p) => checkScoreboardPlayerMismatch(p, gCourses).hasMismatch);
+                          });
+                          if (firstBadIdx >= 0) {
+                            setActiveGroupIdx(firstBadIdx);
+                            setActivePhotoIndex(0);
+                          }
+                        }
+                      }}
+                      className={`px-2.5 py-1.5 rounded-xl text-xs font-black border cursor-pointer shrink-0 transition ${
+                        onlyMismatchGroups
+                          ? 'bg-amber-500 border-stone-900 text-stone-950 shadow-2xs'
+                          : 'bg-yellow-100 border-amber-400 text-amber-950 hover:bg-yellow-200'
+                      }`}
+                    >
+                      {onlyMismatchGroups ? '⚠️ 오차 조만 보는 중 ✓' : `⚠️ 오차 조만 보기 (${mathErrorCount}명)`}
+                    </button>
+                  )}
+                </div>
+              )}
+
               {/* Group Tabs + Add Group */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                 {groups.map((g, idx) => {
@@ -3116,6 +3405,16 @@ export function ClubQuickScoringModal({
                   ).length;
                   const hasErr = errCount > 0;
                   const isActive = activeGroupIdx === idx;
+                  const cleanQ = reviewSearchQuery.trim().toLowerCase();
+                  if (onlyMismatchGroups && !hasErr && !isActive) return null;
+                  if (
+                    cleanQ &&
+                    !isActive &&
+                    !g.groupNumber.toLowerCase().includes(cleanQ) &&
+                    !g.players.some((p) => p.name.toLowerCase().includes(cleanQ))
+                  ) {
+                    return null;
+                  }
                   return (
                     <button
                       key={g.groupId}
@@ -3451,17 +3750,23 @@ export function ClubQuickScoringModal({
                       onFixMathMismatch={(gId, pId, calcTot) =>
                         updatePlayer(gId, pId, (p) => {
                           const syncedPaperSubs: Record<string, number> = { ...(p.paperCourseTotals || {}) };
+                          const syncedAllPaperSubs: Record<string, number> = { ...(p.allPaperCourseTotals || {}) };
                           const gCourses = activeGroup.courses?.length ? activeGroup.courses : selectedCourses;
                           gCourses.forEach((cCode, cIdx) => {
                             let hSum = 0;
                             for (let i = 1; i <= 9; i++) hSum += Number(p.scores?.[cIdx * 9 + i]) || 0;
+                            const rawK = activeGroup.projectedSourceCourses?.[cIdx] || cCode;
                             if (hSum > 0 && syncedPaperSubs[cCode]) syncedPaperSubs[cCode] = hSum;
+                            if (hSum > 0 && syncedAllPaperSubs[rawK]) syncedAllPaperSubs[rawK] = hSum;
                           });
                           return {
                             ...p,
                             reportedTotal: calcTot,
+                            rawPaperReportedTotal: calcTot,
                             paperCourseTotals:
                               Object.keys(syncedPaperSubs).length > 0 ? syncedPaperSubs : undefined,
+                            allPaperCourseTotals:
+                              Object.keys(syncedAllPaperSubs).length > 0 ? syncedAllPaperSubs : undefined,
                           };
                         })
                       }
@@ -3525,7 +3830,7 @@ export function ClubQuickScoringModal({
 
               {(isIndividual || rankingSubView === 'GROUPS') && (
                 <div data-testid="step3-official-group-scoreboards" className="space-y-4">
-                  {groups.map((grp) => (
+                  {groups.slice(0, groupsRenderLimit).map((grp) => (
                     <div key={grp.groupId} className="space-y-2">
                       <OfficialGroupScoreboard
                         group={{
@@ -3539,7 +3844,27 @@ export function ClubQuickScoringModal({
                           setEditingPlayerCtx({ groupId: gId, playerId: pId, activeHole: hNum || 1 })
                         }
                         onFixMathMismatch={(gId, pId, calcTot) =>
-                          updatePlayer(gId, pId, (p) => ({ ...p, reportedTotal: calcTot }))
+                          updatePlayer(gId, pId, (p) => {
+                            const syncedPaperSubs: Record<string, number> = { ...(p.paperCourseTotals || {}) };
+                            const syncedAllPaperSubs: Record<string, number> = { ...(p.allPaperCourseTotals || {}) };
+                            const gCourses = grp.courses?.length ? grp.courses : selectedCourses;
+                            gCourses.forEach((cCode, cIdx) => {
+                              let hSum = 0;
+                              for (let i = 1; i <= 9; i++) hSum += Number(p.scores?.[cIdx * 9 + i]) || 0;
+                              const rawK = grp.projectedSourceCourses?.[cIdx] || cCode;
+                              if (hSum > 0 && syncedPaperSubs[cCode]) syncedPaperSubs[cCode] = hSum;
+                              if (hSum > 0 && syncedAllPaperSubs[rawK]) syncedAllPaperSubs[rawK] = hSum;
+                            });
+                            return {
+                              ...p,
+                              reportedTotal: calcTot,
+                              rawPaperReportedTotal: calcTot,
+                              paperCourseTotals:
+                                Object.keys(syncedPaperSubs).length > 0 ? syncedPaperSubs : undefined,
+                              allPaperCourseTotals:
+                                Object.keys(syncedAllPaperSubs).length > 0 ? syncedAllPaperSubs : undefined,
+                            };
+                          })
                         }
                       />
                       <button
@@ -3560,6 +3885,48 @@ export function ClubQuickScoringModal({
                       </button>
                     </div>
                   ))}
+                  {groups.length > groupsRenderLimit && (
+                    <div className="flex items-center justify-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        data-testid="btn-load-more-groups"
+                        onClick={() => setGroupsRenderLimit((prev) => prev + 30)}
+                        className="px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 border border-stone-300 text-xs font-black text-stone-800 cursor-pointer"
+                      >
+                        ▼ 다음 30개 조 더 보기 ({groupsRenderLimit}/{groups.length}개 조)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setGroupsRenderLimit(groups.length)}
+                        className="px-3 py-2 rounded-xl bg-white hover:bg-stone-50 border border-stone-300 text-xs font-bold text-stone-600 cursor-pointer"
+                      >
+                        전체 펼치기
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {!isIndividual && rankingSubView === 'OVERALL' && totalPlayersCount >= 12 && (
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    data-testid="input-ranking-player-search"
+                    value={rankingSearchQuery}
+                    onChange={(e) => setRankingSearchQuery(e.target.value)}
+                    placeholder={`선수 성명 · 조 번호 · 클럽명 빠른 검색 (총 ${totalPlayersCount}명)`}
+                    className="w-full pl-8 pr-8 py-2 bg-white border-2 border-stone-200 focus:border-emerald-500 rounded-xl text-xs font-bold text-stone-900 outline-hidden"
+                  />
+                  {rankingSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setRankingSearchQuery('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-black text-stone-400 hover:text-stone-700 cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -3627,96 +3994,138 @@ export function ClubQuickScoringModal({
                       </button>
                     </div>
                     <div className="divide-y divide-stone-100">
-                      {foursomeRankings.length === 0 ? (
-                        <div className="p-4 text-center text-xs font-bold text-stone-500">
-                          입력된 포섬 팀 기록이 없습니다. 스코어카드 사진을 등록하거나 선수를 입력해 주세요.
-                        </div>
-                      ) : (
-                        foursomeRankings.map((row) => (
-                          <div
-                            key={row.teamId}
-                            data-testid={`foursome-row-${row.teamName}`}
-                            className={`px-3 py-2.5 flex items-center justify-between gap-2 ${
-                              row.officialRank === 1 ? 'bg-amber-50/80' : 'bg-white'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span
-                                className={`px-2 py-1 rounded-lg text-xs font-black shrink-0 ${
-                                  row.officialRank === 1
-                                    ? 'bg-amber-400 text-stone-950'
-                                    : row.officialRank === 2
-                                    ? 'bg-slate-200 text-slate-900'
-                                    : row.officialRank === 3
-                                    ? 'bg-orange-200 text-orange-950'
-                                    : 'bg-stone-100 text-stone-700'
+                      {(() => {
+                        const cleanQ = rankingSearchQuery.trim().toLowerCase();
+                        const filteredFoursome = cleanQ
+                          ? foursomeRankings.filter(
+                              (fr) =>
+                                fr.teamName.toLowerCase().includes(cleanQ) ||
+                                fr.groupNumber.toLowerCase().includes(cleanQ) ||
+                                (fr.clubName && fr.clubName.toLowerCase().includes(cleanQ))
+                            )
+                          : foursomeRankings;
+                        const visibleFoursome = cleanQ
+                          ? filteredFoursome
+                          : filteredFoursome.slice(0, rankingRenderLimit);
+
+                        if (filteredFoursome.length === 0) {
+                          return (
+                            <div className="p-4 text-center text-xs font-bold text-stone-500">
+                              {cleanQ
+                                ? `'${rankingSearchQuery}' 검색 결과와 일치하는 팀이 없습니다.`
+                                : '입력된 포섬 팀 기록이 없습니다. 스코어카드 사진을 등록하거나 선수를 입력해 주세요.'}
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <>
+                            {visibleFoursome.map((row) => (
+                              <div
+                                key={row.teamId}
+                                data-testid={`foursome-row-${row.teamName}`}
+                                className={`px-3 py-2.5 flex items-center justify-between gap-2 ${
+                                  row.officialRank === 1 ? 'bg-amber-50/80' : 'bg-white'
                                 }`}
                               >
-                                {row.displayRankLabel}
-                              </span>
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1 flex-wrap">
-                                  <span className="font-black text-sm text-stone-900 truncate">{row.teamName}</span>
-                                  {row.clubName && (
-                                    <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 border border-indigo-200">
-                                      {row.clubName}
-                                    </span>
-                                  )}
-                                  {foursomeSubMode === 'MATCH' && row.matchResultBadge && (
-                                    <span
-                                      className={`text-[10px] font-black px-1.5 py-0.5 rounded border ${
-                                        (row.matchPoints ?? 0) === 3
-                                          ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
-                                          : (row.matchPoints ?? 0) === 1
-                                          ? 'bg-amber-100 text-amber-900 border-amber-300'
-                                          : 'bg-rose-100 text-rose-900 border-rose-300'
-                                      }`}
-                                    >
-                                      {row.matchResultBadge} · 승점 {row.matchPoints}점
-                                    </span>
-                                  )}
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span
+                                    className={`px-2 py-1 rounded-lg text-xs font-black shrink-0 ${
+                                      row.officialRank === 1
+                                        ? 'bg-amber-400 text-stone-950'
+                                        : row.officialRank === 2
+                                        ? 'bg-slate-200 text-slate-900'
+                                        : row.officialRank === 3
+                                        ? 'bg-orange-200 text-orange-950'
+                                        : 'bg-stone-100 text-stone-700'
+                                    }`}
+                                  >
+                                    {row.displayRankLabel}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1 flex-wrap">
+                                      <span className="font-black text-sm text-stone-900 truncate">{row.teamName}</span>
+                                      {row.clubName && (
+                                        <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 border border-indigo-200">
+                                          {row.clubName}
+                                        </span>
+                                      )}
+                                      {foursomeSubMode === 'MATCH' && row.matchResultBadge && (
+                                        <span
+                                          className={`text-[10px] font-black px-1.5 py-0.5 rounded border ${
+                                            (row.matchPoints ?? 0) === 3
+                                              ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                              : (row.matchPoints ?? 0) === 1
+                                              ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                              : 'bg-rose-100 text-rose-900 border-rose-300'
+                                          }`}
+                                        >
+                                          {row.matchResultBadge} · 승점 {row.matchPoints}점
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[10px] text-stone-500 font-bold">
+                                      {row.groupNumber}
+                                      {row.opponentTeamName ? ` vs ${row.opponentTeamName}` : ''}
+                                      {` · 후반 ${row.backCourseScore}타`}
+                                      {row.combinedAge !== null ? ` · 합산 ${row.combinedAge}세` : ''}
+                                      {row.tieBreakReason ? ` · ${row.tieBreakReason}` : ''}
+                                    </div>
+                                  </div>
                                 </div>
-                                <div className="text-[10px] text-stone-500 font-bold">
-                                  {row.groupNumber}
-                                  {row.opponentTeamName ? ` vs ${row.opponentTeamName}` : ''}
-                                  {` · 후반 ${row.backCourseScore}타`}
-                                  {row.combinedAge !== null ? ` · 합산 ${row.combinedAge}세` : ''}
-                                  {row.tieBreakReason ? ` · ${row.tieBreakReason}` : ''}
-                                </div>
-                              </div>
-                            </div>
 
-                            <div className="flex items-center gap-2 shrink-0">
-                              <div className="text-right">
-                                <div className="font-black text-base text-emerald-900 leading-tight">
-                                  {row.totalStrokes}타
-                                </div>
-                                <div className="text-[10px] font-bold text-stone-500">
-                                  {foursomeSubMode === 'MATCH'
-                                    ? `${row.wonHoles ?? 0}승 ${row.halvedHoles ?? 0}무 ${row.lostHoles ?? 0}패`
-                                    : `(${row.parDiff > 0 ? `+${row.parDiff}` : row.parDiff === 0 ? 'E' : row.parDiff})`}
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <div className="text-right">
+                                    <div className="font-black text-base text-emerald-900 leading-tight">
+                                      {row.totalStrokes}타
+                                    </div>
+                                    <div className="text-[10px] font-bold text-stone-500">
+                                      {foursomeSubMode === 'MATCH'
+                                        ? `${row.wonHoles ?? 0}승 ${row.halvedHoles ?? 0}무 ${row.lostHoles ?? 0}패`
+                                        : `(${row.parDiff > 0 ? `+${row.parDiff}` : row.parDiff === 0 ? 'E' : row.parDiff})`}
+                                    </div>
+                                  </div>
+                                  {row.players[0] && (
+                                    <button
+                                      type="button"
+                                      data-testid={`btn-post-edit-${row.players[0].name}`}
+                                      onClick={() =>
+                                        setEditingPlayerCtx({
+                                          groupId: row.groupId,
+                                          playerId: row.players[0].id,
+                                          activeHole: 1,
+                                        })
+                                      }
+                                      className="px-2 py-1.5 bg-stone-100 hover:bg-emerald-100 text-stone-700 hover:text-emerald-900 border border-stone-300 rounded-lg text-[11px] font-black cursor-pointer"
+                                    >
+                                      ✏️ 수정
+                                    </button>
+                                  )}
                                 </div>
                               </div>
-                              {row.players[0] && (
+                            ))}
+                            {!cleanQ && filteredFoursome.length > rankingRenderLimit && (
+                              <div className="p-2.5 bg-stone-50 flex items-center justify-center gap-2">
                                 <button
                                   type="button"
-                                  data-testid={`btn-post-edit-${row.players[0].name}`}
-                                  onClick={() =>
-                                    setEditingPlayerCtx({
-                                      groupId: row.groupId,
-                                      playerId: row.players[0].id,
-                                      activeHole: 1,
-                                    })
-                                  }
-                                  className="px-2 py-1.5 bg-stone-100 hover:bg-emerald-100 text-stone-700 hover:text-emerald-900 border border-stone-300 rounded-lg text-[11px] font-black cursor-pointer"
+                                  data-testid="btn-load-more-foursome-rankings"
+                                  onClick={() => setRankingRenderLimit((prev) => prev + 100)}
+                                  className="px-3.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-300 text-xs font-black text-indigo-900 cursor-pointer"
                                 >
-                                  ✏️ 수정
+                                  ▼ +100팀 더 보기 ({visibleFoursome.length}/{filteredFoursome.length}팀)
                                 </button>
-                              )}
-                            </div>
-                          </div>
-                        ))
-                      )}
+                                <button
+                                  type="button"
+                                  onClick={() => setRankingRenderLimit(filteredFoursome.length)}
+                                  className="px-3 py-1.5 rounded-xl bg-white hover:bg-stone-100 border border-stone-300 text-xs font-bold text-stone-600 cursor-pointer"
+                                >
+                                  전체 펼치기
+                                </button>
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
                     </div>
                   </div>
                 </div>
@@ -3779,104 +4188,160 @@ export function ClubQuickScoringModal({
                     </div>
                   </div>
                   <div className="divide-y divide-stone-100">
-                    {section.rows.map((row) => {
-                      const diffStr =
-                        row.parDiff === 0 ? 'E' : row.parDiff > 0 ? `+${row.parDiff}` : `${row.parDiff}`;
-                      return (
-                        <div
-                          key={`${section.title}_${row.player.id}`}
-                          data-testid={`ranking-row-${row.player.name}`}
-                          className={`px-3 py-2.5 flex items-center justify-between gap-2 ${
-                            row.officialRank === 1
-                              ? 'bg-amber-50/80'
-                              : row.player.isGuest
-                              ? 'bg-stone-50'
-                              : 'bg-white'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className={`px-2 py-1 rounded-lg text-xs font-black shrink-0 ${
-                                row.officialRank === 1
-                                  ? 'bg-amber-400 text-stone-950'
-                                  : row.officialRank === 2
-                                  ? 'bg-slate-200 text-slate-900'
-                                  : row.officialRank === 3
-                                  ? 'bg-orange-200 text-orange-950'
-                                  : row.officialRank === null
-                                  ? 'bg-stone-200 text-stone-600 text-[10px]'
-                                  : 'bg-stone-100 text-stone-700'
-                              }`}
-                            >
-                              {row.displayRankLabel}
-                            </span>
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1 flex-wrap">
-                                <span className="font-black text-sm text-stone-900 truncate">
-                                  {row.player.name}
-                                </span>
-                                {row.player.isGuest && (
-                                  <span className="text-[10px] font-black px-1.5 py-0.2 bg-amber-100 text-amber-900 border border-amber-300 rounded">
-                                    게스트
-                                  </span>
-                                )}
-                                {row.prizeLabel && (
-                                  <span className="text-[10px] font-black px-1.5 py-0.2 bg-emerald-100 text-emerald-900 rounded">
-                                    {row.prizeLabel}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-[10px] text-stone-500 font-bold">
-                                {row.groupNumber} · {row.player.gender === 'F' ? '여' : '남'} · 후반 {row.backCourseScore}타
-                              </div>
-                            </div>
-                          </div>
+                    {(() => {
+                      const cleanQ = rankingSearchQuery.trim().toLowerCase();
+                      const filteredRows = cleanQ
+                        ? section.rows.filter(
+                            (r) =>
+                              r.player.name.toLowerCase().includes(cleanQ) ||
+                              r.groupNumber.toLowerCase().includes(cleanQ) ||
+                              (r.player.clubName && r.player.clubName.toLowerCase().includes(cleanQ))
+                          )
+                        : section.rows;
+                      const visibleRows = cleanQ ? filteredRows : filteredRows.slice(0, rankingRenderLimit);
 
-                          <div className="flex items-center gap-2 shrink-0">
-                            <div className="text-right">
-                              <div className="font-black text-base text-emerald-900 leading-tight">
-                                {scoringMethod === 'NEW_PERIO' && row.newPerioNetScore !== undefined
-                                  ? `${row.newPerioNetScore.toFixed(1)}점`
-                                  : `${row.totalStrokes}타`}
-                              </div>
-                              <div className="text-[10px] font-bold text-stone-500">
-                                {scoringMethod === 'NEW_PERIO' && row.newPerioNetScore !== undefined
-                                  ? `실타 ${row.grossStrokes ?? row.totalStrokes}타 · HD ${(row.newPerioHandicap ?? 0).toFixed(1)}`
-                                  : `(${diffStr})`}
-                              </div>
-                              {row.tieBreakReason && (
-                                <button
-                                  type="button"
-                                  data-testid={`quick-tie-badge-${row.player.name}`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setTieDetailTargetScore(row.totalStrokes);
-                                  }}
-                                  className="mt-0.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 text-[9.5px] font-black cursor-pointer"
-                                >
-                                  <span>{row.tieBreakReason}</span>
-                                  <span>🔍</span>
-                                </button>
-                              )}
-                            </div>
-                            <button
-                              type="button"
-                              data-testid={`btn-post-edit-${row.player.name}`}
-                              onClick={() =>
-                                setEditingPlayerCtx({
-                                  groupId: row.groupId,
-                                  playerId: row.player.id,
-                                  activeHole: 1,
-                                })
-                              }
-                              className="px-2 py-1.5 bg-stone-100 hover:bg-emerald-100 text-stone-700 hover:text-emerald-900 border border-stone-300 rounded-lg text-[11px] font-black cursor-pointer"
-                            >
-                              ✏️ 수정
-                            </button>
+                      if (filteredRows.length === 0) {
+                        return (
+                          <div className="p-4 text-center text-xs font-bold text-stone-500">
+                            {cleanQ
+                              ? `'${rankingSearchQuery}' 검색 결과와 일치하는 선수가 없습니다.`
+                              : '해당 부문에 해당하는 참가 선수가 없습니다.'}
                           </div>
-                        </div>
+                        );
+                      }
+
+                      return (
+                        <>
+                          {visibleRows.map((row) => {
+                            const diffStr =
+                              row.parDiff === 0 ? 'E' : row.parDiff > 0 ? `+${row.parDiff}` : `${row.parDiff}`;
+                            const cleanRowName = row.player.name.replace(/\(본인\)/g, '').trim();
+                            const isDupName = duplicatePlayerNameSet.has(cleanRowName);
+                            return (
+                              <div
+                                key={`${section.title}_${row.player.id}`}
+                                data-testid={`ranking-row-${row.player.name}`}
+                                className={`px-3 py-2.5 flex items-center justify-between gap-2 ${
+                                  row.officialRank === 1
+                                    ? 'bg-amber-50/80'
+                                    : row.player.isGuest
+                                    ? 'bg-stone-50'
+                                    : 'bg-white'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span
+                                    className={`px-2 py-1 rounded-lg text-xs font-black shrink-0 ${
+                                      row.officialRank === 1
+                                        ? 'bg-amber-400 text-stone-950'
+                                        : row.officialRank === 2
+                                        ? 'bg-slate-200 text-slate-900'
+                                        : row.officialRank === 3
+                                        ? 'bg-orange-200 text-orange-950'
+                                        : row.officialRank === null
+                                        ? 'bg-stone-200 text-stone-600 text-[10px]'
+                                        : 'bg-stone-100 text-stone-700'
+                                    }`}
+                                  >
+                                    {row.displayRankLabel}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1 flex-wrap">
+                                      <span className="font-black text-sm text-stone-900 truncate">
+                                        {row.player.name}
+                                      </span>
+                                      {isDupName && (
+                                        <span
+                                          data-testid={`badge-dup-name-${row.player.name}`}
+                                          className="text-[9.5px] font-black px-1.5 py-0.2 bg-purple-100 text-purple-900 border border-purple-300 rounded"
+                                        >
+                                          동명이인
+                                        </span>
+                                      )}
+                                      {row.player.isGuest && (
+                                        <span className="text-[10px] font-black px-1.5 py-0.2 bg-amber-100 text-amber-900 border border-amber-300 rounded">
+                                          게스트
+                                        </span>
+                                      )}
+                                      {row.prizeLabel && (
+                                        <span className="text-[10px] font-black px-1.5 py-0.2 bg-emerald-100 text-emerald-900 rounded">
+                                          {row.prizeLabel}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[10px] text-stone-500 font-bold">
+                                      {row.groupNumber} · {row.player.gender === 'F' ? '여' : '남'} · 후반 {row.backCourseScore}타
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <div className="text-right">
+                                    <div className="font-black text-base text-emerald-900 leading-tight">
+                                      {scoringMethod === 'NEW_PERIO' && row.newPerioNetScore !== undefined
+                                        ? `${row.newPerioNetScore.toFixed(1)}점`
+                                        : `${row.totalStrokes}타`}
+                                    </div>
+                                    <div className="text-[10px] font-bold text-stone-500">
+                                      {scoringMethod === 'NEW_PERIO' && row.newPerioNetScore !== undefined
+                                        ? `실타 ${row.grossStrokes ?? row.totalStrokes}타 · HD ${(row.newPerioHandicap ?? 0).toFixed(1)}`
+                                        : `(${diffStr})`}
+                                    </div>
+                                    {row.tieBreakReason && (
+                                      <button
+                                        type="button"
+                                        data-testid={`quick-tie-badge-${row.player.name}`}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setTieDetailTargetScore(row.totalStrokes);
+                                        }}
+                                        className="mt-0.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 text-[9.5px] font-black cursor-pointer"
+                                      >
+                                        <span>{row.tieBreakReason}</span>
+                                        <span>🔍</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    data-testid={`btn-post-edit-${row.player.name}`}
+                                    onClick={() =>
+                                      setEditingPlayerCtx({
+                                        groupId: row.groupId,
+                                        playerId: row.player.id,
+                                        activeHole: 1,
+                                      })
+                                    }
+                                    className="px-2 py-1.5 bg-stone-100 hover:bg-emerald-100 text-stone-700 hover:text-emerald-900 border border-stone-300 rounded-lg text-[11px] font-black cursor-pointer"
+                                  >
+                                    ✏️ 수정
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                          {!cleanQ && filteredRows.length > rankingRenderLimit && (
+                            <div className="p-2.5 bg-stone-50 flex items-center justify-center gap-2">
+                              <button
+                                type="button"
+                                data-testid="btn-load-more-rankings"
+                                onClick={() => setRankingRenderLimit((prev) => prev + 100)}
+                                className="px-3.5 py-1.5 rounded-xl bg-white hover:bg-emerald-50 border border-emerald-300 text-xs font-black text-emerald-900 cursor-pointer"
+                              >
+                                ▼ +100명 더 보기 ({visibleRows.length}/{filteredRows.length}명)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setRankingRenderLimit(filteredRows.length)}
+                                className="px-3 py-1.5 rounded-xl bg-white hover:bg-stone-100 border border-stone-300 text-xs font-bold text-stone-600 cursor-pointer"
+                              >
+                                전체 펼치기
+                              </button>
+                            </div>
+                          )}
+                        </>
                       );
-                    })}
+                    })()}
                   </div>
                 </div>
               ))}
@@ -4190,6 +4655,14 @@ export function ClubQuickScoringModal({
                     );
                   })()}
                 </div>
+                {duplicatePlayerNameSet.has(editingPlayerData.player.name.replace(/\(본인\)/g, '').trim()) && (
+                  <div
+                    data-testid="editor-dup-name-notice"
+                    className="text-[11px] font-bold text-purple-900 bg-purple-50 border border-purple-200 rounded-xl px-2.5 py-1.5"
+                  >
+                    👥 동명이인 참가자가 있습니다. 우측 <b>[일반부 / 시니어✓]</b> 구분이 맞는지 확인해 주세요.
+                  </div>
+                )}
               </div>
 
               {scoringMethod === 'FOURSOME' && (
@@ -4245,21 +4718,43 @@ export function ClubQuickScoringModal({
                       editingPlayerData.group.rowMappingMode !== 'STRICT_LETTER' &&
                       !grpCourses.every((tc) => det.includes(tc)) &&
                       det.length === grpCourses.length;
-                    const rawKey = isSparseEdit ? det[courseIdx] || courseLetter : courseLetter;
+                    const rawKey =
+                      editingPlayerData.group.projectedSourceCourses?.[courseIdx] ||
+                      (isSparseEdit ? det[courseIdx] || courseLetter : courseLetter);
+                    const updatedRawCourseHoles = {
+                      ...(p.allCourseScores?.[rawKey] || {}),
+                      [holeInCourse]: nextVal,
+                    };
+                    let updatedRawCourseSum = 0;
+                    for (let hi = 1; hi <= 9; hi++) {
+                      updatedRawCourseSum += Number(updatedRawCourseHoles[hi]) || 0;
+                    }
                     const nextAllCourseScores = p.allCourseScores
                       ? {
                           ...p.allCourseScores,
-                          [rawKey]: {
-                            ...(p.allCourseScores[rawKey] || {}),
-                            [holeInCourse]: nextVal,
-                          },
+                          [rawKey]: updatedRawCourseHoles,
+                        }
+                      : undefined;
+                    const nextAllCourseTotals =
+                      p.allCourseTotals && updatedRawCourseSum > 0
+                        ? { ...p.allCourseTotals, [rawKey]: updatedRawCourseSum }
+                        : p.allCourseTotals;
+                    const nextCourseTotals = p.courseTotals
+                      ? {
+                          ...p.courseTotals,
+                          [courseLetter]: Array.from(
+                            { length: 9 },
+                            (_, i) => Number(nextScores[courseIdx * 9 + i + 1]) || 0
+                          ).reduce((a, b) => a + b, 0),
                         }
                       : undefined;
                     return {
                       ...p,
                       useDirectTotal: false,
                       scores: nextScores,
+                      courseTotals: nextCourseTotals,
                       allCourseScores: nextAllCourseScores,
+                      allCourseTotals: nextAllCourseTotals,
                       // 기준 총타수(reportedTotal)는 유지하여 홀별 합계와 실시간 비교 가능!
                       reportedTotal: Number(p.reportedTotal) > 0 ? Number(p.reportedTotal) : nextSum,
                     };
@@ -4544,17 +5039,23 @@ export function ClubQuickScoringModal({
                                 onClick={() =>
                                   updatePlayer(editingPlayerData.group.groupId, editingPlayerData.player.id, (p) => {
                                     const syncedSubs: Record<string, number> = { ...(p.paperCourseTotals || {}) };
+                                    const syncedAllSubs: Record<string, number> = { ...(p.allPaperCourseTotals || {}) };
                                     editingPlayerData.group.courses.forEach((cCode, cIdx) => {
                                       let s = 0;
                                       for (let i = 1; i <= 9; i++) s += Number(p.scores?.[cIdx * 9 + i]) || 0;
+                                      const rawK = editingPlayerData.group.projectedSourceCourses?.[cIdx] || cCode;
                                       if (s > 0 && syncedSubs[cCode]) syncedSubs[cCode] = s;
+                                      if (s > 0 && syncedAllSubs[rawK]) syncedAllSubs[rawK] = s;
                                     });
                                     return {
                                       ...p,
                                       useDirectTotal: false,
                                       reportedTotal: holeSum,
+                                      rawPaperReportedTotal: holeSum,
                                       paperCourseTotals:
                                         Object.keys(syncedSubs).length > 0 ? syncedSubs : undefined,
+                                      allPaperCourseTotals:
+                                        Object.keys(syncedAllSubs).length > 0 ? syncedAllSubs : undefined,
                                     };
                                   })
                                 }
@@ -4581,13 +5082,14 @@ export function ClubQuickScoringModal({
                                   const cBad = pSub > 0 && cSum > 0 && pSub !== cSum;
                                   const adjustPaperSub = (delta: number) => {
                                     updatePlayer(editingPlayerData.group.groupId, editingPlayerData.player.id, (p) => {
+                                      const rawK = editingPlayerData.group.projectedSourceCourses?.[cIdx] || cCode;
                                       const base =
-                                        Number(p.paperCourseTotals?.[cCode] || p.allPaperCourseTotals?.[cCode]) ||
+                                        Number(p.paperCourseTotals?.[cCode] || p.allPaperCourseTotals?.[rawK] || p.allPaperCourseTotals?.[cCode]) ||
                                         cSum ||
                                         33;
                                       const nextVal = Math.max(9, base + delta);
                                       const nextSubs = { ...(p.paperCourseTotals || {}), [cCode]: nextVal };
-                                      const nextAllSubs = { ...(p.allPaperCourseTotals || {}), [cCode]: nextVal };
+                                      const nextAllSubs = { ...(p.allPaperCourseTotals || {}), [cCode]: nextVal, [rawK]: nextVal };
                                       const sumAllSubs = editingPlayerData.group.courses.reduce(
                                         (acc, cc) => acc + (Number(nextSubs[cc] || nextAllSubs[cc]) || 0),
                                         0

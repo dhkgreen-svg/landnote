@@ -167,24 +167,35 @@ export function convertGroupPlayersToFoursomeTeams(params: {
     const cleanScores: Record<number, number> = {};
     const conceded: Record<number, boolean> = { ...(p.concededHoles || {}) };
     let validCount = 0;
+    let explicitConcededCount = Object.keys(p.concededHoles || {}).filter((k) => Boolean(p.concededHoles?.[Number(k)])).length;
 
     for (let h = 1; h <= totalHoles; h++) {
       const rawVal = p.scores?.[h];
       const alreadyConceded = Boolean(p.concededHoles?.[h]);
       if (alreadyConceded) {
         conceded[h] = true;
-        cleanScores[h] = isMatch ? getHoleParDefault(h, holePars) * 2 : Number(rawVal) || getHoleParDefault(h, holePars) * 2;
+        cleanScores[h] = getHoleParDefault(h, holePars) * 2;
       } else {
-        const res = normalizeRawHoleValue(rawVal, h, isMatch, holePars);
+        if (rawVal !== null && rawVal !== undefined) {
+          const s = String(rawVal).trim().toUpperCase();
+          if (s === '-' || s === 'X' || s === '기권') {
+            explicitConcededCount += 1;
+          }
+        }
+        // 포섬 총타수·홀매치 공통: 실제 출전 행 내 기권(X/-)/빈칸/0타 홀은 0타 역전 방지를 위해 더블파로 치환
+        const res = normalizeRawHoleValue(rawVal, h, true, holePars);
         cleanScores[h] = res.score;
         if (res.conceded) conceded[h] = true;
         else validCount += 1;
       }
     }
-    return { raw: p, cleanScores, conceded, validCount };
+    return { raw: p, cleanScores, conceded, validCount, explicitConcededCount };
   };
 
-  const normalized = players.map(normalizePlayerRow).filter((r) => r.validCount > 0 || Object.keys(r.conceded).length > 0);
+  void isMatch;
+  const allRows = players.map(normalizePlayerRow);
+  const isRowActive = (r: (typeof allRows)[number]) => r.validCount > 0 || r.explicitConcededCount > 0;
+  const normalized = allRows.filter(isRowActive);
   if (normalized.length === 0) return [];
 
   const buildTeam = (
@@ -226,10 +237,14 @@ export function convertGroupPlayersToFoursomeTeams(params: {
     const mergedScores: Record<number, number> = {};
     const mergedConceded: Record<number, boolean> = {};
     for (let h = 1; h <= totalHoles; h++) {
-      const pScore = primary.cleanScores[h] || 0;
-      const sScore = secondary?.cleanScores[h] || 0;
-      mergedScores[h] = pScore > 0 ? pScore : sScore;
-      if (primary.conceded[h] && (!secondary || secondary.conceded[h])) {
+      const pConceded = Boolean(primary.conceded[h]);
+      const sHasReal = Boolean(secondary && isRowActive(secondary) && !secondary.conceded[h] && secondary.cleanScores[h] > 0);
+      if (!pConceded && primary.cleanScores[h] > 0) {
+        mergedScores[h] = primary.cleanScores[h];
+      } else if (sHasReal && secondary) {
+        mergedScores[h] = secondary.cleanScores[h];
+      } else {
+        mergedScores[h] = primary.cleanScores[h] || secondary?.cleanScores[h] || getHoleParDefault(h, holePars) * 2;
         mergedConceded[h] = true;
       }
     }
@@ -250,9 +265,22 @@ export function convertGroupPlayersToFoursomeTeams(params: {
   };
 
   if (normalized.length === 1) {
+    if (allRows.length >= 2 && !isRowActive(allRows[1]) && allRows[1].raw.name?.trim()) {
+      return [buildTeam(0, normalized[0], allRows[1])];
+    }
     return [buildTeam(0, normalized[0])];
   }
   if (normalized.length === 2) {
+    // 4인 명단에서 1·3번째 줄에만 팀 점수를 적고 2·4번째 줄은 파트너 이름만 적은 경우 자동 페어링
+    if (
+      allRows.length === 4 &&
+      isRowActive(allRows[0]) &&
+      !isRowActive(allRows[1]) &&
+      isRowActive(allRows[2]) &&
+      !isRowActive(allRows[3])
+    ) {
+      return [buildTeam(0, allRows[0], allRows[1]), buildTeam(1, allRows[2], allRows[3])];
+    }
     return [buildTeam(0, normalized[0]), buildTeam(1, normalized[1])];
   }
   if (normalized.length >= 4) {
@@ -283,6 +311,17 @@ function buildBackCountHelpers(team: FoursomeTeamEntry, selectedCourses: string[
     (sum, h) => sum + (Number(team.scores[h]) || 0),
     0
   );
+  const projectedCourseScores: Record<string, Record<number, number>> = {};
+  courses.forEach((cCode, ci) => {
+    const hmap: Record<number, number> = {};
+    for (let h = 1; h <= 9; h++) {
+      const sv = Number(team.scores[ci * 9 + h]) || 0;
+      if (sv > 0) hmap[h] = sv;
+    }
+    if (Object.keys(hmap).length > 0) {
+      projectedCourseScores[cCode] = hmap;
+    }
+  });
   const ranked = sortLeaderboardWithBackCount(
     [
       {
@@ -290,6 +329,7 @@ function buildBackCountHelpers(team: FoursomeTeamEntry, selectedCourses: string[
         name: team.teamName,
         totalScore: totalStrokes,
         scores: team.scores,
+        courseScores: Object.keys(projectedCourseScores).length > 0 ? projectedCourseScores : undefined,
       },
     ],
     {

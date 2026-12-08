@@ -57,6 +57,58 @@ function triggerCloudClubSync(): void {
   }, 50);
 }
 
+// 🗄️ 대규모(100~250개 조 / 1,000명) 클럽 연대기 원본 사진 IndexedDB 영구 보관소 (localStorage 5MB 한도 보호)
+const CLUB_CHRONICLE_IDB_NAME = 'parky_club_chronicles_idb';
+const CLUB_CHRONICLE_IDB_STORE = 'chronicles';
+let clubChronicleDbPromise: Promise<IDBDatabase> | null = null;
+
+function openClubChronicleIDB(): Promise<IDBDatabase> {
+  if (typeof window === 'undefined' || typeof window.indexedDB === 'undefined') {
+    return Promise.reject(new Error('IndexedDB unavailable'));
+  }
+  if (clubChronicleDbPromise) return clubChronicleDbPromise;
+  clubChronicleDbPromise = new Promise((resolve, reject) => {
+    try {
+      const req = window.indexedDB.open(CLUB_CHRONICLE_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(CLUB_CHRONICLE_IDB_STORE)) {
+          db.createObjectStore(CLUB_CHRONICLE_IDB_STORE, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => {
+        clubChronicleDbPromise = null;
+        reject(req.error);
+      };
+    } catch (err) {
+      clubChronicleDbPromise = null;
+      reject(err);
+    }
+  });
+  return clubChronicleDbPromise;
+}
+
+function saveClubChronicleToIDBAsync(chronicle: ClubChronicleTournament): void {
+  if (typeof window === 'undefined' || !chronicle?.id) return;
+  openClubChronicleIDB()
+    .then((db) => {
+      const tx = db.transaction(CLUB_CHRONICLE_IDB_STORE, 'readwrite');
+      tx.objectStore(CLUB_CHRONICLE_IDB_STORE).put(chronicle);
+    })
+    .catch(() => {});
+}
+
+function deleteClubChronicleFromIDBAsync(chronicleId: string): void {
+  if (typeof window === 'undefined' || !chronicleId) return;
+  openClubChronicleIDB()
+    .then((db) => {
+      const tx = db.transaction(CLUB_CHRONICLE_IDB_STORE, 'readwrite');
+      tx.objectStore(CLUB_CHRONICLE_IDB_STORE).delete(chronicleId);
+    })
+    .catch(() => {});
+}
+
 // 기본 번개 데이터 (사용자 직접 개설 전에는 빈 목록 유지)
 function generateDefaultSeedFlash(): FlashGathering[] {
   return [];
@@ -4725,6 +4777,22 @@ ${shareUrl}`;
     }
   },
 
+  // 🗄️ IndexedDB에서 대용량 클럽 연대기 원본(조별 스코어카드 사진 포함) 비동기 복원
+  async hydrateChronicleFromIDB(chronicleId: string): Promise<ClubChronicleTournament | null> {
+    if (typeof window === 'undefined' || !chronicleId) return null;
+    try {
+      const db = await openClubChronicleIDB();
+      return await new Promise((resolve) => {
+        const tx = db.transaction(CLUB_CHRONICLE_IDB_STORE, 'readonly');
+        const req = tx.objectStore(CLUB_CHRONICLE_IDB_STORE).get(chronicleId);
+        req.onsuccess = () => resolve((req.result as ClubChronicleTournament) || null);
+        req.onerror = () => resolve(null);
+      });
+    } catch {
+      return null;
+    }
+  },
+
   // 🏆 독립형 빠른 채점(전통 스트로크 + 조별 스코어카드 원본 사진) 클럽 영구 연대기 저장
   saveQuickStrokeTournamentChronicle(
     clubId: string,
@@ -4732,18 +4800,37 @@ ${shareUrl}`;
   ): ParkGolfClub | null {
     if (typeof window === 'undefined') return null;
     try {
+      // 원본 사진 포함 전체 레코드를 IndexedDB에 먼저 비동기 영구 백업 (250개 조/1,000명도 100% 보존)
+      saveClubChronicleToIDBAsync(chronicle);
+
+      // localStorage 저장 시에는 quickScoreGroups.imageUrls 단일 중복 및 scorecardPhotos 2중 중복 제거로 용량 ~66% 절감
+      const hasGroupEmbeddedPhotos =
+        Array.isArray(chronicle.quickScoreGroups) &&
+        chronicle.quickScoreGroups.some((g: any) => Boolean(g?.imageUrl));
+      const dedupedChronicle: ClubChronicleTournament = {
+        ...chronicle,
+        scorecardPhotos: hasGroupEmbeddedPhotos ? undefined : chronicle.scorecardPhotos,
+        quickScoreGroups: Array.isArray(chronicle.quickScoreGroups)
+          ? chronicle.quickScoreGroups.map((g: any) => ({
+              ...g,
+              imageUrls:
+                Array.isArray(g?.imageUrls) && g.imageUrls.length > 1 ? g.imageUrls : undefined,
+            }))
+          : chronicle.quickScoreGroups,
+      };
+
       const clubs = this.getAllClubs();
       const idx = clubs.findIndex((c) => c.id === clubId);
       if (idx === -1) return null;
 
       const club = { ...clubs[idx] };
       const existing = Array.isArray(club.chronicles) ? [...club.chronicles] : [];
-      const existingIdx = existing.findIndex((ch) => ch.id === chronicle.id);
+      const existingIdx = existing.findIndex((ch) => ch.id === dedupedChronicle.id);
       if (existingIdx >= 0) {
-        existing[existingIdx] = chronicle;
+        existing[existingIdx] = dedupedChronicle;
         club.chronicles = existing.slice(0, 60);
       } else {
-        club.chronicles = [chronicle, ...existing].slice(0, 60);
+        club.chronicles = [dedupedChronicle, ...existing].slice(0, 60);
       }
       clubs[idx] = club;
 
@@ -4885,6 +4972,7 @@ ${shareUrl}`;
       club.chronicles = (club.chronicles || []).filter((ch) => ch.id !== chronicleId);
       clubs[idx] = club;
       localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(clubs));
+      deleteClubChronicleFromIDBAsync(chronicleId);
 
       try {
         const rawGlobal = localStorage.getItem(STORAGE_KEYS.CLUB_CHRONICLES);
