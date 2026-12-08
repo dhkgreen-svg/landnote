@@ -40,25 +40,8 @@ const OCR_SYSTEM_PROMPT = `당신은 대한민국 (사)대한파크골프협회 
    - courseTotals: 종이 카드 우측 '소계(계)' 칸에 실제로 적힌 코스별 9홀 소계 숫자 그대로 (예: { "A": 30, "B": 31 }. 공란이면 생략. 절대 홀 합계로 암산해 덮어쓰지 마세요!)
    - reportedTotal: 종이 카드 '합계/총타수' 칸에 실제로 적힌 숫자 그대로
 
-반드시 JSON만 응답하세요 (한 사진에 2개 이상의 별도 조 스코어카드가 함께 찍힌 경우에만 { "groups": [ ... ] } 배열로 반환하고, 일반적인 1개 조 카드는 단일 JSON 객체로 반환하세요):
-{
-  "groupNumber": "1조",
-  "courseName": "구미파크골프장",
-  "date": "2026-12-08",
-  "courses": ["A", "B"],
-  "writingStyle": "ARABIC",
-  "players": [
-    {
-      "name": "선수명",
-      "courseScores": {
-        "A": [3, 4, 3, 3, 4, 3, 4, 3, 3],
-        "B": [4, 3, 4, 3, 3, 4, 3, 3, 4]
-      },
-      "courseTotals": { "A": 30, "B": 31 },
-      "reportedTotal": 61
-    }
-  ]
-}`;
+반드시 줄바꿈이나 들여쓰기 공백이 없는 한 줄(minified) JSON으로만 즉시 응답하세요 (한 사진에 2개 이상의 별도 조 스코어카드가 함께 찍힌 경우에만 {"groups":[...]} 배열로 반환하고, 일반적인 1개 조 카드는 단일 JSON 객체로 반환하세요):
+{"groupNumber":"1조","courseName":"구미파크골프장","date":"2026-12-08","courses":["A","B"],"writingStyle":"ARABIC","players":[{"name":"선수명","courseScores":{"A":[3,4,3,3,4,3,4,3,3],"B":[4,3,4,3,3,4,3,3,4]},"courseTotals":{"A":30,"B":31},"reportedTotal":61}]}`;
 
 const OCR_MODEL_CHAIN: Array<{
   model: string;
@@ -176,7 +159,7 @@ async function callGeminiVisionForGroups(params: {
 
       if (res.status === 429 || res.status === 503 || res.status === 500 || res.status === 0) {
         if (retry === 0) {
-          await new Promise((r) => setTimeout(r, 650 + params.indexOffset * 200));
+          await new Promise((r) => setTimeout(r, 400 + (params.indexOffset % 4) * 120));
           continue;
         }
       }
@@ -207,7 +190,7 @@ export async function POST(req: Request) {
     const promptText = `이 종이 스코어카드를 판독하여 조 번호, 구장명, 기록된 모든 코스 기호(A~I), 실제 참가 선수 전원의 각 코스 1~9홀 타수(정확히 9개 숫자 배열)와 우측 소계(courseTotals), 총타수를 정확히 추출해 주세요.${memberHintText}${courseHintText}`;
 
     const perImageOutcomes: Array<{ groups: ParsedScorecardGroup[]; failed: boolean; imageIndex: number }> = [];
-    const CONCURRENCY = 2;
+    const CONCURRENCY = 4;
 
     for (let start = 0; start < images.length; start += CONCURRENCY) {
       const slice = images.slice(start, start + CONCURRENCY);
