@@ -212,6 +212,8 @@ export interface ClubChronicleTournament {
   quickScoreGroups?: any[]; // [NEW] 독립 채점 조별 원본 스냅샷 (연대기 재수정·보완용)
   quickScoreSettings?: {
     scoringMethod?: 'STROKE' | 'NEW_PERIO' | 'FOURSOME';
+    recordStatus?: 'DRAFT' | 'CONFIRMED';
+    lastStep?: 'REVIEW' | 'RANKING';
     foursomeSubMode?: 'STROKE' | 'MATCH';
     foursomeSeniorTieBreak?: boolean;
     newPerioMode?: 'AUTO' | 'MANUAL';

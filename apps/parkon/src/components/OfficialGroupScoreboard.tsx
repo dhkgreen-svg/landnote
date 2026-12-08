@@ -11,6 +11,7 @@ export interface ScoreboardPlayerInput {
   gender: 'M' | 'F';
   isGuest: boolean;
   scores: Record<number, number>;
+  concededHoles?: Record<number, boolean>;
   courseTotals?: Record<string, number>;
   paperCourseTotals?: Record<string, number>;
   allPaperCourseTotals?: Record<string, number>;
@@ -84,6 +85,7 @@ export function checkScoreboardPlayerMismatch(
   calcTotal: number;
   expectedTotal: number;
   totalDiff: number;
+  missingHolesCount?: number;
   courseDiffs: Array<{ course: string; holeSum: number; paperSub: number; diff: number }>;
 } {
   const safeCourses = courses && courses.length > 0 ? courses : ['A', 'B'];
@@ -94,24 +96,36 @@ export function checkScoreboardPlayerMismatch(
       calcTotal,
       expectedTotal: Number(p.reportedTotal) || calcTotal,
       totalDiff: 0,
+      missingHolesCount: 0,
       courseDiffs: [],
     };
   }
   const courseDiffs: Array<{ course: string; holeSum: number; paperSub: number; diff: number }> = [];
+  let totalFilledHoles = 0;
   safeCourses.forEach((cLetter, cIdx) => {
     const startH = cIdx * 9 + 1;
     let hSum = 0;
-    for (let i = 0; i < 9; i++) hSum += Number(p.scores?.[startH + i]) || 0;
+    for (let i = 0; i < 9; i++) {
+      const h = startH + i;
+      const sv = Number(p.scores?.[h]) || 0;
+      hSum += sv;
+      if (sv > 0 || Boolean(p.concededHoles?.[h])) {
+        totalFilledHoles += 1;
+      }
+    }
     const paperSub = Number(p.paperCourseTotals?.[cLetter] || p.allPaperCourseTotals?.[cLetter]) || 0;
     if (paperSub > 0 && hSum > 0 && hSum !== paperSub) {
       courseDiffs.push({ course: cLetter, holeSum: hSum, paperSub, diff: hSum - paperSub });
     }
   });
 
+  const expectedHoleCount = safeCourses.length * 9;
+  const missingHolesCount =
+    totalFilledHoles > 0 && totalFilledHoles < expectedHoleCount ? expectedHoleCount - totalFilledHoles : 0;
   const expectedTotal = Number(p.reportedTotal) > 0 ? Number(p.reportedTotal) : calcTotal;
   const totalDiff = expectedTotal > 0 ? calcTotal - expectedTotal : 0;
-  const hasMismatch = totalDiff !== 0 || courseDiffs.length > 0;
-  return { hasMismatch, calcTotal, expectedTotal, totalDiff, courseDiffs };
+  const hasMismatch = totalDiff !== 0 || courseDiffs.length > 0 || missingHolesCount > 0;
+  return { hasMismatch, calcTotal, expectedTotal, totalDiff, missingHolesCount, courseDiffs };
 }
 
 /**
@@ -132,19 +146,38 @@ export function getCourseMismatchStatus(
   isBad: boolean;
   holeSum: number;
   paperSub: number;
+  filledHoles: number;
   hasCourseSpecificSub: boolean;
-  reason?: 'COURSE_SUB' | 'TOTAL_ONLY' | 'INFERRED' | 'UNKNOWN';
+  reason?: 'COURSE_SUB' | 'HOLE_COUNT' | 'TOTAL_ONLY' | 'INFERRED' | 'UNKNOWN';
 } {
   const safeCourses = courses && courses.length > 0 ? courses : ['A', 'B'];
   const startH = courseIdx * 9 + 1;
   let holeSum = 0;
-  for (let i = 0; i < 9; i++) holeSum += Number(p.scores?.[startH + i]) || 0;
+  let filledHoles = 0;
+  for (let i = 0; i < 9; i++) {
+    const h = startH + i;
+    const sv = Number(p.scores?.[h]) || 0;
+    holeSum += sv;
+    if (sv > 0 || Boolean(p.concededHoles?.[h])) filledHoles += 1;
+  }
+  const hasAnyHoleScore = !p.useDirectTotal && Object.values(p.scores || {}).some((v) => (Number(v) || 0) > 0);
   const paperSub = Number(p.paperCourseTotals?.[courseLetter] || p.allPaperCourseTotals?.[courseLetter]) || 0;
   const hasCourseSpecificSub = paperSub > 0 && holeSum > 0;
 
+  if (hasAnyHoleScore && filledHoles < 9) {
+    return {
+      isBad: true,
+      holeSum,
+      paperSub,
+      filledHoles,
+      hasCourseSpecificSub,
+      reason: 'HOLE_COUNT',
+    };
+  }
+
   if (hasCourseSpecificSub) {
     if (paperSub !== holeSum) {
-      return { isBad: true, holeSum, paperSub, hasCourseSpecificSub: true, reason: 'COURSE_SUB' };
+      return { isBad: true, holeSum, paperSub, filledHoles, hasCourseSpecificSub: true, reason: 'COURSE_SUB' };
     }
     // 이 코스 소계는 맞음. 단, 모든 코스 소계가 다 맞는데 총합 칸만 다르면 총합 칸 오기/오독 → 전체 코스 확인 필요
     const auditAll = checkScoreboardPlayerMismatch(p, safeCourses);
@@ -155,18 +188,18 @@ export function getCourseMismatchStatus(
       return sub > 0 && hs > 0;
     });
     if (auditAll.totalDiff !== 0 && auditAll.courseDiffs.length === 0 && allCoursesHaveSub) {
-      return { isBad: true, holeSum, paperSub: 0, hasCourseSpecificSub: false, reason: 'TOTAL_ONLY' };
+      return { isBad: true, holeSum, paperSub: 0, filledHoles, hasCourseSpecificSub: false, reason: 'TOTAL_ONLY' };
     }
-    return { isBad: false, holeSum, paperSub, hasCourseSpecificSub: true };
+    return { isBad: false, holeSum, paperSub, filledHoles, hasCourseSpecificSub: true };
   }
 
   const audit = checkScoreboardPlayerMismatch(p, safeCourses);
   if (!audit.hasMismatch) {
-    return { isBad: false, holeSum, paperSub: 0, hasCourseSpecificSub: false };
+    return { isBad: false, holeSum, paperSub: 0, filledHoles, hasCourseSpecificSub: false };
   }
 
   if (audit.courseDiffs.length > 0) {
-    return { isBad: false, holeSum, paperSub: 0, hasCourseSpecificSub: false };
+    return { isBad: false, holeSum, paperSub: 0, filledHoles, hasCourseSpecificSub: false };
   }
 
   // 다른 코스에는 종이 소계가 있고 이 코스만 없는 경우 -> 기대 소계 역산
@@ -183,6 +216,7 @@ export function getCourseMismatchStatus(
       isBad: holeSum > 0 && holeSum !== inferredPaperSub,
       holeSum,
       paperSub: inferredPaperSub,
+      filledHoles,
       hasCourseSpecificSub: true,
       reason: 'INFERRED',
     };
@@ -193,6 +227,7 @@ export function getCourseMismatchStatus(
     isBad: true,
     holeSum,
     paperSub: 0,
+    filledHoles,
     hasCourseSpecificSub: false,
     reason: 'UNKNOWN',
   };

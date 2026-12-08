@@ -517,11 +517,13 @@ export function mergeSameRosterOcrGroups(
       if (accNames.length === 0) return false;
       if (Math.abs(accNames.length - incNames.length) > 1) return false;
 
-      // 동일 코스(예: 둘 다 A·B코스) 별도 팀 카드가 합쳐지지 않도록, 신규 코스 또는 무표기 연장 줄일 때만 병합
+      // 동일 코스(예: 둘 다 A·B코스) 별도 팀 카드가 합쳐지지 않도록, 신규 코스 또는 다중 코스(27홀+) 무표기 연장 줄일 때만 병합
       const accCoursesRaw = acc.detectedCourses || acc.courses || [];
       const hasNewCourseOrRow =
         incCoursesRaw.length === 0 ||
-        incCoursesRaw.some((c) => c.startsWith('ROW') || !accCoursesRaw.includes(c));
+        incCoursesRaw.some((c) =>
+          c.startsWith('ROW') ? targetCourses.length > accCoursesRaw.length : !accCoursesRaw.includes(c)
+        );
       if (!hasNewCourseOrRow) return false;
 
       let matchedCnt = 0;
@@ -531,6 +533,7 @@ export function mergeSameRosterOcrGroups(
         }
       }
       const minLen = Math.min(accNames.length, incNames.length);
+      if (minLen < 2 && targetCourses.length <= accCoursesRaw.length) return false;
       return matchedCnt / minLen >= 0.75;
     });
 
@@ -774,7 +777,7 @@ function compressImageToDataUrl(file: File): Promise<string> {
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
-        const maxDim = 1280;
+        const maxDim = 1600;
         let w = img.width;
         let h = img.height;
         if (w > maxDim || h > maxDim) {
@@ -795,7 +798,7 @@ function compressImageToDataUrl(file: File): Promise<string> {
           return;
         }
         ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/jpeg', 0.78));
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
       };
       img.onerror = reject;
       img.src = reader.result as string;
@@ -947,6 +950,9 @@ export function ClubQuickScoringModal({
   const [rankingSearchQuery, setRankingSearchQuery] = useState<string>('');
   const [rankingRenderLimit, setRankingRenderLimit] = useState<number>(100);
   const [groupsRenderLimit, setGroupsRenderLimit] = useState<number>(20);
+  const [isResultConfirmed, setIsResultConfirmed] = useState<boolean>(false);
+  const [enteredFromHistory, setEnteredFromHistory] = useState<boolean>(false);
+  const [retryingGroupId, setRetryingGroupId] = useState<string | null>(null);
 
   // Popups (all wired with useBackHandler)
   const [editingPlayerCtx, setEditingPlayerCtx] = useState<{
@@ -1029,6 +1035,8 @@ export function ClubQuickScoringModal({
       setRankingSearchQuery('');
       setRankingRenderLimit(100);
       setGroupsRenderLimit(20);
+      setEnteredFromHistory(false);
+      setRetryingGroupId(null);
       lastAutoSavedHashRef.current = '';
 
       if (initialChronicle) {
@@ -1129,10 +1137,13 @@ export function ClubQuickScoringModal({
         } else {
           setGroups([]);
         }
+        const initIsDraft = initialChronicle.quickScoreSettings?.recordStatus === 'DRAFT';
+        setIsResultConfirmed(!initIsDraft);
         setActiveGroupIdx(0);
         setAutoSavedAt('불러옴');
-        setStep('RANKING');
+        setStep(initIsDraft ? 'REVIEW' : 'RANKING');
       } else {
+        setIsResultConfirmed(false);
         const m = new Date().getMonth() + 1;
         setActiveChronicleId(
           isIndividual
@@ -1187,16 +1198,69 @@ export function ClubQuickScoringModal({
     }
   }, [isOpen, isIndividual, isOpenTournament, club?.id, defaultCourseName, initialChronicle?.id]);
 
-  // 3-Layer Mobile Back Navigation (LIFO: sub-popups close first, then main modal)
+  const returnToPastHistoryList = useCallback(() => {
+    setEnteredFromHistory(false);
+    setStep('INPUT');
+    if (isOpenTournament) {
+      loadOpenTournamentRecordsAsync()
+        .then((recs) => setOpenTournamentHistory(recs))
+        .catch(() => setOpenTournamentHistory(loadOpenTournamentRecordsSync()));
+      setShowPastHistoryPopup(true);
+    }
+  }, [isOpenTournament]);
+
+  const handleBackFromRankingStep = useCallback(() => {
+    if (enteredFromHistory) {
+      returnToPastHistoryList();
+      return;
+    }
+    if (initialChronicle) {
+      onClose();
+      return;
+    }
+    setStep('REVIEW');
+  }, [enteredFromHistory, initialChronicle, onClose, returnToPastHistoryList]);
+
+  const handleBackFromReviewStep = useCallback(() => {
+    if (enteredFromHistory) {
+      returnToPastHistoryList();
+      return;
+    }
+    if (initialChronicle) {
+      setStep('RANKING');
+      return;
+    }
+    setStep('INPUT');
+  }, [enteredFromHistory, initialChronicle, returnToPastHistoryList]);
+
+  const handleHeaderBackOrClose = useCallback(() => {
+    if (step === 'RANKING') {
+      handleBackFromRankingStep();
+      return;
+    }
+    if (step === 'REVIEW') {
+      handleBackFromReviewStep();
+      return;
+    }
+    onClose();
+  }, [step, handleBackFromRankingStep, handleBackFromReviewStep, onClose]);
+
+  // 3-Layer Mobile Back Navigation (LIFO: sub-popups close first -> step back -> past history list -> main modal)
   useBackHandler(Boolean(isOpen && (isIndividual || isOpenTournament || club)), onClose);
+  useBackHandler(Boolean(isOpen && (step === 'REVIEW' || step === 'RANKING')), handleBackFromReviewStep);
+  useBackHandler(Boolean(isOpen && step === 'RANKING'), handleBackFromRankingStep);
   useBackHandler(Boolean(isOpen && inputPopupMode !== null), () => setInputPopupMode(null));
+  useBackHandler(Boolean(isOpen && showCourseSearchPopup), () => setShowCourseSearchPopup(false));
   useBackHandler(Boolean(isOpen && showPastHistoryPopup), () => setShowPastHistoryPopup(false));
   useBackHandler(Boolean(isOpen && showOverflowChoicePopup), () => setShowOverflowChoicePopup(false));
   useBackHandler(Boolean(isOpen && showRankingOptionsPopup), () => setShowRankingOptionsPopup(false));
+  useBackHandler(Boolean(isOpen && tieDetailTargetScore !== null), () => setTieDetailTargetScore(null));
+  useBackHandler(Boolean(isOpen && showFirstPlacePlayoffModal), () => setShowFirstPlacePlayoffModal(false));
+  useBackHandler(Boolean(isOpen && specVerifyCtx !== null), () => setSpecVerifyCtx(null));
   useBackHandler(Boolean(isOpen && confirmDeleteChronicle), () => setConfirmDeleteChronicle(false));
   useBackHandler(Boolean(isOpen && editingPlayerCtx), () => setEditingPlayerCtx(null));
-  useBackHandler(Boolean(isOpen && zoomedPhotoUrl), () => setZoomedPhotoUrl(null));
   useBackHandler(Boolean(isOpen && generatedCardUrl), () => setGeneratedCardUrl(null));
+  useBackHandler(Boolean(isOpen && zoomedPhotoUrl), () => setZoomedPhotoUrl(null));
 
   const matchedCourseObj = useMemo(
     () => findBestMatchedCourse(courseName, allCoursesList, selectedCourseId),
@@ -1719,14 +1783,13 @@ export function ClubQuickScoringModal({
   const mathErrorCount = useMemo(() => {
     let cnt = 0;
     groups.forEach((g) => {
+      const gCourses = g.courses && g.courses.length > 0 ? g.courses : selectedCourses;
       g.players.forEach((p) => {
-        if (p.useDirectTotal) return;
-        const calc = getPlayerCalcTotal(p, g.courses);
-        if (p.reportedTotal > 0 && calc > 0 && calc !== p.reportedTotal) cnt += 1;
+        if (checkScoreboardPlayerMismatch(p, gCourses).hasMismatch) cnt += 1;
       });
     });
     return cnt;
-  }, [groups]);
+  }, [groups, selectedCourses]);
 
   const editingPlayerData = useMemo(() => {
     if (!editingPlayerCtx) return null;
@@ -1736,11 +1799,25 @@ export function ClubQuickScoringModal({
     return { group: g, player: p };
   }, [editingPlayerCtx, groups]);
 
-  // 📜 [대표님 지시] 점수 계산 완료(등수표 진입) 시 연대기 자동 등록 (클럽 & 일반 개인 게임 동일 방식!) + 수정 시 실시간 반영
+  // RANKING 단계 진입 시 자동으로 확정(CONFIRMED) 상태로 승격
   useEffect(() => {
-    if (!isOpen || step !== 'RANKING' || allRankings.length === 0 || isDeletedRef.current) return;
+    if (isOpen && step === 'RANKING' && totalPlayersCount > 0) {
+      setIsResultConfirmed(true);
+    }
+  }, [isOpen, step, totalPlayersCount]);
+
+  // 📜 [수정 중 자동 임시보관 + 등수 확정 시 연대기 자동 등록]
+  // - Step 2(수정·검수 중)에도 실시간으로 'DRAFT(수정·계산 중)' 상태로 자동 보관되어 실수로 창이 닫혀도 사진·수정내역 100% 유지!
+  // - Step 3(결과 보기) 진입 시 'CONFIRMED(집계 완료)' 상태로 자동 승격!
+  useEffect(() => {
+    if (!isOpen || (step !== 'REVIEW' && step !== 'RANKING') || groups.length === 0 || isDeletedRef.current) return;
+
+    const currentRecordStatus: 'DRAFT' | 'CONFIRMED' =
+      step === 'RANKING' || isResultConfirmed ? 'CONFIRMED' : 'DRAFT';
+    const currentLastStep: 'REVIEW' | 'RANKING' = step === 'RANKING' ? 'RANKING' : 'REVIEW';
 
     if (isIndividual) {
+      if (step !== 'RANKING' && totalPlayersCount === 0) return;
       const targetGroup = groups[0];
       if (!targetGroup || targetGroup.players.filter((p) => p.name.trim()).length === 0) return;
       const rid = activeChronicleId || `photo_round_${Date.now()}`;
@@ -1751,6 +1828,7 @@ export function ClubQuickScoringModal({
         courseName,
         heldDate,
         selectedCourses,
+        currentRecordStatus,
         players: targetGroup.players.map((p) => [p.id, p.name, p.scores, p.reportedTotal, p.isGuest]),
       });
       if (fp === lastAutoSavedHashRef.current) return;
@@ -1778,7 +1856,9 @@ export function ClubQuickScoringModal({
           now.getSeconds()
         ).padStart(2, '0')}`
       );
-      onPersonalRoundSaved?.(session);
+      if (step === 'RANKING') {
+        onPersonalRoundSaved?.(session);
+      }
       return;
     }
 
@@ -1789,10 +1869,12 @@ export function ClubQuickScoringModal({
     const isFoursomeMode = scoringMethod === 'FOURSOME' && foursomeRankings.length > 0;
     const officialTop = allRankings.filter((r) => r.officialRank !== null && !r.isGraceWinner);
     const winner = officialTop[0] || allRankings[0];
-    if (!winner && !isFoursomeMode) return;
+    if (!winner && !isFoursomeMode && currentRecordStatus === 'CONFIRMED') return;
 
     const fingerprint = JSON.stringify({
       cid,
+      currentRecordStatus,
+      currentLastStep,
       eventTitle,
       courseName,
       heldDate,
@@ -1808,17 +1890,21 @@ export function ClubQuickScoringModal({
       excludeGuestsFromAwards,
       graceWinnerName,
       hasCard: Boolean(generatedCardUrl),
-      rankings: isFoursomeMode
-        ? foursomeRankings.map((fr) => [fr.officialRank, fr.teamId, fr.teamName, fr.totalStrokes, fr.matchPoints])
-        : allRankings.map((r) => [
-            r.officialRank,
-            r.player.id,
-            r.player.name,
-            r.totalStrokes,
-            r.player.isGuest,
-            r.player.gender,
-            r.groupNumber,
-          ]),
+      groupSnap: groups.map((g) => [
+        g.groupId,
+        g.groupNumber,
+        g.courses,
+        g.players.map((p) => [
+          p.id,
+          p.name,
+          p.gender,
+          p.isGuest,
+          p.isSeniorOverride,
+          p.reportedTotal,
+          p.paperCourseTotals,
+          p.scores,
+        ]),
+      ]),
     });
 
     if (fingerprint === lastAutoSavedHashRef.current) return;
@@ -1827,6 +1913,13 @@ export function ClubQuickScoringModal({
     const scorecardPhotos = groups
       .filter((g) => Boolean(g.imageUrl))
       .map((g) => ({ groupNumber: g.groupNumber, imageUrl: g.imageUrl! }));
+
+    const resolvedWinnerName = isFoursomeMode
+      ? foursomeRankings[0].teamName
+      : winner?.player.name || '수정·입력 중';
+    const resolvedWinnerScore = isFoursomeMode
+      ? foursomeRankings[0].totalStrokes
+      : winner?.totalStrokes || 0;
 
     const chronicle: ClubChronicleTournament = {
       id: cid,
@@ -1844,8 +1937,8 @@ export function ClubQuickScoringModal({
           ? '신페리오'
           : '전통 스트로크',
       totalParticipants: totalPlayersCount,
-      winnerName: isFoursomeMode ? foursomeRankings[0].teamName : winner.player.name,
-      winnerScore: isFoursomeMode ? foursomeRankings[0].totalStrokes : winner.totalStrokes,
+      winnerName: resolvedWinnerName,
+      winnerScore: resolvedWinnerScore,
       runnerUpName: isFoursomeMode ? foursomeRankings[1]?.teamName : officialTop[1]?.player.name,
       runnerUpScore: isFoursomeMode ? foursomeRankings[1]?.totalStrokes : officialTop[1]?.totalStrokes,
       thirdPlaceName: isFoursomeMode ? foursomeRankings[2]?.teamName : officialTop[2]?.player.name,
@@ -1860,6 +1953,8 @@ export function ClubQuickScoringModal({
       scorecardPhotos: scorecardPhotos.length > 0 ? scorecardPhotos : initialChronicle?.scorecardPhotos,
       quickScoreGroups: groups,
       quickScoreSettings: {
+        recordStatus: currentRecordStatus,
+        lastStep: currentLastStep,
         scoringMethod,
         foursomeSubMode,
         foursomeSeniorTieBreak,
@@ -1886,9 +1981,12 @@ export function ClubQuickScoringModal({
         gender: r.player.gender,
         awards: r.prizeLabel ? [r.prizeLabel] : undefined,
       })),
-      notes: `${scoringMethod === 'NEW_PERIO' ? '신페리오(네트)' : '전통 스트로크'} 자동 집계 (${
-        useBackcount ? '백카운트 적용' : '공동순위'
-      } · ${excludeGuestsFromAwards ? '게스트 시상 제외' : '게스트 포함'})`,
+      notes:
+        currentRecordStatus === 'DRAFT'
+          ? '✏️ 수정 · 계산 중 (자동 임시보관됨)'
+          : `${scoringMethod === 'NEW_PERIO' ? '신페리오(네트)' : '전통 스트로크'} 자동 집계 (${
+              useBackcount ? '백카운트 적용' : '공동순위'
+            } · ${excludeGuestsFromAwards ? '게스트 시상 제외' : '게스트 포함'})`,
       archivedAt: new Date().toISOString(),
     };
 
@@ -1944,13 +2042,17 @@ export function ClubQuickScoringModal({
     groups,
     totalHolesCount,
     totalPlayersCount,
+    isResultConfirmed,
   ]);
 
   if (!isOpen || (!isIndividual && !isOpenTournament && !club)) return null;
 
-  const handleLoadSavedOpenTournament = (rec: ClubChronicleTournament) => {
+  const handleLoadSavedOpenTournament = (rec: ClubChronicleTournament, fromHistoryPopup = false) => {
     isDeletedRef.current = false;
     setConfirmDeleteChronicle(false);
+    setEnteredFromHistory(fromHistoryPopup);
+    const isDraft = rec.quickScoreSettings?.recordStatus === 'DRAFT';
+    setIsResultConfirmed(!isDraft);
     setActiveChronicleId(rec.id);
     setEventTitle(rec.title || '파크골프 시합 성적표');
     const cName = rec.courseName || '파크골프장';
@@ -2000,7 +2102,7 @@ export function ClubQuickScoringModal({
     setGroupsRenderLimit(20);
     setRankingSubView('OVERALL');
     setAutoSavedAt('불러옴');
-    setStep('RANKING');
+    setStep(isDraft ? 'REVIEW' : 'RANKING');
   };
 
   const handleSyncOpenTournamentToClub = () => {
@@ -2100,145 +2202,228 @@ export function ClubQuickScoringModal({
     }
   };
 
+  const mapServerGroupToClientGroup = (g: any, globalIdx: number, thumbUrl: string): QuickScoreGroup => {
+    const detectedList: string[] =
+      Array.isArray(g.courses) && g.courses.length > 0
+        ? g.courses.map((c: any) => String(c).trim().toUpperCase()).filter(Boolean)
+        : selectedCourses;
+
+    const gPlayers: QuickScorePlayer[] = (g.players || []).map((p: any, pi: number) => {
+      const allCScores: Record<string, Record<number, number>> = {};
+      const allCTotals: Record<string, number> = {};
+
+      if (p.courseScores && typeof p.courseScores === 'object') {
+        Object.entries(p.courseScores).forEach(([ck, hmap]: [string, any]) => {
+          const code = String(ck).trim().toUpperCase();
+          const cleanHoles: Record<number, number> = {};
+          if (Array.isArray(hmap)) {
+            hmap.slice(0, 9).forEach((hv, idx) => {
+              const sv = Number(hv);
+              if (sv > 0) cleanHoles[idx + 1] = sv;
+            });
+          } else if (hmap && typeof hmap === 'object') {
+            Object.entries(hmap).forEach(([hk, hv]) => {
+              const hn = Number(hk);
+              const sv = Number(hv);
+              if (hn >= 1 && hn <= 9 && sv > 0) cleanHoles[hn] = sv;
+            });
+          }
+          if (Object.keys(cleanHoles).length > 0) {
+            allCScores[code] = cleanHoles;
+            allCTotals[code] = Object.values(cleanHoles).reduce((a, b) => a + b, 0);
+          }
+        });
+      } else if (p.scores && typeof p.scores === 'object') {
+        detectedList.forEach((code, ci) => {
+          const cleanHoles: Record<number, number> = {};
+          for (let h = 1; h <= 9; h++) {
+            const sv = Number(p.scores[ci * 9 + h]) || 0;
+            if (sv > 0) cleanHoles[h] = sv;
+          }
+          if (Object.keys(cleanHoles).length > 0) {
+            allCScores[code] = cleanHoles;
+            allCTotals[code] = Object.values(cleanHoles).reduce((a, b) => a + b, 0);
+          }
+        });
+      }
+
+      const allPaperCTotals = extractOcrPaperCourseTotals(p, allCTotals);
+
+      const rawConceded: Record<number, boolean> = {};
+      if (p.scores && typeof p.scores === 'object') {
+        Object.entries(p.scores).forEach(([hk, hv]) => {
+          const hn = Number(hk);
+          const s = String(hv ?? '').trim().toUpperCase();
+          if (hn > 0 && (s === '-' || s === 'X' || s === '기권')) {
+            rawConceded[hn] = true;
+          }
+        });
+      }
+
+      const rawPaperTotal = Number(p.reportedTotal) || Number(p.calculatedTotal) || 0;
+      return {
+        id: `qp_${Date.now()}_${globalIdx}_${pi}`,
+        name: (p.name || '').trim() || `선수 ${pi + 1}`,
+        clubName: typeof p.clubName === 'string' && p.clubName.trim() ? p.clubName.trim() : undefined,
+        gender: p.gender === 'F' ? 'F' : 'M',
+        isGuest: false,
+        scores: p.scores || {},
+        concededHoles: Object.keys(rawConceded).length > 0 ? rawConceded : undefined,
+        courseTotals: Object.keys(allCTotals).length > 0 ? allCTotals : undefined,
+        paperCourseTotals: Object.keys(allPaperCTotals).length > 0 ? allPaperCTotals : undefined,
+        allCourseScores: Object.keys(allCScores).length > 0 ? allCScores : undefined,
+        allCourseTotals: Object.keys(allCTotals).length > 0 ? allCTotals : undefined,
+        allPaperCourseTotals: Object.keys(allPaperCTotals).length > 0 ? allPaperCTotals : undefined,
+        rawPaperReportedTotal: rawPaperTotal,
+        reportedTotal: rawPaperTotal,
+        useDirectTotal: Object.keys(p.scores || {}).length === 0 && Object.keys(allCScores).length === 0,
+      };
+    });
+
+    return {
+      groupId: g.groupId || `grp_${Date.now()}_${globalIdx}`,
+      groupNumber: g.groupNumber || `${globalIdx + 1}조`,
+      courseName: courseName && courseName !== '파크골프장' ? courseName : g.courseName || courseName,
+      date: g.date || heldDate,
+      courses: selectedCourses,
+      detectedCourses: detectedList,
+      holePars: g.holePars,
+      allCourseHolePars: g.courseHolePars,
+      writingStyle: g.writingStyle,
+      rawSheetRowLabels:
+        Array.isArray(g.rawSheetRowLabels) && g.rawSheetRowLabels.length > 0
+          ? g.rawSheetRowLabels
+          : detectedList,
+      ocrPatternNote: g.ocrPatternNote,
+      rowMappingMode: 'AUTO_SPARSE' as const,
+      imageUrl: thumbUrl,
+      imageUrls: thumbUrl ? [thumbUrl] : [],
+      players: gPlayers,
+    };
+  };
+
+  const handleRetrySingleGroupOcr = async (targetGroupId: string) => {
+    const targetGrp = groups.find((g) => g.groupId === targetGroupId);
+    const photoSrc =
+      (targetGrp?.imageUrls && targetGrp.imageUrls[activePhotoIndex]) || targetGrp?.imageUrl;
+    if (!targetGrp || !photoSrc || retryingGroupId) return;
+
+    setRetryingGroupId(targetGroupId);
+    setOcrNotice('');
+    try {
+      const res = await fetch('/api/scorecard/ocr', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          images: [photoSrc],
+          clubMemberNames,
+          strictMode: true,
+          targetCourses: selectedCourses,
+          courseNameHint: courseName,
+        }),
+      });
+      if (!res.ok) {
+        onShowToast?.(`재판독 응답 오류 (HTTP ${res.status})`);
+        return;
+      }
+      const data = await res.json();
+      const firstG = (data.groups || [])[0];
+      if (!firstG || !Array.isArray(firstG.players) || firstG.players.length === 0) {
+        setOcrNotice('⚠️ 사진 글씨가 흐려 자동 판독이 어렵습니다. 아래 [+ 선수 추가]로 직접 입력해 주세요.');
+        return;
+      }
+      const grpIdx = groups.findIndex((g) => g.groupId === targetGroupId);
+      const rebuilt = projectGroupToTargetCourses(
+        {
+          ...mapServerGroupToClientGroup(firstG, Math.max(0, grpIdx), photoSrc),
+          groupId: targetGrp.groupId,
+          groupNumber: targetGrp.groupNumber,
+        },
+        selectedCourses
+      );
+      setGroups((prev) => prev.map((g) => (g.groupId === targetGroupId ? rebuilt : g)));
+      setOcrNotice(`✅ ${targetGrp.groupNumber} 사진 재판독 완료 (${rebuilt.players.length}명 · ${selectedCourses.length * 9}홀)`);
+      onShowToast?.(`✅ ${targetGrp.groupNumber} AI 재판독 성공 (${rebuilt.players.length}명)`);
+    } catch {
+      setOcrNotice('통신 오류로 재판독에 실패했습니다. 잠시 후 다시 눌러주세요.');
+    } finally {
+      setRetryingGroupId(null);
+    }
+  };
+
   const handleRunOcr = async () => {
     if (stagedPhotos.length === 0) return;
     setIsParsingOcr(true);
     setOcrNotice('');
-    setOcrProgress({ done: 0, total: stagedPhotos.length });
-    const BATCH_SIZE = 4; // 병렬 Vision 판독(배치당 ~10초) + Vercel 4.5MB 페이로드 제한(4장 약 700KB) 안전 여유 확보
+    const submittedPhotoCount = stagedPhotos.length;
+    setOcrProgress({ done: 0, total: submittedPhotoCount });
+    if (groups.length === 0) {
+      setIsResultConfirmed(false);
+    }
+    const BATCH_SIZE = 2; // 2장 단위 안정 처리 + 실패 사진 자동 1회 재시도로 판독 가동률 극대화
     const allParsedGroups: QuickScoreGroup[] = [];
     const warnings: string[] = [];
     const baseGroupIndex = groups.length;
+
+    const requestOcrBatch = async (photos: string[]) => {
+      const res = await fetch('/api/scorecard/ocr', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          images: photos,
+          clubMemberNames,
+          strictMode: true,
+          targetCourses: selectedCourses,
+          courseNameHint: courseName,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    };
 
     try {
       for (let offset = 0; offset < stagedPhotos.length; offset += BATCH_SIZE) {
         const batchPhotos = stagedPhotos.slice(offset, offset + BATCH_SIZE);
         try {
-          const res = await fetch('/api/scorecard/ocr', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              images: batchPhotos,
-              clubMemberNames,
-              strictMode: true,
-              targetCourses: selectedCourses,
-              courseNameHint: courseName,
-            }),
-          });
-          if (!res.ok) {
-            warnings.push(`${offset + 1}~${offset + batchPhotos.length}번째 사진 응답 오류 (HTTP ${res.status})`);
-            continue;
+          let data: any;
+          try {
+            data = await requestOcrBatch(batchPhotos);
+          } catch {
+            // 배치 통신 실패 시 0.6초 대기 후 자동 1회 재시도
+            await new Promise((r) => setTimeout(r, 600));
+            data = await requestOcrBatch(batchPhotos);
           }
-          const data = await res.json();
-          if (data.ocrWarning) warnings.push(String(data.ocrWarning));
 
           const batchThumbnails =
             isOpenTournament && !club
               ? batchPhotos
               : await Promise.all(batchPhotos.map((src) => compressDataUrlForArchive(src)));
 
-          const batchGroups: QuickScoreGroup[] = (data.groups || []).map((g: any, gi: number) => {
+          const rawGroups: any[] = Array.isArray(data.groups) ? [...data.groups] : [];
+
+          // 만약 배치 내 특정 사진이 0명으로 실패했다면 해당 사진만 단독 1회 자동 재판독 시도 (가동률 극대화)
+          for (let gi = 0; gi < rawGroups.length; gi++) {
+            const gItem = rawGroups[gi];
+            if ((!gItem?.players || gItem.players.length === 0) && batchPhotos[gi]) {
+              try {
+                await new Promise((r) => setTimeout(r, 450));
+                const retryData = await requestOcrBatch([batchPhotos[gi]]);
+                if (retryData?.groups?.[0]?.players?.length > 0) {
+                  rawGroups[gi] = retryData.groups[0];
+                } else {
+                  warnings.push(`${offset + gi + 1}번째 사진 자동 재판독 실패 (상단 [이 사진 재판독] 가능)`);
+                }
+              } catch {
+                warnings.push(`${offset + gi + 1}번째 사진 판독 실패`);
+              }
+            }
+          }
+
+          const batchGroups: QuickScoreGroup[] = rawGroups.map((g: any, gi: number) => {
             const globalIdx = baseGroupIndex + offset + gi;
-            const detectedList: string[] = Array.isArray(g.courses) && g.courses.length > 0
-              ? g.courses.map((c: any) => String(c).trim().toUpperCase()).filter(Boolean)
-              : selectedCourses;
-
-            const thumbUrl = batchThumbnails[gi] || g.imageUrl || batchPhotos[gi];
-            const gPlayers: QuickScorePlayer[] = (g.players || []).map((p: any, pi: number) => {
-              // Ensure allCourseScores & allCourseTotals are always populated from OCR response
-              const allCScores: Record<string, Record<number, number>> = {};
-              const allCTotals: Record<string, number> = {};
-
-              if (p.courseScores && typeof p.courseScores === 'object') {
-                Object.entries(p.courseScores).forEach(([ck, hmap]: [string, any]) => {
-                  const code = String(ck).trim().toUpperCase();
-                  const cleanHoles: Record<number, number> = {};
-                  if (Array.isArray(hmap)) {
-                    hmap.slice(0, 9).forEach((hv, idx) => {
-                      const sv = Number(hv);
-                      if (sv > 0) cleanHoles[idx + 1] = sv;
-                    });
-                  } else if (hmap && typeof hmap === 'object') {
-                    Object.entries(hmap).forEach(([hk, hv]) => {
-                      const hn = Number(hk);
-                      const sv = Number(hv);
-                      if (hn >= 1 && hn <= 9 && sv > 0) cleanHoles[hn] = sv;
-                    });
-                  }
-                  if (Object.keys(cleanHoles).length > 0) {
-                    allCScores[code] = cleanHoles;
-                    allCTotals[code] = Object.values(cleanHoles).reduce((a, b) => a + b, 0);
-                  }
-                });
-              } else if (p.scores && typeof p.scores === 'object') {
-                detectedList.forEach((code, ci) => {
-                  const cleanHoles: Record<number, number> = {};
-                  for (let h = 1; h <= 9; h++) {
-                    const sv = Number(p.scores[ci * 9 + h]) || 0;
-                    if (sv > 0) cleanHoles[h] = sv;
-                  }
-                  if (Object.keys(cleanHoles).length > 0) {
-                    allCScores[code] = cleanHoles;
-                    allCTotals[code] = Object.values(cleanHoles).reduce((a, b) => a + b, 0);
-                  }
-                });
-              }
-
-              const allPaperCTotals = extractOcrPaperCourseTotals(p, allCTotals);
-
-              const rawConceded: Record<number, boolean> = {};
-              if (p.scores && typeof p.scores === 'object') {
-                Object.entries(p.scores).forEach(([hk, hv]) => {
-                  const hn = Number(hk);
-                  const s = String(hv ?? '').trim().toUpperCase();
-                  if (hn > 0 && (s === '-' || s === 'X' || s === '기권')) {
-                    rawConceded[hn] = true;
-                  }
-                });
-              }
-
-              const rawPaperTotal = Number(p.reportedTotal) || Number(p.calculatedTotal) || 0;
-              return {
-                id: `qp_${Date.now()}_${globalIdx}_${pi}`,
-                name: (p.name || '').trim() || `선수 ${pi + 1}`,
-                clubName: typeof p.clubName === 'string' && p.clubName.trim() ? p.clubName.trim() : undefined,
-                gender: p.gender === 'F' ? 'F' : 'M',
-                isGuest: false,
-                scores: p.scores || {},
-                concededHoles: Object.keys(rawConceded).length > 0 ? rawConceded : undefined,
-                courseTotals: Object.keys(allCTotals).length > 0 ? allCTotals : undefined,
-                paperCourseTotals:
-                  Object.keys(allPaperCTotals).length > 0 ? allPaperCTotals : undefined,
-                allCourseScores: Object.keys(allCScores).length > 0 ? allCScores : undefined,
-                allCourseTotals: Object.keys(allCTotals).length > 0 ? allCTotals : undefined,
-                allPaperCourseTotals:
-                  Object.keys(allPaperCTotals).length > 0 ? allPaperCTotals : undefined,
-                rawPaperReportedTotal: rawPaperTotal,
-                reportedTotal: rawPaperTotal,
-                useDirectTotal: Object.keys(p.scores || {}).length === 0 && Object.keys(allCScores).length === 0,
-              };
-            });
-
-            return {
-              groupId: g.groupId || `grp_${Date.now()}_${globalIdx}`,
-              groupNumber: g.groupNumber || `${globalIdx + 1}조`,
-              courseName: courseName && courseName !== '파크골프장' ? courseName : g.courseName || courseName,
-              date: g.date || heldDate,
-              courses: selectedCourses,
-              detectedCourses: detectedList,
-              holePars: g.holePars,
-              allCourseHolePars: g.courseHolePars,
-              writingStyle: g.writingStyle,
-              rawSheetRowLabels:
-                Array.isArray(g.rawSheetRowLabels) && g.rawSheetRowLabels.length > 0
-                  ? g.rawSheetRowLabels
-                  : detectedList,
-              ocrPatternNote: g.ocrPatternNote,
-              rowMappingMode: 'AUTO_SPARSE' as const,
-              imageUrl: thumbUrl,
-              imageUrls: thumbUrl ? [thumbUrl] : [],
-              players: gPlayers,
-            };
+            const thumbIdx = Math.min(gi, batchThumbnails.length - 1);
+            const thumbUrl = batchThumbnails[thumbIdx] || g.imageUrl || batchPhotos[thumbIdx];
+            return mapServerGroupToClientGroup(g, globalIdx, thumbUrl);
           });
           allParsedGroups.push(...batchGroups);
         } catch (batchErr) {
@@ -2264,6 +2449,11 @@ export function ClubQuickScoringModal({
         setActivePhotoIndex(0);
         setStagedPhotos([]);
 
+        const totalRecognizedPlayers = mergeResult.groups.reduce(
+          (acc, mg) => acc + mg.players.filter((p) => p.name.trim()).length,
+          0
+        );
+
         const extraCourseGroups = mergeResult.groups.filter(
           (mg) => (mg.detectedCourses?.length || 0) > selectedCourses.length
         );
@@ -2275,7 +2465,10 @@ export function ClubQuickScoringModal({
           const allMatched = selectedCourses.every((tc) => det.includes(tc));
           return !allMatched && det.length === selectedCourses.length && det.some((d, idx) => d !== selectedCourses[idx]);
         });
-        const infoMessages: string[] = [...warnings.slice(0, 2)];
+        const infoMessages: string[] = [
+          `📸 사진 ${submittedPhotoCount}장 판독 ➔ 총 ${mergeResult.groups.length}개 조 · ${totalRecognizedPlayers}명 확인 (자동 임시보관됨)`,
+          ...warnings.slice(0, 2),
+        ];
         if (mergeResult.mergedSheetCount > 0) {
           infoMessages.push(
             `✨ 동일 선수 명단 사진 ${mergeResult.mergedSheetCount + 1}장을 같은 조로 자동 합체했습니다`
@@ -2942,9 +3135,19 @@ export function ClubQuickScoringModal({
       className="fixed inset-0 z-[95] bg-black/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 animate-fadeIn"
     >
       <div className="bg-white w-full max-w-2xl max-h-[94vh] rounded-3xl shadow-2xl border-2 border-emerald-500 overflow-hidden flex flex-col">
-        {/* Header */}
-        <div className="px-4 py-3 bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-800 text-white flex items-center justify-between shrink-0">
-          <div className="min-w-0">
+        {/* Header (← 이전 & ✕ 모두 항상 직전 단계/목록으로 1단계씩 복귀!) */}
+        <div className="px-4 py-3 bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-800 text-white flex items-center justify-between gap-2 shrink-0">
+          {step !== 'INPUT' && (
+            <button
+              type="button"
+              data-testid="btn-quick-scoring-header-back"
+              onClick={handleHeaderBackOrClose}
+              className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-black cursor-pointer shrink-0 transition"
+            >
+              {enteredFromHistory ? '← 목록' : '← 이전'}
+            </button>
+          )}
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
               <Camera className="w-4 h-4 text-amber-300 shrink-0" />
               <h3 className="font-black text-sm sm:text-base truncate">
@@ -2965,8 +3168,9 @@ export function ClubQuickScoringModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
-            aria-label="닫기"
+            data-testid="btn-quick-scoring-header-close"
+            onClick={handleHeaderBackOrClose}
+            aria-label={step === 'INPUT' ? '닫기' : '이전 화면으로'}
             className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer shrink-0 transition"
           >
             <X className="w-4 h-4" />
@@ -3043,6 +3247,8 @@ export function ClubQuickScoringModal({
                             setGroups([]);
                             setStagedPhotos([]);
                             setAutoSavedAt('');
+                            setIsResultConfirmed(false);
+                            setEnteredFromHistory(false);
                           }}
                           className="px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 text-[10px] font-black text-indigo-800 cursor-pointer shrink-0"
                         >
@@ -3224,9 +3430,17 @@ export function ClubQuickScoringModal({
                             최근 정리한 시합 성적 다시 보기
                           </div>
                           <div className="text-[11px] font-bold text-stone-500 truncate">
-                            {openTournamentHistory.length > 0
-                              ? `지난 성적 ${openTournamentHistory.length}건 자동 보관 중`
-                              : '정리한 지난 시합 성적 확인'}
+                            {(() => {
+                              if (openTournamentHistory.length === 0) return '정리한 지난 시합 · 수정 중 기록 확인';
+                              const draftCnt = openTournamentHistory.filter(
+                                (r) => r.quickScoreSettings?.recordStatus === 'DRAFT'
+                              ).length;
+                              const doneCnt = openTournamentHistory.length - draftCnt;
+                              if (draftCnt > 0) {
+                                return `✏️ 수정·계산 중 ${draftCnt}건 · 확정 ${doneCnt}건 보관 중`;
+                              }
+                              return `지난 성적 ${openTournamentHistory.length}건 자동 보관 중`;
+                            })()}
                           </div>
                         </div>
                       </div>
@@ -3260,6 +3474,39 @@ export function ClubQuickScoringModal({
                     </button>
                   )}
                 </div>
+
+                {/* ✏️ 수정·계산 중이던 임시보관 시합이 있으면 1탭으로 즉시 복구 안내 */}
+                {isOpenTournament &&
+                  groups.length === 0 &&
+                  (() => {
+                    const latestDraft = openTournamentHistory.find(
+                      (r) => r.quickScoreSettings?.recordStatus === 'DRAFT'
+                    );
+                    if (!latestDraft) return null;
+                    return (
+                      <div
+                        data-testid="banner-resume-latest-draft"
+                        className="p-3 bg-amber-50 border-2 border-amber-400 rounded-2xl flex items-center justify-between gap-2.5 shadow-2xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-black text-amber-950 truncate">
+                            ✏️ 수정·계산 중이던 시합이 자동 보관되어 있습니다
+                          </div>
+                          <div className="text-[11px] font-bold text-stone-700 truncate mt-0.5">
+                            {latestDraft.title} · {latestDraft.courseName} ({latestDraft.totalParticipants}명)
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          data-testid="btn-resume-latest-draft"
+                          onClick={() => handleLoadSavedOpenTournament(latestDraft, false)}
+                          className="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-black shrink-0 cursor-pointer shadow-xs"
+                        >
+                          이어서 수정 ▶
+                        </button>
+                      </div>
+                    );
+                  })()}
 
                 {ocrNotice && (
                   <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-xl text-xs font-bold text-amber-950 text-left">
@@ -3655,6 +3902,17 @@ export function ClubQuickScoringModal({
                               ))}
                             <button
                               type="button"
+                              data-testid="btn-retry-group-ocr"
+                              disabled={retryingGroupId === activeGroup.groupId}
+                              onClick={() => handleRetrySingleGroupOcr(activeGroup.groupId)}
+                              className="px-2 py-1 bg-amber-400 hover:bg-amber-300 disabled:opacity-50 border border-amber-500 rounded-lg text-[10px] font-black text-stone-950 flex items-center gap-0.5 cursor-pointer"
+                            >
+                              <span>
+                                {retryingGroupId === activeGroup.groupId ? '⏳ 재판독 중...' : '🔄 이 사진 AI 재판독'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => setZoomedPhotoUrl(currentPhotoSrc)}
                               className="px-2 py-1 bg-white border border-emerald-300 rounded-lg text-[10px] font-black text-emerald-800 flex items-center gap-0.5 cursor-pointer"
                             >
@@ -3736,6 +3994,26 @@ export function ClubQuickScoringModal({
 
                   {/* 📋 [대표님 지시] 공식 스코어보드 양식(A/B코스 1H~9H) 그대로 표시 · 탭하면 수정 팝업 오픈! */}
                   <div className="space-y-2.5">
+                    {activeGroup.players.length === 0 && (
+                      <div
+                        data-testid="empty-group-ocr-rescue-box"
+                        className="p-3.5 bg-amber-50 border-2 border-amber-400 rounded-2xl flex items-center justify-between gap-2 flex-wrap"
+                      >
+                        <div className="text-xs font-black text-amber-950">
+                          ⚠️ 이 사진에서 자동 인식된 선수가 없습니다. 우측 재판독 또는 아래 선수 추가를 눌러주세요.
+                        </div>
+                        {activeGroup.imageUrl && (
+                          <button
+                            type="button"
+                            onClick={() => handleRetrySingleGroupOcr(activeGroup.groupId)}
+                            disabled={retryingGroupId === activeGroup.groupId}
+                            className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-black cursor-pointer shrink-0"
+                          >
+                            {retryingGroupId === activeGroup.groupId ? '⏳ 재판독 중...' : '🔄 이 사진 AI 다시 판독'}
+                          </button>
+                        )}
+                      </div>
+                    )}
                     <OfficialGroupScoreboard
                       group={{
                         ...activeGroup,
@@ -4443,11 +4721,22 @@ export function ClubQuickScoringModal({
                     <button
                       type="button"
                       data-testid="btn-finish-open-tournament"
-                      onClick={onClose}
+                      onClick={() => {
+                        setIsResultConfirmed(true);
+                        if (enteredFromHistory) {
+                          returnToPastHistoryList();
+                        } else {
+                          onClose();
+                        }
+                      }}
                       className="w-full py-3.5 px-4 bg-stone-900 hover:bg-black text-white font-black text-sm rounded-2xl shadow-lg flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                      <span>✓ 시합 성적 · 등수 정리 완료 (자동 보관됨 · 닫기)</span>
+                      <span>
+                        {enteredFromHistory
+                          ? '← 지난 시합 성적 목록으로 돌아가기 (자동 저장됨)'
+                          : '✓ 시합 성적 · 등수 정리 완료 (자동 보관됨 · 닫기)'}
+                      </span>
                     </button>
                   </div>
                 ) : !isIndividual ? (
@@ -4508,11 +4797,13 @@ export function ClubQuickScoringModal({
           )}
         </div>
 
-        {/* 📌 STEP 2 하단 고정 바: 이름·노란줄 수정 안내 & [결과 보기] 버튼 상시 노출 */}
+        {/* 📌 STEP 2 하단 고정 바: 실시간 임시보관 안내 & [결과 보기] 버튼 상시 노출 */}
         {step === 'REVIEW' && (
           <div className="p-3 bg-white border-t-2 border-stone-200 shrink-0 space-y-1.5 shadow-[0_-4px_12px_rgba(0,0,0,0.06)]">
             <div className="flex items-center justify-between gap-2 px-1 text-[11px] font-bold text-stone-700">
-              <span>✏️ 이름·노란 줄 숫자를 터치해 수정한 뒤 아래 <b>[결과 보기]</b>를 누르세요</span>
+              <span className="truncate">
+                💾 <b>수정 내용 자동 보관 중</b>{autoSavedAt ? ` (${autoSavedAt})` : ''} · 닫혀도 지난 시합 다시보기에서 이어서 수정
+              </span>
               {groups.length > 0 && (
                 <span className="font-black text-emerald-800 shrink-0">
                   {groups.length}개 조 · {totalPlayersCount}명
@@ -4524,6 +4815,7 @@ export function ClubQuickScoringModal({
               data-testid="btn-go-to-stroke-ranking"
               disabled={totalPlayersCount === 0}
               onClick={() => {
+                setIsResultConfirmed(true);
                 if (!isIndividual) setRankingSubView('OVERALL');
                 setStep('RANKING');
               }}
@@ -4824,7 +5116,9 @@ export function ClubQuickScoringModal({
                                   {cBad ? '⚠️ ' : ''}
                                   소계 {cSum > 0 ? `${cSum}타` : '-'}
                                   {cBad
-                                    ? cStatus.reason === 'TOTAL_ONLY'
+                                    ? cStatus.reason === 'HOLE_COUNT'
+                                      ? ` · ${cStatus.filledHoles}/9홀만 인식됨 (빈 홀 확인)`
+                                      : cStatus.reason === 'TOTAL_ONLY'
                                       ? ' · 총합 칸 확인'
                                       : pSub > 0
                                       ? ` ≠ 종이 ${pSub}타`
@@ -5841,28 +6135,50 @@ export function ClubQuickScoringModal({
               ) : (
                 openTournamentHistory.map((rec, idx) => {
                   const hasOriginal = hasTournamentOriginalPhotos(rec);
+                  const isDraftRec = rec.quickScoreSettings?.recordStatus === 'DRAFT';
                   return (
                     <div
                       key={rec.id}
                       data-testid={`past-tournament-history-item-${idx}`}
-                      className="flex items-center justify-between gap-2.5 bg-indigo-50/45 hover:bg-indigo-50 border border-indigo-200 rounded-2xl p-3 transition shadow-2xs"
+                      className={`flex items-center justify-between gap-2.5 rounded-2xl p-3 transition shadow-2xs border-2 ${
+                        isDraftRec
+                          ? 'bg-amber-50/80 hover:bg-amber-100/70 border-amber-400'
+                          : 'bg-indigo-50/45 hover:bg-indigo-50 border-indigo-200'
+                      }`}
                     >
                       <button
                         type="button"
                         data-testid={`btn-load-open-tournament-${idx}`}
                         onClick={() => {
-                          handleLoadSavedOpenTournament(rec);
+                          handleLoadSavedOpenTournament(rec, true);
                           setShowPastHistoryPopup(false);
                         }}
                         className="flex-1 min-w-0 text-left cursor-pointer space-y-1"
                       >
                         <div className="flex items-center gap-1.5 flex-wrap">
+                          {isDraftRec ? (
+                            <span
+                              data-testid="badge-history-status-draft"
+                              className="px-2 py-0.5 rounded-lg bg-amber-500 text-stone-950 text-[10.5px] font-black shrink-0"
+                            >
+                              ✏️ 수정 · 계산 중
+                            </span>
+                          ) : (
+                            <span
+                              data-testid="badge-history-status-confirmed"
+                              className="px-2 py-0.5 rounded-lg bg-emerald-700 text-white text-[10.5px] font-black shrink-0"
+                            >
+                              ✅ 집계 완료
+                            </span>
+                          )}
                           <span className="text-xs sm:text-sm font-black text-stone-900 truncate">
                             {rec.title}
                           </span>
-                          <span className="px-2 py-0.5 rounded-lg bg-amber-300/90 text-stone-950 text-[10.5px] font-black shrink-0">
-                            🏆 1위 {rec.winnerName} {rec.winnerScore}타
-                          </span>
+                          {!isDraftRec && rec.winnerScore > 0 && (
+                            <span className="px-2 py-0.5 rounded-lg bg-amber-300/90 text-stone-950 text-[10.5px] font-black shrink-0">
+                              🏆 1위 {rec.winnerName} {rec.winnerScore}타
+                            </span>
+                          )}
                           <span
                             className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-black shrink-0 border ${
                               hasOriginal
@@ -5883,12 +6199,16 @@ export function ClubQuickScoringModal({
                         <button
                           type="button"
                           onClick={() => {
-                            handleLoadSavedOpenTournament(rec);
+                            handleLoadSavedOpenTournament(rec, true);
                             setShowPastHistoryPopup(false);
                           }}
-                          className="px-3 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-black cursor-pointer transition active:scale-95 shadow-xs"
+                          className={`px-3 py-2 rounded-xl text-xs font-black cursor-pointer transition active:scale-95 shadow-xs ${
+                            isDraftRec
+                              ? 'bg-amber-500 hover:bg-amber-400 text-stone-950'
+                              : 'bg-indigo-700 hover:bg-indigo-800 text-white'
+                          }`}
                         >
-                          열기 ▶
+                          {isDraftRec ? '이어서 수정 ▶' : '열기 ▶'}
                         </button>
                         <button
                           type="button"
@@ -5986,7 +6306,18 @@ export function ClubQuickScoringModal({
                     if (updated && onClubUpdated) onClubUpdated(updated);
                     onShowToast?.('🗑️ 해당 시합 기록이 클럽 연대기에서 삭제되었습니다.');
                   }
-                  onClose();
+                  if (enteredFromHistory) {
+                    setGroups([]);
+                    setAutoSavedAt('');
+                    returnToPastHistoryList();
+                  } else if (initialChronicle) {
+                    onClose();
+                  } else {
+                    setGroups([]);
+                    setAutoSavedAt('');
+                    setIsResultConfirmed(false);
+                    setStep('INPUT');
+                  }
                 }}
                 className="py-2.5 px-3 bg-rose-600 hover:bg-rose-700 text-white font-black text-xs rounded-xl shadow-md cursor-pointer transition active:scale-95"
               >
