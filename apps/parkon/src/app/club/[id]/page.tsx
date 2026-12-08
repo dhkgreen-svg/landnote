@@ -4177,7 +4177,7 @@ ${origin}/club/${room.id}`;
                       className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs py-2.5 rounded-xl shadow-xs transition active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <UserPlus className="w-4 h-4" />
-                      <span>{isJapanese ? '➕ 現場ゲスト追加' : '➕ 현장 게스트 추가'}</span>
+                      <span>{isJapanese ? '➕ 会員・現場ゲスト追加' : '➕ 회원 · 현장 게스트 추가'}</span>
                     </button>
                     <button
                       type="button"
@@ -5876,6 +5876,86 @@ ${origin}/club/${room.id}`;
             </div>
 
             <form onSubmit={handleConfirmJoin} className="p-4 space-y-3">
+              {/* 🏛️ 소속 클럽 회원 명단 우선 선택 (사진 채점으로 자동 등록된 회원 포함!) */}
+              {room.clubId &&
+                (() => {
+                  const hostClub = ClubStorage.getClubById(room.clubId);
+                  const clubMembers = hostClub?.members || [];
+                  if (clubMembers.length === 0) return null;
+                  const assignedNames = new Set<string>([
+                    ...(room.waitingPool || []).map((p) => p.name.replace(/\(본인\)/g, '').trim()),
+                    ...(room.groups || []).flatMap((g) =>
+                      (g.players || []).map((p) => p.name.replace(/\(본인\)/g, '').trim())
+                    ),
+                  ]);
+                  const unassignedMembers = clubMembers.filter((m) => {
+                    const cn = (m.name || '').replace(/\(본인\)/g, '').trim();
+                    return cn && !assignedNames.has(cn);
+                  });
+                  if (unassignedMembers.length === 0) return null;
+
+                  return (
+                    <div
+                      data-testid="club-room-priority-roster-box"
+                      className="p-2.5 bg-emerald-50/90 border border-emerald-200 rounded-2xl space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[11px] font-black text-emerald-950 truncate">
+                          🏛️ {hostClub?.name} 회원 우선 선택 ({unassignedMembers.length}명)
+                        </span>
+                        {joiningGroup === null && unassignedMembers.length >= 2 && (
+                          <button
+                            type="button"
+                            data-testid="btn-bulk-add-club-members"
+                            onClick={() => {
+                              let latestRoom: ClubEventRoom | null = room;
+                              unassignedMembers.forEach((m) => {
+                                const cn = m.name.replace(/\(본인\)/g, '').trim();
+                                latestRoom = ClubStorage.addToWaitingPool(room.id, {
+                                  name: cn,
+                                  gender: m.gender || 'M',
+                                });
+                              });
+                              if (latestRoom) {
+                                setRoom({ ...latestRoom });
+                              }
+                              setShowJoinModal(false);
+                              showToast(`✅ 클럽 회원 ${unassignedMembers.length}명이 참가 명단에 일괄 반영되었습니다!`);
+                            }}
+                            className="px-2 py-1 bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-black rounded-lg cursor-pointer shrink-0"
+                          >
+                            ⚡ 전원 일괄 투입
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                        {unassignedMembers.map((m) => {
+                          const cn = m.name.replace(/\(본인\)/g, '').trim();
+                          const active = newPlayerName.trim() === cn;
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              data-testid={`btn-pick-club-member-${cn}`}
+                              onClick={() => {
+                                setNewPlayerName(cn);
+                                setNewPlayerGender(m.gender || 'M');
+                              }}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                                active
+                                  ? 'bg-emerald-700 text-white border-emerald-800'
+                                  : 'bg-white hover:bg-emerald-100 text-stone-800 border-emerald-200'
+                              }`}
+                            >
+                              + {cn}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
+
               {/* 성명 */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">

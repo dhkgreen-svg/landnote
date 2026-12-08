@@ -6062,20 +6062,33 @@ ${shareUrl}`;
                                 </span>
                               )}
                             </div>
-                            <button
-                              type="button"
-                              data-testid={`btn-manage-chronicle-${item.id}`}
-                              onClick={() =>
-                                setManagingChronicleCtx({
-                                  club: managingClub,
-                                  chronicle: item,
-                                  initialTab: 'EDIT',
-                                })
-                              }
-                              className="px-3 py-1.5 bg-stone-900 hover:bg-emerald-800 text-white rounded-lg text-[11px] font-black cursor-pointer flex items-center gap-1 shadow-2xs transition"
-                            >
-                              <span>⚙️ 관리</span>
-                            </button>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                data-testid={`btn-open-chronicle-scoring-${item.id}`}
+                                onClick={() => {
+                                  setEditingChronicle(item);
+                                  setQuickScoringClub(managingClub);
+                                }}
+                                className="px-3 py-1.5 bg-indigo-700 hover:bg-indigo-800 text-white rounded-lg text-[11px] font-black cursor-pointer shadow-2xs transition"
+                              >
+                                열기 ▶
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`btn-manage-chronicle-${item.id}`}
+                                onClick={() =>
+                                  setManagingChronicleCtx({
+                                    club: managingClub,
+                                    chronicle: item,
+                                    initialTab: 'EDIT',
+                                  })
+                                }
+                                className="px-3 py-1.5 bg-stone-900 hover:bg-emerald-800 text-white rounded-lg text-[11px] font-black cursor-pointer flex items-center gap-1 shadow-2xs transition"
+                              >
+                                <span>⚙️ 관리</span>
+                              </button>
+                            </div>
                           </div>
                         </div>
                       ))}
@@ -6559,17 +6572,19 @@ ${shareUrl}`;
             </div>
 
             <div className="p-4 space-y-3 max-h-[70vh] overflow-y-auto text-xs">
-              <div className="bg-emerald-50 p-3 rounded-2xl border border-emerald-200 text-emerald-950 space-y-1">
-                <div className="flex justify-between font-black">
-                  <span>{isJapanese ? `会長: ${selectedClubDetail.presidentName}` : `회장: ${selectedClubDetail.presidentName}`}</span>
-                  <span>{isJapanese ? `総務: ${selectedClubDetail.managerName}` : `총무: ${selectedClubDetail.managerName}`}</span>
-                </div>
-                {selectedClubDetail.contactPhone && (
-                  <div className="text-stone-600 font-bold">
-                    {isJapanese ? `お問い合わせ: ${selectedClubDetail.contactPhone}` : `문의처: ${selectedClubDetail.contactPhone}`}
+              {clubDetailTab === 'MEMBERS' && (
+                <div className="bg-emerald-50 p-3 rounded-2xl border border-emerald-200 text-emerald-950 space-y-1">
+                  <div className="flex justify-between font-black">
+                    <span>{isJapanese ? `会長: ${selectedClubDetail.presidentName}` : `회장: ${selectedClubDetail.presidentName}`}</span>
+                    <span>{isJapanese ? `総務: ${selectedClubDetail.managerName}` : `총무: ${selectedClubDetail.managerName}`}</span>
                   </div>
-                )}
-              </div>
+                  {selectedClubDetail.contactPhone && (
+                    <div className="text-stone-600 font-bold">
+                      {isJapanese ? `お問い合わせ: ${selectedClubDetail.contactPhone}` : `문의처: ${selectedClubDetail.contactPhone}`}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* 탭 1: 소속 회원 명부 */}
               {clubDetailTab === 'MEMBERS' && (
@@ -6730,18 +6745,14 @@ ${shareUrl}`;
                     </div>
                   ) : (
                     <div>
-                      <div className="bg-amber-50 border border-amber-200 rounded-2xl p-2.5 text-[11px] text-amber-950 font-medium leading-relaxed mb-3">
-                        {isJapanese ? <>📜 <strong>正会員公式記録:</strong> 当クラブの過去の全大会記録、歴代優勝者および詳細スコアボードを自由に確認できます。</> : <>📜 <strong>정회원 공식 실록:</strong> 우리 클럽의 과거 모든 대회 기록, 역대 우승자 및 상세 스코어보드를 100% 자유롭게 확인하실 수 있습니다.</>}
-                      </div>
-
                       {(() => {
                         const rawChronicles = ClubStorage.getClubChronicles(selectedClubDetail.id);
                         if (rawChronicles.length === 0) {
                           return (
                             <div className="text-center py-6 bg-stone-50 rounded-2xl border border-dashed border-stone-300 space-y-1.5">
                               <Trophy className="w-7 h-7 text-stone-300 mx-auto" />
-                              <div className="text-xs font-black text-stone-700">{isJapanese ? '開催された大会記録がありません。' : '개최된 대회 실록이 없습니다.'}</div>
-                              <div className="text-[10px] text-stone-400">{isJapanese ? '新規大会が完了すると公式年代記に永久登録されます。' : '새 대회가 완료되면 공식 연대기에 영구 등재됩니다.'}</div>
+                              <div className="text-xs font-black text-stone-700">{isJapanese ? '開催された大会記録がありません。' : '보관된 시합 성적 기록이 없습니다.'}</div>
+                              <div className="text-[10px] text-stone-400">{isJapanese ? '新規大会が完了すると公式年代記に永久登録されます。' : '시합 성적 정리 후 클럽에 저장하면 이곳에서 언제든 다시 열람할 수 있습니다.'}</div>
                             </div>
                           );
                         }
@@ -6759,76 +6770,51 @@ ${shareUrl}`;
                           );
                         });
 
-                        // 월별 그룹화 (최신순)
-                        const groupedByMonth: { [key: string]: typeof filteredChronicles } = {};
-                        filteredChronicles.forEach((chr) => {
-                          const clean = chr.heldAt.replace(/[^0-9]/g, '');
-                          const key = clean.length >= 6
-                            ? (isJapanese ? `${clean.slice(0, 4)}年 ${parseInt(clean.slice(4, 6), 10)}月` : `${clean.slice(0, 4)}년 ${parseInt(clean.slice(4, 6), 10)}월`)
-                            : (isJapanese ? 'その他/未分類' : '기타/미분류');
-                          if (!groupedByMonth[key]) groupedByMonth[key] = [];
-                          groupedByMonth[key].push(chr);
-                        });
-                        const monthKeys = Object.keys(groupedByMonth);
+                        const formatChronicleOneLineLabel = (chr: ClubChronicleTournament) => {
+                          const clean = (chr.heldAt || '').replace(/[^0-9]/g, '');
+                          let dateLabel = chr.heldAt || '';
+                          let monthNum = 0;
+                          if (clean.length >= 6) {
+                            const y = clean.slice(0, 4);
+                            const m = parseInt(clean.slice(4, 6), 10);
+                            monthNum = m;
+                            const d = clean.length >= 8 ? parseInt(clean.slice(6, 8), 10) : 1;
+                            if (isJapanese) {
+                              dateLabel = d > 1 ? `${y}年${m}月${d}日` : `${y}年${m}月`;
+                            } else {
+                              dateLabel = d > 1 ? `${y}년 ${m}월 ${d}일` : `${y}년 ${m}월`;
+                            }
+                          }
+                          let rawTitle = (chr.title || chr.courseName || '정기 대회').trim();
+                          if (!isJapanese && monthNum > 0 && rawTitle.startsWith(`${monthNum}월 `)) {
+                            rawTitle = rawTitle.slice(`${monthNum}월 `.length).trim();
+                          }
+                          return dateLabel ? `${dateLabel} ${rawTitle}` : rawTitle;
+                        };
 
                         return (
-                          <div className="space-y-3">
-                            {/* 🔍 연대기 실록 검색창 및 아코디언 일괄 제어 */}
-                            <div className="bg-stone-50 border border-stone-200 rounded-xl p-2 flex flex-col sm:flex-row items-center gap-2">
-                              <div className="relative flex-1 w-full">
-                                <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                          <div className="space-y-2">
+                            {(rawChronicles.length >= 4 || Boolean(chronicleSearchTerm)) && (
+                              <div className="relative">
+                                <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                                 <input
                                   type="text"
                                   value={chronicleSearchTerm}
                                   onChange={(e) => setChronicleSearchTerm(e.target.value)}
-                                  placeholder={isJapanese ? '大会名、ゴルフ場、優勝者/選手名で検索...' : '대회명, 골프장, 우승자/선수명 검색...'}
-                                  className="w-full pl-8 pr-7 py-1.5 bg-white border border-stone-300 rounded-lg text-xs font-bold text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                                  placeholder={isJapanese ? '大会名・コース・選手名で検索...' : '대회명 · 구장 · 선수명 검색...'}
+                                  className="w-full pl-8 pr-7 py-2 bg-stone-50 border border-stone-200 rounded-xl text-xs font-bold text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-emerald-600"
                                 />
                                 {chronicleSearchTerm && (
                                   <button
                                     type="button"
                                     onClick={() => setChronicleSearchTerm('')}
-                                    className="absolute right-2 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600 text-xs font-black p-0.5"
+                                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 text-xs font-black p-0.5 cursor-pointer"
                                   >
                                     ✕
                                   </button>
                                 )}
                               </div>
-                              <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end text-xs font-bold">
-                                <span className="text-stone-500 font-bold shrink-0">{isJapanese ? `計 ${filteredChronicles.length}回` : `총 ${filteredChronicles.length}회`}</span>
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => setMagazineTimelineClub(selectedClubDetail)}
-                                    className="px-2.5 py-1.5 min-h-[32px] bg-amber-400 hover:bg-amber-300 text-stone-950 border border-amber-500 rounded-lg transition cursor-pointer text-xs font-black"
-                                  >
-                                    📰 매거진
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const allOpen: Record<string, boolean> = {};
-                                      monthKeys.forEach((k) => (allOpen[k] = false));
-                                      setCollapsedMonths(allOpen);
-                                    }}
-                                    className="px-2.5 py-1.5 min-h-[32px] bg-white hover:bg-stone-100 active:bg-stone-200 border border-stone-200 rounded-lg text-stone-700 transition cursor-pointer text-xs font-bold"
-                                  >
-                                    {isJapanese ? '全展開' : '전체 펼치기'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const allClosed: Record<string, boolean> = {};
-                                      monthKeys.forEach((k) => (allClosed[k] = true));
-                                      setCollapsedMonths(allClosed);
-                                    }}
-                                    className="px-2.5 py-1.5 min-h-[32px] bg-white hover:bg-stone-100 active:bg-stone-200 border border-stone-200 rounded-lg text-stone-700 transition cursor-pointer text-xs font-bold"
-                                  >
-                                    {isJapanese ? '全折りたたみ' : '전체 접기'}
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
+                            )}
 
                             {filteredChronicles.length === 0 ? (
                               <div className="text-center py-6 bg-stone-50 rounded-2xl border border-stone-200 space-y-1">
@@ -6836,226 +6822,56 @@ ${shareUrl}`;
                                 <button
                                   type="button"
                                   onClick={() => setChronicleSearchTerm('')}
-                                  className="text-[11px] text-amber-700 font-bold underline cursor-pointer"
+                                  className="text-[11px] text-emerald-700 font-bold underline cursor-pointer"
                                 >
                                   {isJapanese ? '検索条件クリア' : '검색어 초기화'}
                                 </button>
                               </div>
                             ) : (
-                              monthKeys.map((monthKey) => {
-                                const list = groupedByMonth[monthKey];
-                                const isCollapsed = collapsedMonths[monthKey] === true;
-                                return (
-                                  <div key={monthKey} className="border border-stone-200 rounded-2xl overflow-hidden bg-white shadow-2xs">
-                                    {/* 월별 아코디언 헤더 */}
+                              <div data-testid="club-detail-chronicle-clean-list" className="space-y-2">
+                                {filteredChronicles.map((chr, idx) => {
+                                  const isDraftRec = chr.quickScoreSettings?.recordStatus === 'DRAFT';
+                                  return (
                                     <button
+                                      key={chr.id}
                                       type="button"
-                                      onClick={() => setCollapsedMonths((prev) => ({ ...prev, [monthKey]: !isCollapsed }))}
-                                      className="w-full px-3 py-2.5 min-h-[44px] bg-gradient-to-r from-stone-100 via-stone-50 to-amber-50/40 hover:bg-stone-100 active:bg-amber-100/50 flex items-center justify-between border-b border-stone-200 transition cursor-pointer"
+                                      data-testid={`btn-open-club-chronicle-${idx}`}
+                                      onClick={() => {
+                                        setEditingChronicle(chr);
+                                        setQuickScoringClub(selectedClubDetail);
+                                      }}
+                                      className={`w-full px-3.5 py-3 rounded-2xl border-2 flex items-center justify-between gap-2.5 text-left cursor-pointer transition active:scale-[0.99] shadow-2xs ${
+                                        isDraftRec
+                                          ? 'bg-amber-50/80 hover:bg-amber-100/70 border-amber-400'
+                                          : 'bg-white hover:bg-emerald-50/70 border-stone-200 hover:border-emerald-400'
+                                      }`}
                                     >
-                                      <div className="flex items-center gap-2">
-                                        <span className="font-black text-xs text-stone-900 flex items-center gap-1">
-                                          📅 {monthKey}
-                                        </span>
-                                        <span className="bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black px-2 py-0.5 rounded-full">
-                                          {isJapanese ? `${list.length}回 大会` : `${list.length}회 대회`}
+                                      <div className="min-w-0 flex-1 flex items-center gap-1.5">
+                                        {isDraftRec && (
+                                          <span className="px-1.5 py-0.5 rounded-md bg-amber-500 text-stone-950 text-[10px] font-black shrink-0">
+                                            ✏️ 수정중
+                                          </span>
+                                        )}
+                                        <span
+                                          data-testid={`label-club-chronicle-${idx}`}
+                                          className="text-xs sm:text-sm font-black text-stone-900 truncate"
+                                        >
+                                          {formatChronicleOneLineLabel(chr)}
                                         </span>
                                       </div>
-                                      <span className="text-xs font-bold text-stone-500">
-                                        {isCollapsed ? (isJapanese ? '展開 ▼' : '펼치기 ▼') : (isJapanese ? '折りたたみ ▲' : '접기 ▲')}
+                                      <span
+                                        className={`px-2.5 py-1.5 rounded-xl text-[11px] font-black shrink-0 shadow-2xs ${
+                                          isDraftRec
+                                            ? 'bg-amber-500 text-stone-950'
+                                            : 'bg-emerald-700 text-white'
+                                        }`}
+                                      >
+                                        {isJapanese ? '開く ▶' : '열기 ▶'}
                                       </span>
                                     </button>
-
-                                    {/* 대회 목록 (아코디언 본문) */}
-                                    {!isCollapsed && (
-                                      <div className="p-2 space-y-2.5 bg-stone-50/30">
-                                        {list.map((chr) => {
-                                          const isExpanded = expandedChronicleId === chr.id;
-                                          return (
-                                            <div
-                                              key={chr.id}
-                                              className="bg-white rounded-xl border border-stone-200 shadow-2xs overflow-hidden"
-                                            >
-                                              <div className="p-3 space-y-2 bg-gradient-to-r from-stone-50 to-amber-50/20">
-                                                <div className="flex items-start justify-between gap-1">
-                                                  <div>
-                                                    <div className="flex items-center gap-1 flex-wrap">
-                                                      <span className="bg-purple-100 text-purple-900 border border-purple-200 text-[9px] font-black px-1.5 py-0.2 rounded">
-                                                        {chr.gameMode || (isJapanese ? '公式ストローク' : '정규 방식')}
-                                                      </span>
-                                                      <span className="text-[10px] text-stone-400">📅 {chr.heldAt}</span>
-                                                    </div>
-                                                    <h5 className="font-black text-xs text-stone-900 mt-1">{chr.title}</h5>
-                                                    <div className="text-[10px] text-stone-500">
-                                                      📍 {chr.courseName} · {chr.totalHoles}{isJapanese ? 'ホール' : '홀'} · {chr.totalParticipants}{isJapanese ? '名参加' : '명 참가'}
-                                                    </div>
-                                                  </div>
-                                                  {isClubExecutive(selectedClubDetail) && (
-                                                    <button
-                                                      type="button"
-                                                      data-testid={`btn-detail-manage-chronicle-${chr.id}`}
-                                                      onClick={() =>
-                                                        setManagingChronicleCtx({
-                                                          club: selectedClubDetail,
-                                                          chronicle: chr,
-                                                          initialTab: 'EDIT',
-                                                        })
-                                                      }
-                                                      className="px-2.5 py-1 bg-stone-900 hover:bg-emerald-800 text-white rounded-lg text-[10px] font-black cursor-pointer shrink-0"
-                                                    >
-                                                      ⚙️ 관리
-                                                    </button>
-                                                  )}
-                                                </div>
-
-                                                {/* 👑 우승자 명예의 전당 */}
-                                                <div className="grid grid-cols-2 gap-1.5 pt-0.5">
-                                                  <div className="bg-amber-100/80 border border-amber-300 rounded-xl p-1.5 text-center">
-                                                    <div className="text-[9px] font-black text-amber-900">{isJapanese ? '👑 1位 優勝' : '👑 1위 우승자'}</div>
-                                                    <div className="text-xs font-black text-stone-900">{chr.winnerName}</div>
-                                                    <div className="text-[9px] text-amber-800 font-bold">{chr.winnerScore > 0 ? (isJapanese ? `${chr.winnerScore}打` : `${chr.winnerScore}타`) : ''}</div>
-                                                  </div>
-
-                                                  {chr.medalistName ? (
-                                                    <div className="bg-blue-50 border border-blue-200 rounded-xl p-1.5 text-center">
-                                                      <div className="text-[9px] font-black text-blue-900">{isJapanese ? '🏅 メダリスト' : '🏅 메달리스트'}</div>
-                                                      <div className="text-xs font-black text-stone-900">{chr.medalistName}</div>
-                                                      <div className="text-[9px] text-blue-700 font-bold">{chr.medalistScore ? (isJapanese ? `${chr.medalistScore}打` : `${chr.medalistScore}타`) : ''}</div>
-                                                    </div>
-                                                  ) : chr.runnerUpName ? (
-                                                    <div className="bg-stone-100 border border-stone-300 rounded-xl p-1.5 text-center">
-                                                      <div className="text-[9px] font-black text-stone-700">{isJapanese ? '🥈 準優勝' : '🥈 준우승'}</div>
-                                                      <div className="text-xs font-black text-stone-900">{chr.runnerUpName}</div>
-                                                      <div className="text-[9px] text-stone-500 font-bold">{chr.runnerUpScore ? (isJapanese ? `${chr.runnerUpScore}打` : `${chr.runnerUpScore}타`) : ''}</div>
-                                                    </div>
-                                                  ) : null}
-                                                </div>
-
-                                                {/* 3위 / 롱기스트 / 니어핀 서브 배지 */}
-                                                {(chr.thirdPlaceName || chr.longestName || chr.nearPinName) && (
-                                                  <div className="grid grid-cols-3 gap-1 pt-0.5 text-center text-[9px] font-bold">
-                                                    {chr.thirdPlaceName && (
-                                                      <div className="bg-amber-50/80 border border-amber-200 rounded-lg p-1">
-                                                        <span className="text-amber-800">{isJapanese ? '🥉 3位:' : '🥉 3위:'}</span> <strong className="text-stone-900">{chr.thirdPlaceName}</strong>
-                                                      </div>
-                                                    )}
-                                                    {chr.longestName && (
-                                                      <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-1">
-                                                        <span className="text-emerald-800">{isJapanese ? '🚀 ドラコン:' : '🚀 롱기:'}</span> <strong className="text-stone-900">{chr.longestName}</strong>
-                                                      </div>
-                                                    )}
-                                                    {chr.nearPinName && (
-                                                      <div className="bg-pink-50 border border-pink-200 rounded-lg p-1">
-                                                        <span className="text-pink-800">{isJapanese ? '🎯 ニアピン:' : '🎯 니어:'}</span> <strong className="text-stone-900">{chr.nearPinName}</strong>
-                                                      </div>
-                                                    )}
-                                                  </div>
-                                                )}
-
-                                                {/* 📸 [3단계] 단체 기념사진 (워터마크 각인) 표출 또는 즉석 업로드 */}
-                                                {chr.groupPhotoUrl ? (
-                                                  <div className="relative rounded-xl overflow-hidden border-2 border-amber-300 shadow-2xs mt-1">
-                                                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                                                    <img
-                                                      src={chr.groupPhotoUrl}
-                                                      alt={isJapanese ? '大会団体記念写真' : '대회 단체 기념사진'}
-                                                      className="w-full h-auto object-cover max-h-56"
-                                                    />
-                                                    <div className="bg-stone-900/80 text-amber-200 text-[10px] font-black px-2.5 py-1 flex items-center justify-between">
-                                                      <span>{isJapanese ? '📸 公式団体記念写真' : '📸 공식 단체 기념사진'}</span>
-                                                      <span className="text-[9px] text-amber-300">{isJapanese ? 'パークゴルフ オールインワン 公式実録' : '파키 앱 (PARKY APP) 공식 실록'}</span>
-                                                    </div>
-                                                  </div>
-                                                ) : (
-                                                  <label className="w-full py-1.5 bg-amber-50/80 hover:bg-amber-100 border border-amber-200 border-dashed rounded-xl text-[10px] font-black text-amber-900 flex items-center justify-center gap-1 transition cursor-pointer mt-1">
-                                                    <span>{isJapanese ? '📸 団体記念写真の登録 (公式透かし自動刻印)' : '📸 단체 기념사진 등록 (골드 워터마크 자동 각인)'}</span>
-                                                    <input
-                                                      type="file"
-                                                      accept="image/*"
-                                                      className="hidden"
-                                                      onChange={async (e) => {
-                                                        const file = e.target.files?.[0];
-                                                        if (!file) return;
-                                                        const compressed = await ClubStorage.compressAndWatermarkPhoto(
-                                                          file,
-                                                          `${selectedClubDetail.name} ${chr.title}`
-                                                        );
-                                                        if (compressed) {
-                                                          chr.groupPhotoUrl = compressed;
-                                                          const allChr = ClubStorage.getAllGlobalChronicles();
-                                                          const target = allChr.find((c) => c.id === chr.id);
-                                                          if (target) target.groupPhotoUrl = compressed;
-                                                          localStorage.setItem('parkon_club_chronicles_v1', JSON.stringify(allChr));
-                                                          setToastMessage('📸 단체 기념사진이 워터마크 각인되어 영구 아카이빙되었습니다!');
-                                                          setClubDetailTab('CHRONICLE');
-                                                        }
-                                                      }}
-                                                    />
-                                                  </label>
-                                                )}
-
-                                                <button
-                                                  type="button"
-                                                  onClick={() => setExpandedChronicleId(isExpanded ? null : chr.id)}
-                                                  className="w-full py-1.5 bg-white hover:bg-stone-50 border border-stone-200 rounded-xl text-[10px] font-black text-purple-700 flex items-center justify-center gap-1 transition cursor-pointer"
-                                                >
-                                                  <span>{isExpanded ? (isJapanese ? '順位表を閉じる ▲' : '전체 순위 닫기 ▲') : (isJapanese ? '📋 参加者全順位＆スコアを見る ▼' : '📋 참가자 전체 순위 & 스코어보기 ▼')}</span>
-                                                </button>
-                                              </div>
-
-                                              {isExpanded && (
-                                                <div className="p-3 border-t border-stone-200 bg-stone-50/50 space-y-1.5 animate-fadeIn">
-                                                  <div className="text-[11px] font-black text-stone-800 flex items-center justify-between">
-                                                    <span>{isJapanese ? `大会公式全順位 (${chr.rankings.length}名)` : `대회 공식 전체 순위 (${chr.rankings.length}명)`}</span>
-                                                    <span className="text-[9px] text-stone-400">{isJapanese ? '永久保存' : '영구 보존'}</span>
-                                                  </div>
-
-                                                  <div className="space-y-1">
-                                                    {chr.rankings.map((r) => (
-                                                      <div
-                                                        key={r.playerId}
-                                                        className={`p-2.5 rounded-xl border flex items-center justify-between text-xs gap-2 ${
-                                                          r.rank === 1
-                                                            ? 'bg-amber-50 border-amber-300 font-black'
-                                                            : r.rank === 2
-                                                            ? 'bg-stone-100 border-stone-300 font-bold'
-                                                            : 'bg-white border-stone-200'
-                                                        }`}
-                                                      >
-                                                        <div className="flex items-center gap-1.5 min-w-0 flex-1 flex-wrap">
-                                                          <span className={`w-5 shrink-0 text-center text-[10px] font-black ${
-                                                            r.rank === 1 ? 'text-amber-700' : 'text-stone-500'
-                                                          }`}>
-                                                            {r.rank}{isJapanese ? '位' : '위'}
-                                                          </span>
-                                                          <span className="font-black text-stone-900 break-words">{r.playerName}</span>
-                                                          <span className="text-[10px] text-stone-400 shrink-0">({r.groupNumber}{isJapanese ? '組' : '조'})</span>
-                                                          {r.awards && r.awards.length > 0 && (
-                                                            <span className="text-[9px] bg-amber-100 text-amber-900 px-1.5 py-0.5 rounded font-bold shrink-0">
-                                                              {r.awards[0]}
-                                                            </span>
-                                                          )}
-                                                        </div>
-
-                                                        <div className="flex items-center gap-1.5 shrink-0 text-right">
-                                                          {r.handicap !== undefined && (
-                                                            <span className="text-[10px] text-stone-400">HDCP {r.handicap}</span>
-                                                          )}
-                                                          <span className="font-black text-purple-800 text-sm">{r.totalStrokes}{isJapanese ? '打' : '타'}</span>
-                                                        </div>
-                                                      </div>
-                                                    ))}
-                                                  </div>
-                                                </div>
-                                              )}
-                                            </div>
-                                          );
-                                        })}
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              })
+                                  );
+                                })}
+                              </div>
                             )}
                           </div>
                         );

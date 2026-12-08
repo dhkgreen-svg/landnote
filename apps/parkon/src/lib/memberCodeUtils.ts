@@ -768,7 +768,17 @@ export async function fetchAndRestoreMemberData(
           }
         });
       }
-      const rawMergedClubs = Array.from(clubMap.values()).filter((c: any) => c && c.id && !deletedClubIdsSet.has(c.id));
+      const rawMergedClubs = Array.from(clubMap.values())
+        .filter((c: any) => c && c.id && !deletedClubIdsSet.has(c.id))
+        .map((c: any) => {
+          if (!Array.isArray(c.members)) return c;
+          const realMembers = c.members.filter(
+            (m: any) => m && !/^회원\d+$/.test(String(m.name || '').trim())
+          );
+          return realMembers.length !== c.members.length
+            ? { ...c, members: realMembers, memberCount: Math.max(1, realMembers.length) }
+            : c;
+        });
       // 동일 클럽명 중복 제거 (회원 수가 더 많거나 최신인 1개만 유지)
       const dedupByName = new Map<string, any>();
       for (const c of rawMergedClubs) {

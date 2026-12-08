@@ -50,6 +50,11 @@ import {
   sortLeaderboardWithBackCount,
 } from '@/lib/backCountEngine';
 import {
+  cleanKoreanPersonName,
+  computeKoreanNameJamoDistance,
+  matchOcrNameToClubRoster,
+} from '@/lib/koreanNameMatcher';
+import {
   FirstPlacePlayoffModal,
   FirstPlaceTieBanner,
   TieBreakDetailModal,
@@ -751,24 +756,69 @@ function getBackNineScore(
 }
 
 function findSimilarClubMember(name: string, memberNames: string[]): string | null {
-  const clean = name.trim();
+  const clean = cleanKoreanPersonName(name);
   if (!clean || clean.length < 2) return null;
   if (memberNames.includes(clean)) return null;
   let best: string | null = null;
-  let bestScore = 0;
+  let bestDist = 1.6;
   for (const m of memberNames) {
-    if (Math.abs(m.length - clean.length) > 1) continue;
-    let common = 0;
-    for (const ch of clean) {
-      if (m.includes(ch)) common += 1;
-    }
-    const ratio = common / Math.max(m.length, clean.length);
-    if (ratio >= 0.65 && ratio > bestScore) {
-      bestScore = ratio;
-      best = m;
+    const cleanM = cleanKoreanPersonName(m);
+    const dist = computeKoreanNameJamoDistance(clean, cleanM);
+    if (dist > 0 && dist <= bestDist) {
+      bestDist = dist;
+      best = cleanM;
     }
   }
   return best;
+}
+
+function applyClubRosterPriorityToGroups(
+  incomingGroups: QuickScoreGroup[],
+  existingGroups: QuickScoreGroup[],
+  rosterClub: ParkGolfClub | null | undefined
+): { groups: QuickScoreGroup[]; correctedPairs: string[] } {
+  const members = rosterClub?.members || [];
+  if (!rosterClub || members.length === 0) {
+    return { groups: incomingGroups, correctedPairs: [] };
+  }
+
+  // 1) 이미 정확히 일치하는 회원 이름을 먼저 선점하여, 다른 흘림체 선수가 중복 덮어쓰지 않도록 보호
+  const usedMemberNames = new Set<string>();
+  const rosterNameSet = new Set(members.map((m) => cleanKoreanPersonName(m.name)).filter(Boolean));
+  [...existingGroups, ...incomingGroups].forEach((g) => {
+    g.players.forEach((p) => {
+      const cn = cleanKoreanPersonName(p.name);
+      if (cn && rosterNameSet.has(cn)) {
+        usedMemberNames.add(cn);
+      }
+    });
+  });
+
+  const correctedPairs: string[] = [];
+  const nextGroups = incomingGroups.map((g) => ({
+    ...g,
+    players: g.players.map((p) => {
+      if (p.isGuest) return p;
+      const res = matchOcrNameToClubRoster(p.name, members, usedMemberNames);
+      if (!res.matchedMember) return p;
+
+      const targetCleanName = cleanKoreanPersonName(res.matchedMember.name);
+      usedMemberNames.add(targetCleanName);
+      if (res.isAutoCorrected && cleanKoreanPersonName(p.name) !== targetCleanName) {
+        correctedPairs.push(`${p.name.trim()}➔${targetCleanName}`);
+      }
+      return {
+        ...p,
+        name: targetCleanName,
+        gender: res.matchedMember.gender || p.gender,
+        birthDate: p.birthDate || res.matchedMember.birthDate,
+        isSeniorOverride:
+          p.isSeniorOverride !== undefined ? p.isSeniorOverride : res.matchedMember.isSeniorOverride,
+      };
+    }),
+  }));
+
+  return { groups: nextGroups, correctedPairs };
 }
 
 function getPhotoOcrKey(dataUrl: string): string {
@@ -1004,6 +1054,8 @@ export function ClubQuickScoringModal({
   const [isResultConfirmed, setIsResultConfirmed] = useState<boolean>(false);
   const [enteredFromHistory, setEnteredFromHistory] = useState<boolean>(false);
   const [retryingGroupId, setRetryingGroupId] = useState<string | null>(null);
+  // 🏛️ 바탕화면 사진 분석 시 [그냥 일반 분석] vs [내 클럽 모임 분석 (회원명단 우선 자동교정)] 심플 모드
+  const [ocrRosterMode, setOcrRosterMode] = useState<'GENERAL' | 'CLUB'>(club ? 'CLUB' : 'GENERAL');
   // ⚡ 촬영·선택 즉시 백그라운드 선발 판독(Pre-OCR) 캐시 & 4병렬 워커 풀 상태
   const [preOcrStatusMap, setPreOcrStatusMap] = useState<Record<string, 'LOADING' | 'DONE' | 'FAILED'>>({});
   const preOcrTaskMapRef = useRef<
@@ -1108,6 +1160,7 @@ export function ClubQuickScoringModal({
       setGroupsRenderLimit(20);
       setEnteredFromHistory(false);
       setRetryingGroupId(null);
+      setOcrRosterMode(club ? 'CLUB' : 'GENERAL');
       lastAutoSavedHashRef.current = '';
 
       if (initialChronicle) {
@@ -1160,56 +1213,114 @@ export function ClubQuickScoringModal({
 
         if (Array.isArray(initialChronicle.quickScoreGroups) && initialChronicle.quickScoreGroups.length > 0) {
           setGroups(initialChronicle.quickScoreGroups as QuickScoreGroup[]);
-          // localStorage 용량 보호로 사진이 분리 보관된 대규모 대회인 경우 IndexedDB에서 원본 사진 자동 복원
+          // localStorage 용량 보호로 사진이 분리 보관된 경우 클럽 IDB 및 대문 시합보관함 IDB 양쪽에서 동일 ID 원본 사진 자동 링크 복원!
           const missingAnyPhoto = initialChronicle.quickScoreGroups.every((g: any) => !g?.imageUrl);
           if (missingAnyPhoto) {
             ClubStorage.hydrateChronicleFromIDB(initialChronicle.id)
-              .then((fullRec) => {
+              .then(async (fullRec) => {
                 if (fullRec?.quickScoreGroups && fullRec.quickScoreGroups.some((g: any) => Boolean(g?.imageUrl))) {
                   setGroups(fullRec.quickScoreGroups as QuickScoreGroup[]);
+                  return;
+                }
+                const openRecs = await loadOpenTournamentRecordsAsync();
+                const linkedOpen = openRecs.find((r) => r.id === initialChronicle.id);
+                if (
+                  linkedOpen?.quickScoreGroups &&
+                  linkedOpen.quickScoreGroups.some((g: any) => Boolean(g?.imageUrl))
+                ) {
+                  setGroups(linkedOpen.quickScoreGroups as QuickScoreGroup[]);
                 }
               })
               .catch(() => {});
           }
-        } else if (Array.isArray(initialChronicle.rankings) && initialChronicle.rankings.length > 0) {
-          // Reconstruct editable groups from legacy chronicle rankings
-          const byGroup = new Map<number, QuickScorePlayer[]>();
-          initialChronicle.rankings.forEach((r, idx) => {
-            const gNum = r.groupNumber || 1;
-            const list = byGroup.get(gNum) || [];
-            list.push({
-              id: r.playerId || `rec_${idx}_${Date.now()}`,
-              name: r.playerName,
-              gender: r.gender || 'M',
-              isGuest: Boolean(r.isGuest),
-              scores: {},
-              reportedTotal: r.totalStrokes || 60,
-              useDirectTotal: true,
-            });
-            byGroup.set(gNum, list);
-          });
-          const rebuiltGroups: QuickScoreGroup[] = Array.from(byGroup.entries())
-            .sort((a, b) => a[0] - b[0])
-            .map(([gNum, players]) => {
-              const photoMatch = initialChronicle.scorecardPhotos?.find((sp) =>
-                sp.groupNumber.includes(String(gNum))
-              );
-              return {
-                groupId: `grp_rebuilt_${gNum}_${Date.now()}`,
-                groupNumber: `${gNum}조`,
+        } else {
+          // 실시간 대회 룸(roomId) 출신 연대기라면 방에 저장된 실제 18홀 조별 타수를 우선 복원
+          const linkedRoomId =
+            initialChronicle.roomId ||
+            (initialChronicle.id.startsWith('chronicle_')
+              ? initialChronicle.id.replace(/^chronicle_/, '')
+              : '');
+          const matchedRoom = linkedRoomId
+            ? ClubStorage.getAllRooms().find((rm) => rm.id === linkedRoomId)
+            : undefined;
+
+          if (matchedRoom && Array.isArray(matchedRoom.groups) && matchedRoom.groups.length > 0) {
+            const roomCourses =
+              Array.isArray(matchedRoom.selectedCourseLetters) && matchedRoom.selectedCourseLetters.length > 0
+                ? matchedRoom.selectedCourseLetters
+                : restoredCourses;
+            const roomGroups: QuickScoreGroup[] = matchedRoom.groups
+              .map((rg, gi) => ({
+                groupId: `grp_room_${rg.groupNumber || gi + 1}`,
+                groupNumber: `${rg.groupNumber || gi + 1}조`,
                 courseName: initCName,
                 date: initialChronicle.heldAt || new Date().toISOString().split('T')[0],
-                courses: restoredCourses,
-                imageUrl: photoMatch?.imageUrl,
-                players,
-              };
+                courses: roomCourses,
+                players: (rg.players || []).map((rp, pi) => {
+                  const cleanScores: Record<number, number> = {};
+                  let hSum = 0;
+                  Object.entries(rp.scores || {}).forEach(([hk, hv]) => {
+                    const hn = Number(hk);
+                    const sv = Number(hv);
+                    if (hn > 0 && sv > 0) {
+                      cleanScores[hn] = sv;
+                      hSum += sv;
+                    }
+                  });
+                  return {
+                    id: rp.id || `rp_${gi}_${pi}`,
+                    name: rp.name,
+                    gender: (rp as any).gender === 'F' ? ('F' as const) : ('M' as const),
+                    isGuest: Boolean((rp as any).isGuest),
+                    scores: cleanScores,
+                    reportedTotal: hSum,
+                    useDirectTotal: Object.keys(cleanScores).length === 0,
+                  };
+                }),
+              }))
+              .filter((g) => g.players.length > 0);
+            setGroups(roomGroups);
+          } else if (Array.isArray(initialChronicle.rankings) && initialChronicle.rankings.length > 0) {
+            // Reconstruct editable groups from legacy chronicle rankings
+            const byGroup = new Map<number, QuickScorePlayer[]>();
+            initialChronicle.rankings.forEach((r, idx) => {
+              const gNum = r.groupNumber || 1;
+              const list = byGroup.get(gNum) || [];
+              list.push({
+                id: r.playerId || `rec_${idx}_${Date.now()}`,
+                name: r.playerName,
+                gender: r.gender || 'M',
+                isGuest: Boolean(r.isGuest),
+                scores: {},
+                reportedTotal: r.totalStrokes || 60,
+                useDirectTotal: true,
+              });
+              byGroup.set(gNum, list);
             });
-          setGroups(rebuiltGroups);
-        } else {
-          setGroups([]);
+            const rebuiltGroups: QuickScoreGroup[] = Array.from(byGroup.entries())
+              .sort((a, b) => a[0] - b[0])
+              .map(([gNum, players]) => {
+                const photoMatch = initialChronicle.scorecardPhotos?.find((sp) =>
+                  sp.groupNumber.includes(String(gNum))
+                );
+                return {
+                  groupId: `grp_rebuilt_${gNum}_${Date.now()}`,
+                  groupNumber: `${gNum}조`,
+                  courseName: initCName,
+                  date: initialChronicle.heldAt || new Date().toISOString().split('T')[0],
+                  courses: restoredCourses,
+                  imageUrl: photoMatch?.imageUrl,
+                  players,
+                };
+              });
+            setGroups(rebuiltGroups);
+          } else {
+            setGroups([]);
+          }
         }
         const initIsDraft = initialChronicle.quickScoreSettings?.recordStatus === 'DRAFT';
         setIsResultConfirmed(!initIsDraft);
+        setRankingSubView('OVERALL');
         setActiveGroupIdx(0);
         setAutoSavedAt('불러옴');
         setStep(initIsDraft ? 'REVIEW' : 'RANKING');
@@ -1316,10 +1427,21 @@ export function ClubQuickScoringModal({
     onClose();
   }, [step, handleBackFromRankingStep, handleBackFromReviewStep, onClose]);
 
-  // 3-Layer Mobile Back Navigation (LIFO: sub-popups close first -> step back -> past history list -> main modal)
+  // 3-Layer Mobile Back Navigation (LIFO: sub-popups close first -> step back -> past history / club chronicle list -> main modal)
   useBackHandler(Boolean(isOpen && (isIndividual || isOpenTournament || club)), onClose);
-  useBackHandler(Boolean(isOpen && (step === 'REVIEW' || step === 'RANKING')), handleBackFromReviewStep);
-  useBackHandler(Boolean(isOpen && step === 'RANKING'), handleBackFromRankingStep);
+  useBackHandler(
+    Boolean(isOpen && !initialChronicle && (step === 'REVIEW' || step === 'RANKING')),
+    handleBackFromReviewStep
+  );
+  useBackHandler(
+    Boolean(
+      isOpen &&
+        (initialChronicle
+          ? step === 'REVIEW' && initialChronicle.quickScoreSettings?.recordStatus !== 'DRAFT'
+          : step === 'RANKING')
+    ),
+    initialChronicle ? () => setStep('RANKING') : handleBackFromRankingStep
+  );
   useBackHandler(Boolean(isOpen && inputPopupMode !== null), () => setInputPopupMode(null));
   useBackHandler(Boolean(isOpen && showCourseSearchPopup), () => setShowCourseSearchPopup(false));
   useBackHandler(Boolean(isOpen && showPastHistoryPopup), () => setShowPastHistoryPopup(false));
@@ -1374,9 +1496,24 @@ export function ClubQuickScoringModal({
     setShowCourseSearchPopup(false);
   };
 
+  const activeRosterClub = useMemo(() => {
+    if (club) return club;
+    if (isOpenTournament && ocrRosterMode === 'CLUB' && myJoinedClubs.length > 0) {
+      return myJoinedClubs.find((c) => c.id === targetSyncClubId) || myJoinedClubs[0] || null;
+    }
+    return null;
+  }, [club, isOpenTournament, ocrRosterMode, myJoinedClubs, targetSyncClubId]);
+
   const clubMemberNames = useMemo(
-    () => (club?.members || []).map((m) => m.name.trim()).filter(Boolean),
-    [club]
+    () =>
+      Array.from(
+        new Set(
+          (activeRosterClub?.members || [])
+            .map((m) => cleanKoreanPersonName(m.name))
+            .filter(Boolean)
+        )
+      ),
+    [activeRosterClub]
   );
   const clubMemberNameSet = useMemo(() => new Set(clubMemberNames), [clubMemberNames]);
 
@@ -1833,14 +1970,26 @@ export function ClubQuickScoringModal({
 
   const unregisteredRegularPlayers = useMemo(() => {
     const seen = new Set<string>();
-    const list: { name: string; gender: 'M' | 'F' }[] = [];
+    const list: { name: string; gender: 'M' | 'F'; birthDate?: string; isSeniorOverride?: boolean }[] = [];
     groups.forEach((g) => {
       g.players.forEach((p) => {
-        const clean = p.name.trim();
-        if (!clean || p.isGuest) return;
+        const clean = cleanKoreanPersonName(p.name);
+        if (
+          !clean ||
+          clean.length < 2 ||
+          p.isGuest ||
+          /이름확인|^선수\d*$|^동반자\d*$|^게스트/i.test(clean)
+        ) {
+          return;
+        }
         if (clubMemberNameSet.has(clean) || seen.has(clean)) return;
         seen.add(clean);
-        list.push({ name: clean, gender: p.gender });
+        list.push({
+          name: clean,
+          gender: p.gender,
+          birthDate: p.birthDate,
+          isSeniorOverride: p.isSeniorOverride,
+        });
       });
     });
     return list;
@@ -2248,10 +2397,39 @@ export function ClubQuickScoringModal({
       notes: `대문 시합 성적 정리에서 연동됨 (${useBackcount ? '백카운트 적용' : '공동순위'})`,
       archivedAt: new Date().toISOString(),
     };
-    const updated = ClubStorage.saveQuickStrokeTournamentChronicle(targetClub.id, clubRec);
+    let updated = ClubStorage.saveQuickStrokeTournamentChronicle(targetClub.id, clubRec);
+    let autoAddedCount = 0;
+
+    // 👑 [총무·회장 전용 자동 회원 등록]: 소속 담당 총무(임원)가 공유할 때만 게스트를 제외한 미등록 참가자를 회원 명부에 자동 등재!
+    if (updated && ClubStorage.isCurrentUserClubExecutive(targetClub)) {
+      const regularEntries = groups
+        .flatMap((g) => g.players)
+        .filter((p) => !p.isGuest && cleanKoreanPersonName(p.name).length >= 2)
+        .map((p) => ({
+          name: cleanKoreanPersonName(p.name),
+          gender: p.gender,
+          birthDate: p.birthDate,
+          isSeniorOverride: p.isSeniorOverride,
+        }));
+      if (regularEntries.length > 0) {
+        const regRes = ClubStorage.registerProvisionalMembers(targetClub.id, regularEntries);
+        if (regRes.club) {
+          updated = regRes.club;
+          autoAddedCount = regRes.addedCount;
+        }
+      }
+    }
+
     if (updated) {
+      try {
+        const myIds = new Set(ClubStorage.getMyClubIds());
+        setMyJoinedClubs(ClubStorage.getAllClubs().filter((c) => myIds.has(c.id)));
+      } catch {}
       if (onClubUpdated) onClubUpdated(updated);
-      const msg = `✅ '${targetClub.name}' 클럽 연대기에도 공식 성적표가 함께 저장되었습니다!`;
+      const msg =
+        autoAddedCount > 0
+          ? `✅ '${targetClub.name}' 대회 실록 저장 완료! (총무 권한으로 신규 회원 ${autoAddedCount}명 명부 자동 등록됨)`
+          : `✅ '${targetClub.name}' 대회 실록에 공식 성적표가 함께 저장되었습니다!`;
       setSavedArchiveMsg(msg);
       onShowToast?.(msg);
     }
@@ -2504,7 +2682,7 @@ export function ClubQuickScoringModal({
         return;
       }
       const grpIdx = groups.findIndex((g) => g.groupId === targetGroupId);
-      const rebuilt = projectGroupToTargetCourses(
+      const rawRebuilt = projectGroupToTargetCourses(
         {
           ...mapServerGroupToClientGroup(firstG, Math.max(0, grpIdx), photoSrc),
           groupId: targetGrp.groupId,
@@ -2512,8 +2690,17 @@ export function ClubQuickScoringModal({
         },
         selectedCourses
       );
+      const otherGroups = groups.filter((g) => g.groupId !== targetGroupId);
+      const rosterApplied = applyClubRosterPriorityToGroups([rawRebuilt], otherGroups, activeRosterClub);
+      const rebuilt = rosterApplied.groups[0] || rawRebuilt;
       setGroups((prev) => prev.map((g) => (g.groupId === targetGroupId ? rebuilt : g)));
-      setOcrNotice(`✅ ${targetGrp.groupNumber} 사진 재판독 완료 (${rebuilt.players.length}명 · ${selectedCourses.length * 9}홀)`);
+      const corrText =
+        rosterApplied.correctedPairs.length > 0
+          ? ` · 회원명 교정(${rosterApplied.correctedPairs.join(', ')})`
+          : '';
+      setOcrNotice(
+        `✅ ${targetGrp.groupNumber} 사진 재판독 완료 (${rebuilt.players.length}명 · ${selectedCourses.length * 9}홀${corrText})`
+      );
       onShowToast?.(`✅ ${targetGrp.groupNumber} AI 재판독 성공 (${rebuilt.players.length}명)`);
     } catch {
       setOcrNotice('통신 오류로 재판독에 실패했습니다. 잠시 후 다시 눌러주세요.');
@@ -2598,7 +2785,8 @@ export function ClubQuickScoringModal({
           setCourseName(allParsedGroups[0].courseName);
         }
 
-        const mergeResult = mergeSameRosterOcrGroups(groups, allParsedGroups, selectedCourses);
+        const rosterPriorityRes = applyClubRosterPriorityToGroups(allParsedGroups, groups, activeRosterClub);
+        const mergeResult = mergeSameRosterOcrGroups(groups, rosterPriorityRes.groups, selectedCourses);
         setGroups(mergeResult.groups);
         setActiveGroupIdx(Math.min(baseGroupIndex, Math.max(0, mergeResult.groups.length - 1)));
         setActivePhotoIndex(0);
@@ -2625,6 +2813,11 @@ export function ClubQuickScoringModal({
           `📸 사진 ${submittedPhotoCount}장 판독 ➔ 총 ${mergeResult.groups.length}개 조 · ${totalRecognizedPlayers}명 확인 (자동 임시보관됨)`,
           ...warnings.slice(0, 2),
         ];
+        if (rosterPriorityRes.correctedPairs.length > 0 && activeRosterClub) {
+          infoMessages.push(
+            `🏛️ ${activeRosterClub.name} 회원명 우선 교정 ${rosterPriorityRes.correctedPairs.length}명 (${rosterPriorityRes.correctedPairs.slice(0, 4).join(', ')})`
+          );
+        }
         if (mergeResult.mergedSheetCount > 0) {
           infoMessages.push(
             `✨ 동일 선수 명단 사진 ${mergeResult.mergedSheetCount + 1}장을 같은 조로 자동 합체했습니다`
@@ -3263,7 +3456,11 @@ export function ClubQuickScoringModal({
     let updatedClub = ClubStorage.saveQuickStrokeTournamentChronicle(club.id, chronicle);
     let addedProvisional = 0;
 
-    if (autoRegisterProvisional && unregisteredRegularPlayers.length > 0) {
+    if (
+      autoRegisterProvisional &&
+      unregisteredRegularPlayers.length > 0 &&
+      ClubStorage.isCurrentUserClubExecutive(club)
+    ) {
       const regRes = ClubStorage.registerProvisionalMembers(club.id, unregisteredRegularPlayers);
       if (regRes.club) {
         updatedClub = regRes.club;
@@ -3300,7 +3497,7 @@ export function ClubQuickScoringModal({
               onClick={handleHeaderBackOrClose}
               className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-black cursor-pointer shrink-0 transition"
             >
-              {enteredFromHistory ? '← 목록' : '← 이전'}
+              {enteredFromHistory || (Boolean(initialChronicle) && step === 'RANKING') ? '← 목록' : '← 이전'}
             </button>
           )}
           <div className="min-w-0 flex-1">
@@ -4301,22 +4498,35 @@ export function ClubQuickScoringModal({
                           })
                         }
                       />
-                      <button
-                        type="button"
-                        data-testid={`btn-save-official-group-img-${grp.groupNumber}`}
-                        disabled={isGeneratingCard}
-                        onClick={() => handleGenerateOfficialGroupCard(grp)}
-                        className="w-full py-2.5 px-3 bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-600 text-white font-black text-xs rounded-xl shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <ImageIcon className="w-4 h-4 text-amber-300" />
-                        <span>
-                          {isGeneratingCard
-                            ? '공식 스코어보드 이미지 생성 중...'
-                            : isIndividual
-                            ? '🖼️ 공식 스코어보드 이미지 저장 (1080×1440 풀 양식)'
-                            : `🖼️ ${grp.groupNumber} 공식 스코어보드 이미지 저장 (1080×1440 풀 양식)`}
-                        </span>
-                      </button>
+                      <div className={`grid gap-2 ${grp.imageUrl ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+                        {grp.imageUrl && (
+                          <button
+                            type="button"
+                            data-testid={`btn-view-original-group-photo-${grp.groupNumber}`}
+                            onClick={() => setZoomedPhotoUrl(grp.imageUrl!)}
+                            className="w-full py-2.5 px-3 bg-stone-900 hover:bg-stone-800 text-amber-300 font-black text-xs rounded-xl shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <ZoomIn className="w-4 h-4 text-amber-300" />
+                            <span>📸 {grp.groupNumber} 원본 종이 스코어카드 보기</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          data-testid={`btn-save-official-group-img-${grp.groupNumber}`}
+                          disabled={isGeneratingCard}
+                          onClick={() => handleGenerateOfficialGroupCard(grp)}
+                          className="w-full py-2.5 px-3 bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-600 text-white font-black text-xs rounded-xl shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <ImageIcon className="w-4 h-4 text-amber-300" />
+                          <span>
+                            {isGeneratingCard
+                              ? '공식 스코어보드 이미지 생성 중...'
+                              : isIndividual
+                              ? '🖼️ 공식 스코어보드 이미지 저장 (1080×1440 풀 양식)'
+                              : `🖼️ ${grp.groupNumber} 공식 스코어보드 이미지 저장`}
+                          </span>
+                        </button>
+                      </div>
                     </div>
                   ))}
                   {groups.length > groupsRenderLimit && (
@@ -4895,6 +5105,21 @@ export function ClubQuickScoringModal({
                       </span>
                     </button>
                   </div>
+                ) : !isIndividual && initialChronicle ? (
+                  <button
+                    type="button"
+                    data-testid="btn-return-to-club-chronicle-list"
+                    onClick={() => {
+                      if (allRankings.length > 0 || foursomeRankings.length > 0) {
+                        handleSaveToClubChronicle();
+                      }
+                      onClose();
+                    }}
+                    className="sm:col-span-2 py-3.5 px-4 bg-stone-900 hover:bg-black text-white font-black text-sm rounded-2xl shadow-lg flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                    <span>← 대회 실록 목록으로 돌아가기 (자동 저장됨)</span>
+                  </button>
                 ) : !isIndividual ? (
                   <button
                     type="button"
@@ -5806,6 +6031,62 @@ export function ClubQuickScoringModal({
             <div className="p-4 overflow-y-auto space-y-3.5 overscroll-contain">
               {inputPopupMode === 'PHOTO' ? (
                 <div className="space-y-3 text-center">
+                  {/* 🏛️ 바탕화면 사진 판독 전용: [🌐 그냥 일반 분석] vs [🏛️ 내 클럽 모임 분석 (회원명단 우선 자동교정)] 심플 2버튼 */}
+                  {isOpenTournament && !club && myJoinedClubs.length > 0 && (
+                    <div
+                      data-testid="ocr-roster-mode-bar"
+                      className="p-2 bg-stone-100 border border-stone-200 rounded-2xl space-y-1.5 text-left"
+                    >
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          data-testid="btn-ocr-mode-general"
+                          onClick={() => setOcrRosterMode('GENERAL')}
+                          className={`py-2 px-2.5 rounded-xl text-xs font-black transition cursor-pointer text-center ${
+                            ocrRosterMode === 'GENERAL'
+                              ? 'bg-stone-900 text-white shadow-xs'
+                              : 'bg-white text-stone-600 border border-stone-200 hover:bg-stone-50'
+                          }`}
+                        >
+                          🌐 그냥 일반 분석
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="btn-ocr-mode-club"
+                          onClick={() => setOcrRosterMode('CLUB')}
+                          className={`py-2 px-2.5 rounded-xl text-xs font-black transition cursor-pointer text-center truncate ${
+                            ocrRosterMode === 'CLUB'
+                              ? 'bg-emerald-700 text-white shadow-xs ring-2 ring-emerald-300'
+                              : 'bg-white text-emerald-900 border border-emerald-200 hover:bg-emerald-50'
+                          }`}
+                        >
+                          🏛️ 클럽 모임 ({(myJoinedClubs.find((c) => c.id === targetSyncClubId) || myJoinedClubs[0]).name})
+                        </button>
+                      </div>
+                      {ocrRosterMode === 'CLUB' && (
+                        <div className="flex items-center justify-between gap-2 px-1 text-[11px] font-bold text-emerald-900">
+                          <span className="truncate">
+                            ✓ 회원 명단({clubMemberNames.length}명) 우선 적용 · 흘림체 이름 자동 교정
+                          </span>
+                          {myJoinedClubs.length > 1 && (
+                            <select
+                              data-testid="select-ocr-roster-club"
+                              value={targetSyncClubId}
+                              onChange={(e) => setTargetSyncClubId(e.target.value)}
+                              className="px-2 py-0.5 bg-white border border-emerald-300 rounded-lg text-[11px] font-black text-emerald-950 shrink-0"
+                            >
+                              {myJoinedClubs.map((mc) => (
+                                <option key={mc.id} value={mc.id}>
+                                  {mc.name}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* 📷 카메라 직접 촬영 전용 (모바일 후면 카메라 즉시 실행) */}
                   <input
                     ref={cameraInputRef}

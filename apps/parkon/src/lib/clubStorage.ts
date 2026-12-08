@@ -2461,33 +2461,51 @@ ${link}`;
         if (Array.isArray(parsed)) {
           // 혹시라도 남아있을 수 있는 가상 더미 데이터 패턴(club-gumi-, club-seoul-, 회장: 최한강 등) 전면 차단
           // 단, 실제 사용자가 생성한 클럽(isParkOnClub === true 또는 club-17...)은 절대 필터링하지 않도록 보호!
-          userClubs = parsed.filter((c) => {
-            if (!c || !c.id || !c.name || deletedIds.has(c.id)) return false;
-            if (
-              c.id.startsWith('club-gumi-') ||
-              c.id.startsWith('club-daegu-') ||
-              c.id.startsWith('club-busan-') ||
-              c.id.startsWith('club-seoul-') ||
-              c.id.startsWith('club-seed-') ||
-              c.id.startsWith('club-miryang-') ||
-              c.id.startsWith('club-changwon-') ||
-              c.id.startsWith('club-test-')
-            ) {
-              return false;
-            }
-            if (!c.isParkOnClub && !c.id.startsWith('club-17')) {
+          let sanitizedAnyMembers = false;
+          userClubs = parsed
+            .filter((c) => {
+              if (!c || !c.id || !c.name || deletedIds.has(c.id)) return false;
               if (
-                c.presidentName === '최한강' ||
-                c.managerName === '조총무' ||
-                c.presidentName === '박회장' ||
-                c.managerName === '김총무'
+                c.id.startsWith('club-gumi-') ||
+                c.id.startsWith('club-daegu-') ||
+                c.id.startsWith('club-busan-') ||
+                c.id.startsWith('club-seoul-') ||
+                c.id.startsWith('club-seed-') ||
+                c.id.startsWith('club-miryang-') ||
+                c.id.startsWith('club-changwon-') ||
+                c.id.startsWith('club-test-')
               ) {
                 return false;
               }
-            }
-            return true;
-          });
-          if (userClubs.length !== parsed.length) {
+              if (!c.isParkOnClub && !c.id.startsWith('club-17')) {
+                if (
+                  c.presidentName === '최한강' ||
+                  c.managerName === '조총무' ||
+                  c.presidentName === '박회장' ||
+                  c.managerName === '김총무'
+                ) {
+                  return false;
+                }
+              }
+              return true;
+            })
+            .map((c) => {
+              if (Array.isArray(c.members)) {
+                const realMembers = c.members.filter(
+                  (m: any) => m && !/^회원\d+$/.test(String(m.name || '').trim())
+                );
+                if (realMembers.length !== c.members.length) {
+                  sanitizedAnyMembers = true;
+                  return {
+                    ...c,
+                    members: realMembers,
+                    memberCount: Math.max(1, realMembers.length),
+                  };
+                }
+              }
+              return c;
+            });
+          if (userClubs.length !== parsed.length || sanitizedAnyMembers) {
             localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(userClubs));
           }
         }
@@ -4662,10 +4680,71 @@ ${shareUrl}`;
     return digits.length >= 10;
   },
 
-  // 📝 스코어카드 사진 판독 등 신규 정회원 가등록 (전화번호 추후 입력 대기)
+  // 👑 현재 기기 사용자가 해당 클럽의 담당 총무·회장(임원)인지 안전하게 판별
+  isCurrentUserClubExecutive(club: ParkGolfClub | null | undefined, explicitSelfName?: string): boolean {
+    if (!club) return false;
+    let rawSelf = (explicitSelfName || '').trim();
+    if (!rawSelf && typeof window !== 'undefined') {
+      try {
+        const clubAlias = localStorage.getItem(`parkon_club_alias_${club.id}`);
+        if (clubAlias && clubAlias.trim()) rawSelf = clubAlias.trim();
+        if (!rawSelf) {
+          const rawKakao = localStorage.getItem('parkon_kakao_user_v1');
+          if (rawKakao) {
+            const ku = JSON.parse(rawKakao);
+            if (ku?.realName) rawSelf = String(ku.realName).trim();
+          }
+        }
+        if (!rawSelf) {
+          const rawProf = localStorage.getItem('parkon_user_profile_v1');
+          if (rawProf) {
+            const pf = JSON.parse(rawProf);
+            if (pf?.userName) rawSelf = String(pf.userName).trim();
+          }
+        }
+      } catch {}
+    }
+
+    const cleanSelf = rawSelf.replace(/\(본인\)/g, '').trim();
+    const hasRealSelf = Boolean(
+      cleanSelf && cleanSelf !== '플레이어' && cleanSelf !== '파크골퍼' && cleanSelf !== '골퍼'
+    );
+
+    if (hasRealSelf) {
+      const myMember = (club.members || []).find(
+        (m) => m.name.replace(/\(본인\)/g, '').trim() === cleanSelf
+      );
+      const isExecRole = Boolean(
+        myMember && ['MANAGER', 'PRESIDENT', 'VICE_PRESIDENT', 'CAPTAIN'].includes(myMember.role)
+      );
+      const cleanMgr = (club.managerName || '').replace(/\(본인\)/g, '').trim();
+      const cleanPres = (club.presidentName || '').replace(/\(본인\)/g, '').trim();
+      if (isExecRole || (cleanMgr && cleanMgr === cleanSelf) || (cleanPres && cleanPres === cleanSelf)) {
+        return true;
+      }
+      if (myMember && myMember.role === 'MEMBER') {
+        return false;
+      }
+    }
+
+    // 실명 로그인 전 로컬에서 직접 창단한 클럽인 경우 '(본인)' 표식으로 총무 본인 기기 판별
+    if (
+      (club.managerName || '').includes('(본인)') ||
+      (club.presidentName || '').includes('(본인)') ||
+      (club.members || []).some(
+        (m) => m.name.includes('(본인)') && (m.role === 'MANAGER' || m.role === 'PRESIDENT')
+      )
+    ) {
+      return true;
+    }
+
+    return false;
+  },
+
+  // 📝 스코어카드 사진 판독 등 신규 정회원 자동 등록 (총무 전용 · 게스트 및 임시 표기 제외)
   registerProvisionalMembers(
     clubId: string,
-    entries: { name: string; gender?: 'M' | 'F' }[]
+    entries: { name: string; gender?: 'M' | 'F'; birthDate?: string; isSeniorOverride?: boolean }[]
   ): { club: ParkGolfClub | null; addedCount: number; skippedCount: number } {
     if (typeof window === 'undefined') return { club: null, addedCount: 0, skippedCount: 0 };
     try {
@@ -4674,19 +4753,38 @@ ${shareUrl}`;
       if (idx === -1) return { club: null, addedCount: 0, skippedCount: 0 };
 
       const club = { ...clubs[idx], members: [...(clubs[idx].members || [])] };
-      const existingNames = new Set(club.members.map((m) => m.name.trim()));
+      const normalizeName = (s: string) => (s || '').replace(/\(본인\)/g, '').trim();
+      const existingMap = new Map<string, number>();
+      club.members.forEach((m, mi) => {
+        const nm = normalizeName(m.name);
+        if (nm) existingMap.set(nm, mi);
+      });
       const today = new Date().toISOString().split('T')[0];
 
       let addedCount = 0;
       let skippedCount = 0;
 
       entries.forEach((entry, i) => {
-        const cleanName = (entry.name || '').trim();
-        if (!cleanName || existingNames.has(cleanName)) {
+        const cleanName = normalizeName(entry.name || '');
+        if (
+          !cleanName ||
+          cleanName.length < 2 ||
+          /이름확인|^선수\s*\d*$|^동반자\s*\d*$|^게스트/i.test(cleanName)
+        ) {
           skippedCount += 1;
           return;
         }
-        existingNames.add(cleanName);
+        const existingMemberIdx = existingMap.get(cleanName);
+        if (existingMemberIdx !== undefined) {
+          // 기존 회원의 시니어부 수동 지정 등이 새로 파악된 경우 보조 반영
+          const cur = club.members[existingMemberIdx];
+          if (cur && cur.isSeniorOverride === undefined && entry.isSeniorOverride !== undefined) {
+            club.members[existingMemberIdx] = { ...cur, isSeniorOverride: entry.isSeniorOverride };
+          }
+          skippedCount += 1;
+          return;
+        }
+        existingMap.set(cleanName, club.members.length);
         club.members.push({
           id: `mem_prov_${Date.now()}_${i}`,
           name: cleanName,
@@ -4696,6 +4794,8 @@ ${shareUrl}`;
           isOfflineMember: true,
           rosterStatus: 'PROVISIONAL',
           gender: entry.gender || 'M',
+          ...(entry.birthDate ? { birthDate: entry.birthDate } : {}),
+          ...(entry.isSeniorOverride !== undefined ? { isSeniorOverride: entry.isSeniorOverride } : {}),
         });
         addedCount += 1;
       });
