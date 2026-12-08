@@ -5289,11 +5289,11 @@ ${shareUrl}`;
     }
   },
 
-  // 🎂 회원 성별 · 생년월일 · 시니어부 구분 정보 업데이트
+  // 🎂 회원 이름 · 전화번호 · 성별 · 생년월일 · 시니어부 구분 정보 통합 업데이트
   updateMemberProfile(
     clubId: string,
     memberId: string,
-    updates: { gender?: 'M' | 'F'; birthDate?: string; isSeniorOverride?: boolean }
+    updates: { name?: string; phone?: string; gender?: 'M' | 'F'; birthDate?: string; isSeniorOverride?: boolean }
   ): ParkGolfClub | null {
     if (typeof window === 'undefined') return null;
     try {
@@ -5305,16 +5305,57 @@ ${shareUrl}`;
       const mIdx = club.members.findIndex((m) => m.id === memberId);
       if (mIdx === -1) return null;
 
+      const oldCleanName = cleanClubPersonBaseName(club.members[mIdx].name);
+      let namePatch: Partial<ClubMember> = {};
+      if (updates.name !== undefined) {
+        const nextClean = cleanClubPersonBaseName(updates.name);
+        if (!nextClean || nextClean.length < 2) return null;
+        if (nextClean !== oldCleanName) {
+          const dupExists = club.members.some(
+            (m, i) => i !== mIdx && cleanClubPersonBaseName(m.name) === nextClean
+          );
+          if (dupExists) return null;
+          namePatch = { name: nextClean };
+          const remSet = new Set(club.removedMemberNames || []);
+          if (oldCleanName) remSet.add(oldCleanName);
+          remSet.delete(nextClean);
+          club.removedMemberNames = Array.from(remSet);
+          if (cleanClubPersonBaseName(club.presidentName) === oldCleanName) {
+            club.presidentName = nextClean;
+          }
+          if (cleanClubPersonBaseName(club.managerName) === oldCleanName) {
+            club.managerName = nextClean;
+          }
+        }
+      }
+
+      let phonePatch: Partial<ClubMember> = {};
+      if (updates.phone !== undefined) {
+        const digits = updates.phone.replace(/\D/g, '').slice(0, 11);
+        if (digits.length >= 10) {
+          const formatted =
+            digits.length === 10
+              ? `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6)}`
+              : `${digits.slice(0, 3)}-${digits.slice(3, 7)}-${digits.slice(7)}`;
+          phonePatch = { phone: formatted, rosterStatus: 'CONFIRMED' };
+        } else if (digits.length === 0) {
+          phonePatch = { phone: '', rosterStatus: 'PROVISIONAL' };
+        }
+      }
+
       club.members[mIdx] = {
         ...club.members[mIdx],
+        ...namePatch,
+        ...phonePatch,
         ...(updates.gender !== undefined ? { gender: updates.gender } : {}),
         ...(updates.birthDate !== undefined ? { birthDate: updates.birthDate.trim() || undefined } : {}),
         ...(updates.isSeniorOverride !== undefined ? { isSeniorOverride: updates.isSeniorOverride } : {}),
       };
-      clubs[idx] = club;
+      const normalized = normalizeClubRosterAndRoles(club).club;
+      clubs[idx] = normalized;
       localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(clubs));
       triggerCloudClubSync();
-      return club;
+      return normalized;
     } catch (e) {
       console.error('Failed to update member profile:', e);
       return null;

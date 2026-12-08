@@ -212,8 +212,19 @@ export default function ClubGatheringHomePage() {
   const [managingClub, setManagingClub] = useState<ParkGolfClub | null>(null);
   useBackHandler(Boolean(managingClub), () => setManagingClub(null));
   const [managingClubTab, setManagingClubTab] = useState<'INVITE' | 'PENDING' | 'MEMBERS' | 'DUES' | 'CHRONICLE'>('MEMBERS');
-  // [NEW] 오프라인(수기) 회원 등록 폼 상태
+  // [NEW] 오프라인(수기) 회원 등록 팝업 및 요약 필터 펼침 상태
   const [showOfflineMemberForm, setShowOfflineMemberForm] = useState(false);
+  useBackHandler(Boolean(showOfflineMemberForm), () => setShowOfflineMemberForm(false));
+  const [showMemberFilterBreakdown, setShowMemberFilterBreakdown] = useState(false);
+  const [memberQuickFieldModal, setMemberQuickFieldModal] = useState<{
+    clubId: string;
+    memberId: string;
+    memberName: string;
+    phone: string;
+    birthDate: string;
+    focus: 'NAME' | 'PHONE' | 'BIRTH';
+  } | null>(null);
+  useBackHandler(Boolean(memberQuickFieldModal), () => setMemberQuickFieldModal(null));
   const [offlineMemberName, setOfflineMemberName] = useState('');
   const [offlineMemberPhone, setOfflineMemberPhone] = useState('');
   const [offlineMemberBirthDate, setOfflineMemberBirthDate] = useState('');
@@ -563,7 +574,7 @@ export default function ClubGatheringHomePage() {
         return { text: '🏆 경기위원장', style: 'bg-orange-100 text-orange-900 border border-orange-300 font-black' };
       case 'MEMBER':
       default:
-        return { text: '회원', style: 'bg-stone-200 text-stone-700 font-medium' };
+        return { text: '일반회원', style: 'bg-stone-100 text-stone-700 border border-stone-300 font-bold' };
     }
   };
 
@@ -4759,7 +4770,6 @@ ${shareUrl}`;
                 const executiveCount = totalMembers.filter((m) => m.role !== 'MEMBER' || !!(m.customRoleName && m.customRoleName.trim())).length;
                 const regularCount = totalMembers.length - executiveCount;
                 const unconfirmedPhoneCount = totalMembers.filter((m) => !ClubStorage.isMemberPhoneConfirmed(m)).length;
-                const confirmedPhoneCount = totalMembers.length - unconfirmedPhoneCount;
                 const seniorCount = totalMembers.filter((m) => isSeniorPlayer(m, memberSeniorAgeThreshold)).length;
 
                 const filteredMembers = totalMembers.filter((m) => {
@@ -4781,612 +4791,313 @@ ${shareUrl}`;
                   return matchSearch && matchRole;
                 });
 
-                return (
-                  <div className="space-y-2.5">
-                    {/* [NEW 명세 11] 오프라인(수기) 회원 직접 등록 및 직책 배정 */}
-                    <div className="bg-indigo-50/80 border-2 border-indigo-200 rounded-2xl p-3 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <span className="text-xs font-black text-indigo-950 block">📝 오프라인(수기) 회원 직접 등록</span>
-                          <span className="text-[10px] text-indigo-700 font-bold">앱 미설치 시니어 회원도 이름/연락처/직책으로 즉시 명부 등록</span>
-                        </div>
-                        <button
-                          type="button"
-                          data-testid="btn-toggle-offline-member-form"
-                          onClick={() => setShowOfflineMemberForm(!showOfflineMemberForm)}
-                          className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-black text-[11px] rounded-xl shadow-xs cursor-pointer"
-                        >
-                          {showOfflineMemberForm ? '닫기 ▲' : '➕ 오프라인 회원 등록'}
-                        </button>
-                      </div>
+                const activeFilterSummaryLabel =
+                  memberRoleFilter === 'UNCONFIRMED_PHONE'
+                    ? `가등록 ${unconfirmedPhoneCount}명 (전체 ${totalMembers.length}명)`
+                    : memberRoleFilter === 'SENIOR'
+                    ? `시니어 ${seniorCount}명 (전체 ${totalMembers.length}명)`
+                    : memberRoleFilter === 'EXECUTIVE'
+                    ? `임원진 ${executiveCount}명 (전체 ${totalMembers.length}명)`
+                    : memberRoleFilter === 'MEMBER'
+                    ? `일반회원 ${regularCount}명 (전체 ${totalMembers.length}명)`
+                    : `전체 회원 ${totalMembers.length}명`;
 
-                      {showOfflineMemberForm && (
-                        <div data-testid="offline-member-form-box" className="bg-white rounded-xl p-3 border border-indigo-200 space-y-2">
-                          <div className="grid grid-cols-3 gap-1.5">
-                            <input
-                              type="text"
-                              data-testid="input-offline-member-name"
-                              value={offlineMemberName}
-                              onChange={(e) => setOfflineMemberName(e.target.value)}
-                              placeholder="성함 (예: 최장군)"
-                              className="px-2.5 py-1.5 bg-stone-50 border border-stone-300 rounded-lg text-xs font-bold"
-                            />
-                            <input
-                              type="text"
-                              data-testid="input-offline-member-phone"
-                              value={offlineMemberPhone}
-                              onChange={(e) => setOfflineMemberPhone(e.target.value)}
-                              placeholder="연락처 (010-xxxx-xxxx)"
-                              className="px-2.5 py-1.5 bg-stone-50 border border-stone-300 rounded-lg text-xs font-bold"
-                            />
-                            <select
-                              data-testid="select-offline-member-role"
-                              value={offlineMemberRole}
-                              onChange={(e) => setOfflineMemberRole(e.target.value as any)}
-                              className="px-2 py-1.5 bg-stone-50 border border-stone-300 rounded-lg text-xs font-bold"
+                return (
+                  <div className="space-y-2">
+                    {/* 상단 1줄 요약 바: [전체 회원 N명 ▾ (누르면 세부 인원 펼침)] + [+ 오프라인 회원 등록] */}
+                    <div className="flex items-center justify-between gap-1.5">
+                      <button
+                        type="button"
+                        data-testid="btn-toggle-member-filter-breakdown"
+                        onClick={() => setShowMemberFilterBreakdown((prev) => !prev)}
+                        className="flex-1 py-2.5 px-3 bg-emerald-800 hover:bg-emerald-900 text-white font-black text-xs rounded-xl shadow-2xs flex items-center justify-between gap-1.5 cursor-pointer transition active:scale-[0.99]"
+                      >
+                        <span className="truncate">👥 {activeFilterSummaryLabel}</span>
+                        <span className="text-[11px] text-amber-300 shrink-0">
+                          {showMemberFilterBreakdown ? '▲' : '▾'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid="btn-toggle-offline-member-form"
+                        onClick={() => setShowOfflineMemberForm(true)}
+                        className="py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs rounded-xl shadow-2xs cursor-pointer shrink-0 transition active:scale-95"
+                      >
+                        + 오프라인 회원 등록
+                      </button>
+                    </div>
+
+                    {/* '전체 회원 N명 ▾' 클릭 시에만 펼쳐지는 세부 인원 분류 필터 */}
+                    {showMemberFilterBreakdown && (
+                      <div
+                        data-testid="member-filter-breakdown-panel"
+                        className="p-2.5 bg-stone-50 border border-stone-200 rounded-2xl space-y-2 animate-fadeIn"
+                      >
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-[11px] font-black">
+                          {[
+                            { key: 'ALL' as const, label: `전체 (${totalMembers.length}명)` },
+                            { key: 'UNCONFIRMED_PHONE' as const, label: `가등록 (${unconfirmedPhoneCount}명)` },
+                            { key: 'SENIOR' as const, label: `시니어 (${seniorCount}명)` },
+                            { key: 'EXECUTIVE' as const, label: `임원진 (${executiveCount}명)` },
+                            { key: 'MEMBER' as const, label: `일반회원 (${regularCount}명)` },
+                          ].map((fOpt) => (
+                            <button
+                              key={fOpt.key}
+                              type="button"
+                              data-testid={`btn-breakdown-filter-${fOpt.key}`}
+                              onClick={() => {
+                                setMemberRoleFilter(fOpt.key);
+                                if (fOpt.key !== 'SENIOR') {
+                                  setShowMemberFilterBreakdown(false);
+                                }
+                              }}
+                              className={`py-2 px-2 rounded-xl border cursor-pointer transition ${
+                                memberRoleFilter === fOpt.key
+                                  ? 'bg-emerald-700 text-white border-emerald-800 shadow-2xs'
+                                  : 'bg-white hover:bg-stone-100 text-stone-700 border-stone-200'
+                              }`}
                             >
-                              <option value="MEMBER">일반회원</option>
-                              <option value="ADVISOR">고문</option>
-                              <option value="VICE_PRESIDENT">부회장</option>
-                              <option value="AUDITOR">감사</option>
-                              <option value="MANAGER">총무</option>
-                              <option value="PRESIDENT">회장</option>
-                            </select>
-                          </div>
-                          <div className="grid grid-cols-2 gap-1.5">
-                            <input
-                              type="text"
-                              data-testid="input-offline-member-birthdate"
-                              value={offlineMemberBirthDate}
-                              onChange={(e) => setOfflineMemberBirthDate(e.target.value)}
-                              placeholder="생년월일 (예: 1958-03-15)"
-                              className="px-2.5 py-1.5 bg-stone-50 border border-stone-300 rounded-lg text-xs font-bold"
-                            />
-                            <div className="grid grid-cols-2 gap-1">
-                              <button
-                                type="button"
-                                onClick={() => setOfflineMemberGender('M')}
-                                className={`py-1.5 rounded-lg text-xs font-black border cursor-pointer ${
-                                  offlineMemberGender === 'M'
-                                    ? 'bg-blue-600 text-white border-blue-700'
-                                    : 'bg-stone-50 text-stone-600 border-stone-300'
-                                }`}
-                              >
-                                남자
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setOfflineMemberGender('F')}
-                                className={`py-1.5 rounded-lg text-xs font-black border cursor-pointer ${
-                                  offlineMemberGender === 'F'
-                                    ? 'bg-pink-600 text-white border-pink-700'
-                                    : 'bg-stone-50 text-stone-600 border-stone-300'
-                                }`}
-                              >
-                                여자
-                              </button>
+                              {fOpt.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {memberRoleFilter === 'SENIOR' && (
+                          <div className="flex items-center justify-between gap-2 px-2 py-1.5 bg-amber-50 border border-amber-200 rounded-xl text-[10.5px]">
+                            <span className="font-black text-amber-950">시니어 기준 나이:</span>
+                            <div className="flex items-center gap-1">
+                              {[60, 65, 70].map((ageOpt) => (
+                                <button
+                                  key={ageOpt}
+                                  type="button"
+                                  onClick={() => setMemberSeniorAgeThreshold(ageOpt)}
+                                  className={`px-2 py-0.5 rounded-md font-black cursor-pointer ${
+                                    memberSeniorAgeThreshold === ageOpt
+                                      ? 'bg-amber-600 text-white'
+                                      : 'bg-white text-amber-900 border border-amber-300'
+                                  }`}
+                                >
+                                  만 {ageOpt}세+
+                                </button>
+                              ))}
                             </div>
                           </div>
-                          <textarea
-                            data-testid="textarea-offline-bulk"
-                            value={offlineBulkText}
-                            onChange={(e) => setOfflineBulkText(e.target.value)}
-                            rows={2}
-                            placeholder="또는 카톡 명단 일괄 붙여넣기 (예: 홍길동 010-1234-5678 1958-03-15 고문)"
-                            className="w-full px-2.5 py-1.5 bg-stone-50 border border-stone-300 rounded-lg text-[11px] font-medium"
-                          />
-                          <button
-                            type="button"
-                            data-testid="btn-submit-offline-member"
-                            onClick={() => {
-                              const entries: Array<{ name: string; phone?: string; role?: any; birthDate?: string; gender?: 'M' | 'F' }> = [];
-                              if (offlineMemberName.trim()) {
-                                entries.push({
-                                  name: offlineMemberName.trim(),
-                                  phone: offlineMemberPhone.trim(),
-                                  role: offlineMemberRole,
-                                  birthDate: offlineMemberBirthDate.trim() || undefined,
-                                  gender: offlineMemberGender,
-                                });
-                              }
-                              if (offlineBulkText.trim()) {
-                                offlineBulkText
-                                  .split(/\n|,/)
-                                  .map((line) => line.trim())
-                                  .filter(Boolean)
-                                  .forEach((line) => {
-                                    const parts = line.split(/\s+/);
-                                    const name = parts[0];
-                                    const phone = parts.find((p) => p.includes('010')) || '';
-                                    const birthDate = parts.find((p) => /^(19|20)\d{2}[-./]?\d{2}[-./]?\d{2}$/.test(p) || /^\d{6}$/.test(p));
-                                    const gender: 'M' | 'F' | undefined = line.includes('여') ? 'F' : line.includes('남') ? 'M' : undefined;
-                                    const role = line.includes('고문')
-                                      ? 'ADVISOR'
-                                      : line.includes('부회장')
-                                      ? 'VICE_PRESIDENT'
-                                      : line.includes('회장')
-                                      ? 'PRESIDENT'
-                                      : 'MEMBER';
-                                    if (name) entries.push({ name, phone, role, birthDate, gender });
-                                  });
-                              }
-                              if (entries.length === 0) {
-                                entries.push({ name: '최원로', phone: '010-7777-8888', role: 'ADVISOR', birthDate: '1954-05-10', gender: 'M' });
-                              }
-                              const res = ClubStorage.registerOfflineMembers(managingClub.id, entries);
-                              if (res.club) {
-                                setManagingClub({ ...res.club });
-                                setClubs(ClubStorage.getAllClubs());
-                                setOfflineMemberName('');
-                                setOfflineMemberPhone('');
-                                setOfflineMemberBirthDate('');
-                                setOfflineBulkText('');
-                                showToast(`📝 오프라인 회원 ${res.addedCount}명이 명부에 등록되었습니다!`);
-                              }
-                            }}
-                            className="w-full py-2 bg-indigo-700 hover:bg-indigo-800 text-white font-black text-xs rounded-xl shadow-xs cursor-pointer"
-                          >
-                            ✅ 오프라인 회원 명부 즉시 등록
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* 🔍 50인~100인 대규모 회원 1초 검색 및 직책 필터 바 */}
-                    <div className="bg-white rounded-2xl p-2.5 border border-stone-200 shadow-2xs space-y-2">
-                      <div className="relative">
-                        <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          value={memberSearchTerm}
-                          onChange={(e) => setMemberSearchTerm(e.target.value)}
-                          placeholder={isJapanese ? '🔍 会員名または電話番号で検索...' : '🔍 회원 이름 또는 전화번호 뒷자리 검색...'}
-                          className="w-full pl-9 pr-8 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold focus:outline-none focus:border-emerald-600"
-                        />
-                        {memberSearchTerm && (
-                          <button
-                            type="button"
-                            onClick={() => setMemberSearchTerm('')}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 p-1 cursor-pointer"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
                         )}
                       </div>
+                    )}
 
-                      {/* 2단계 명단 확정 요약 바 */}
-                      <div className="flex items-center justify-between text-[11px] font-bold px-2.5 py-1.5 bg-stone-100 rounded-xl border border-stone-200">
-                        <span className="text-emerald-800">✅ 최종 확정 {confirmedPhoneCount}명</span>
-                        <span className={unconfirmedPhoneCount > 0 ? 'text-amber-700 font-black' : 'text-stone-400'}>
-                          ⏳ 번호 미등록(가등록) {unconfirmedPhoneCount}명
-                        </span>
-                      </div>
-
-                      {/* 직책 · 확정상태 · 시니어부 필터 탭 */}
-                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-1 text-[11px] font-bold">
+                    {/* 심플 1줄 검색 바 */}
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={memberSearchTerm}
+                        onChange={(e) => setMemberSearchTerm(e.target.value)}
+                        placeholder={isJapanese ? '会員名または電話番号検索...' : '회원 이름 · 전화번호 검색...'}
+                        className="w-full pl-9 pr-8 py-2 bg-white border border-stone-200 rounded-xl text-xs font-bold focus:outline-none focus:border-emerald-600"
+                      />
+                      {memberSearchTerm && (
                         <button
                           type="button"
-                          onClick={() => setMemberRoleFilter('ALL')}
-                          className={`py-1.5 rounded-lg transition text-center cursor-pointer ${
-                            memberRoleFilter === 'ALL'
-                              ? 'bg-emerald-700 text-white font-black shadow-xs'
-                              : 'bg-stone-100 hover:bg-stone-200 text-stone-600'
-                          }`}
+                          onClick={() => setMemberSearchTerm('')}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 p-1 cursor-pointer"
                         >
-                          {isJapanese ? `全体 (${totalMembers.length}名)` : `전체 (${totalMembers.length}명)`}
+                          <X className="w-3.5 h-3.5" />
                         </button>
-                        <button
-                          type="button"
-                          data-testid="btn-filter-senior-members"
-                          onClick={() => setMemberRoleFilter('SENIOR')}
-                          className={`py-1.5 rounded-lg transition text-center cursor-pointer ${
-                            memberRoleFilter === 'SENIOR'
-                              ? 'bg-amber-600 text-white font-black shadow-xs'
-                              : 'bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-200'
-                          }`}
-                        >
-                          👴 시니어부 ({seniorCount}명)
-                        </button>
-                        <button
-                          type="button"
-                          data-testid="btn-filter-unconfirmed-phone"
-                          onClick={() => setMemberRoleFilter('UNCONFIRMED_PHONE')}
-                          className={`py-1.5 rounded-lg transition text-center cursor-pointer ${
-                            memberRoleFilter === 'UNCONFIRMED_PHONE'
-                              ? 'bg-amber-500 text-stone-950 font-black shadow-xs'
-                              : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200'
-                          }`}
-                        >
-                          ⏳ 번호 미등록 ({unconfirmedPhoneCount}명)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setMemberRoleFilter('EXECUTIVE')}
-                          className={`py-1.5 rounded-lg transition text-center cursor-pointer ${
-                            memberRoleFilter === 'EXECUTIVE'
-                              ? 'bg-emerald-700 text-white font-black shadow-xs'
-                              : 'bg-stone-100 hover:bg-stone-200 text-stone-600'
-                          }`}
-                        >
-                          {isJapanese ? `👑 役員 (${executiveCount}名)` : `👑 임원진 (${executiveCount}명)`}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setMemberRoleFilter('MEMBER')}
-                          className={`py-1.5 rounded-lg transition text-center cursor-pointer ${
-                            memberRoleFilter === 'MEMBER'
-                              ? 'bg-emerald-700 text-white font-black shadow-xs'
-                              : 'bg-stone-100 hover:bg-stone-200 text-stone-600'
-                          }`}
-                        >
-                          {isJapanese ? `⛳ 一般会員 (${regularCount}名)` : `⛳ 일반회원 (${regularCount}명)`}
-                        </button>
-                      </div>
-
-                      {memberRoleFilter === 'SENIOR' && (
-                        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-amber-50 border border-amber-200 rounded-xl text-[10.5px]">
-                          <span className="font-black text-amber-950">👴 시니어부 기준 나이:</span>
-                          <div className="flex items-center gap-1">
-                            {[60, 65, 70].map((ageOpt) => (
-                              <button
-                                key={ageOpt}
-                                type="button"
-                                onClick={() => setMemberSeniorAgeThreshold(ageOpt)}
-                                className={`px-2 py-0.5 rounded-md font-black cursor-pointer ${
-                                  memberSeniorAgeThreshold === ageOpt
-                                    ? 'bg-amber-600 text-white'
-                                    : 'bg-white text-amber-900 border border-amber-300'
-                                }`}
-                              >
-                                만 {ageOpt}세+
-                              </button>
-                            ))}
-                          </div>
-                        </div>
                       )}
-                    </div>
-
-                    <div className="bg-amber-50 border border-amber-200 rounded-xl p-2.5 text-[11px] text-amber-950 font-medium leading-relaxed">
-                      {isJapanese ? <>💡 役職配属の<strong>[🎖️ 役職任命]</strong>ボタンを押して会長、副会長、総務、監査、理事などを任命したり、<strong>カスタム役職(筆頭副会長、顧問等)</strong>を直接設定できます。</> : <>💡 직책 배정의 <strong>[🎖️ 직책 임명]</strong> 버튼을 눌러 회장, 부회장, 총무, 감사, 이사 등을 임명하거나 <strong>맞춤 직책(수석부회장, 고문 등)</strong>을 직접 수정할 수 있습니다.</>}
                     </div>
 
                     {filteredMembers.length === 0 ? (
-                      <div className="p-8 text-center bg-stone-50 rounded-2xl border border-stone-200 space-y-1">
-                        <p className="text-xs font-black text-stone-700">{isJapanese ? '検索条件に一致する会員がいません。' : '검색 조건에 일치하는 회원이 없습니다.'}</p>
-                        <p className="text-[11px] text-stone-400">{isJapanese ? '他の名前や電話番号で検索してみてください。' : '다른 이름이나 전화번호로 검색해 보세요.'}</p>
+                      <div className="p-6 text-center bg-stone-50 rounded-2xl border border-stone-200">
+                        <p className="text-xs font-black text-stone-600">{isJapanese ? '一致する会員がいません。' : '검색 조건에 맞는 회원이 없습니다.'}</p>
                       </div>
                     ) : (
-                      <div className="space-y-2">
+                      <div data-testid="managing-members-slim-list" className="space-y-1.5">
                         {filteredMembers.map((m, idx) => {
-                      const roleBadge = getRoleBadge(m.role, m.customRoleName);
-                      const isNonRegular = m.role !== 'MEMBER' || !!(m.customRoleName && m.customRoleName.trim());
-                      const comp = m.totalCompleted9Holes !== undefined ? m.totalCompleted9Holes : getUserCompleted9Holes(m.name);
-                      const tier = calculateTier(comp);
-                      return (
-                        <div
-                          key={m.id || idx}
-                          className="p-3 rounded-2xl bg-stone-50 border border-stone-200 space-y-2 shadow-2xs"
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2">
-                              <span className="w-6 h-6 rounded-full bg-emerald-100 text-emerald-900 text-[10px] flex items-center justify-center font-black shrink-0">
-                                {idx + 1}
-                              </span>
-                              <div>
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="font-black text-stone-900 text-sm">{m.name}</span>
-                                  {m.isOfflineMember && (
-                                    <span
-                                      data-testid="badge-offline-member"
-                                      className="text-[10px] bg-indigo-100 text-indigo-800 border border-indigo-300 font-black px-1.5 py-0.5 rounded-md"
-                                    >
-                                      [ 📝 오프라인 ]
-                                    </span>
-                                  )}
-                                  {m.memberCode && (
-                                    <span className="text-[10px] bg-stone-200 text-stone-700 font-mono font-bold px-1.5 py-0.2 rounded">
-                                      {m.memberCode}
-                                    </span>
-                                  )}
-                                  <DiamondTierBadge
-                                    tier={tier}
-                                    completedCount={comp}
-                                    size="xs"
-                                    showLabel={true}
-                                  />
-                                  <span className={`text-[10px] px-2 py-0.5 rounded-md font-black border ${roleBadge.style}`}>
-                                    {roleBadge.text}
-                                  </span>
-                                  {(() => {
-                                    const mAge = computeAgeFromBirthDate(m.birthDate);
-                                    const mSenior = isSeniorPlayer(m, memberSeniorAgeThreshold);
-                                    return (
-                                      <>
-                                        {m.gender && (
-                                          <span
-                                            className={`text-[9.5px] px-1.5 py-0.5 rounded font-black border ${
-                                              m.gender === 'F'
-                                                ? 'bg-pink-50 text-pink-700 border-pink-200'
-                                                : 'bg-blue-50 text-blue-700 border-blue-200'
-                                            }`}
-                                          >
-                                            {m.gender === 'F' ? '여' : '남'}
-                                          </span>
-                                        )}
-                                        {mSenior && (
-                                          <span
-                                            data-testid={`badge-senior-member-${m.name}`}
-                                            className="text-[9.5px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-300 font-black"
-                                          >
-                                            👴 시니어부{mAge !== null ? ` (${mAge}세)` : ''}
-                                          </span>
-                                        )}
-                                      </>
-                                    );
-                                  })()}
-                                </div>
-                                {ClubStorage.isMemberPhoneConfirmed(m) ? (
-                                  <div className="flex items-center gap-1.5 mt-0.5">
-                                    <span className="text-[10px] text-stone-500 font-bold">📞 {m.phone}</span>
-                                    <span className="text-[9.5px] px-1.5 py-0.2 bg-emerald-100 text-emerald-800 border border-emerald-300 rounded font-black">
-                                      ✅ 최종 확정
-                                    </span>
-                                  </div>
-                                ) : (
-                                  <div className="mt-1 space-y-1">
-                                    <div className="flex items-center gap-1.5 flex-wrap">
-                                      <span
-                                        data-testid={`badge-provisional-${m.name}`}
-                                        className="text-[10px] px-1.5 py-0.5 bg-amber-100 text-amber-900 border border-amber-300 rounded font-black"
-                                      >
-                                        ⏳ 번호 미등록 (가등록)
-                                      </span>
-                                      {phoneConfirmTargetId !== m.id && (
-                                        <button
-                                          type="button"
-                                          data-testid={`btn-confirm-phone-${m.name}`}
-                                          onClick={() => {
-                                            setPhoneConfirmTargetId(m.id);
-                                            setPhoneConfirmInput('');
-                                          }}
-                                          className="text-[10px] px-2 py-0.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded font-black cursor-pointer"
-                                        >
-                                          📱 번호 입력 · 최종 확정
-                                        </button>
-                                      )}
-                                    </div>
-                                    {phoneConfirmTargetId === m.id && (
-                                      <div className="flex items-center gap-1">
-                                        <input
-                                          type="tel"
-                                          inputMode="numeric"
-                                          data-testid={`input-confirm-phone-${m.name}`}
-                                          value={phoneConfirmInput}
-                                          onChange={(e) => {
-                                            const d = e.target.value.replace(/\D/g, '').slice(0, 11);
-                                            const f =
-                                              d.length <= 3
-                                                ? d
-                                                : d.length <= 7
-                                                ? `${d.slice(0, 3)}-${d.slice(3)}`
-                                                : `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}`;
-                                            setPhoneConfirmInput(f);
-                                          }}
-                                          placeholder="010-0000-0000"
-                                          className="w-36 px-2 py-1 bg-white border-2 border-emerald-500 rounded-lg font-mono text-[11px] font-black"
-                                          autoFocus
-                                        />
-                                        <button
-                                          type="button"
-                                          data-testid={`btn-save-confirm-phone-${m.name}`}
-                                          onClick={() => {
-                                            const updated = ClubStorage.confirmMemberPhone(managingClub.id, m.id, phoneConfirmInput);
-                                            if (!updated) {
-                                              showToast('⚠️ 올바른 휴대폰 번호(10~11자리)를 입력해 주세요.');
-                                              return;
-                                            }
-                                            setManagingClub({ ...updated });
-                                            setClubs(ClubStorage.getAllClubs());
-                                            setPhoneConfirmTargetId(null);
-                                            setPhoneConfirmInput('');
-                                            showToast(`✅ '${m.name}' 님의 전화번호 등록 및 최종 정회원 확정이 완료되었습니다!`);
-                                          }}
-                                          className="px-2.5 py-1 bg-emerald-700 text-white rounded-lg text-[11px] font-black cursor-pointer"
-                                        >
-                                          확정
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            setPhoneConfirmTargetId(null);
-                                            setPhoneConfirmInput('');
-                                          }}
-                                          className="px-2 py-1 bg-stone-200 text-stone-700 rounded-lg text-[11px] font-bold cursor-pointer"
-                                        >
-                                          취소
-                                        </button>
-                                      </div>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
+                          const roleBadge = getRoleBadge(m.role, m.customRoleName);
+                          const cleanMName = m.name.replace(/\(본인\)/g, '').trim();
+                          const isTopExec =
+                            m.role === 'PRESIDENT' ||
+                            m.role === 'MANAGER' ||
+                            Boolean(m.customRoleName?.includes('회장') || m.customRoleName?.includes('총무'));
+                          const mSenior = isSeniorPlayer(m, memberSeniorAgeThreshold);
+                          const hasPhone = ClubStorage.isMemberPhoneConfirmed(m);
 
-                            <span className="text-[10px] text-stone-400 font-medium shrink-0">{m.joinedAt} {isJapanese ? '加入' : '가입'}</span>
-                          </div>
-
-                          {/* 직책 배정 & 생년월일/시니어부 설정 액션 바 */}
-                          <div className="flex items-center justify-end gap-1.5 pt-1.5 border-t border-stone-200/70 flex-wrap">
-                            <button
-                              type="button"
-                              data-testid={`btn-edit-member-birth-${m.name}`}
-                              onClick={() => {
-                                if (birthEditTargetId === m.id) {
-                                  setBirthEditTargetId(null);
-                                } else {
-                                  setBirthEditTargetId(m.id);
-                                  setBirthEditInput(m.birthDate || '');
-                                  setGenderEditInput(m.gender === 'F' ? 'F' : 'M');
-                                  setSeniorOverrideInput(
-                                    m.isSeniorOverride === true
-                                      ? 'SENIOR'
-                                      : m.isSeniorOverride === false
-                                      ? 'GENERAL'
-                                      : 'AUTO'
-                                  );
-                                }
-                              }}
-                              className="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-950 font-black text-[10.5px] rounded-lg border border-amber-300 transition cursor-pointer active:scale-95 mr-auto"
-                            >
-                              🎂 {m.birthDate ? `생년월일(${m.birthDate})` : '생년월일·시니어 설정'}
-                            </button>
-                            <span className="text-[10px] font-bold text-stone-500 mr-0.5">{isJapanese ? '役職任命:' : '직책 배정:'}</span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRoleModalMember({
-                                  memberId: m.id,
-                                  memberName: m.name,
-                                  currentRole: m.role,
-                                  customRoleName: m.customRoleName,
-                                });
-                                setCustomRoleInput(m.customRoleName || '');
-                              }}
-                              className="px-2.5 py-1 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white font-black text-[11px] rounded-lg shadow-2xs transition cursor-pointer active:scale-95 flex items-center gap-1"
-                            >
-                              <span>{isJapanese ? '🎖️ 役職任命' : '🎖️ 직책 임명'}</span>
-                              <span className="text-[9px]">▾</span>
-                            </button>
-                            {isNonRegular && (
-                              <button
-                                type="button"
-                                onClick={() => handleAssignRole(managingClub.id, m.id, 'MEMBER', undefined, m.name)}
-                                className="px-2 py-1 bg-stone-200 hover:bg-stone-300 text-stone-700 font-bold text-[10px] rounded-lg border border-stone-300 transition cursor-pointer active:scale-95"
-                              >
-                                {isJapanese ? '一般会員' : '일반 회원'}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              data-testid={`btn-member-remove-${m.id}`}
-                              onClick={() =>
-                                setMemberRemoveTarget({
-                                  clubId: managingClub.id,
-                                  clubName: managingClub.name,
-                                  memberId: m.id,
-                                  memberName: m.name,
-                                })
-                              }
-                              className="px-2 py-1 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white font-black text-[10.5px] rounded-lg border border-rose-200 hover:border-rose-600 transition cursor-pointer active:scale-95"
-                            >
-                              {isJapanese ? '退会・削除' : '탈퇴·삭제'}
-                            </button>
-                          </div>
-
-                          {birthEditTargetId === m.id && (
+                          return (
                             <div
-                              data-testid={`panel-edit-member-birth-${m.name}`}
-                              className="p-2.5 bg-amber-50/90 border border-amber-300 rounded-xl space-y-2"
+                              key={m.id || idx}
+                              data-testid={`managing-member-card-${cleanMName}`}
+                              className={`px-3 py-2.5 rounded-2xl border space-y-1.5 shadow-2xs ${
+                                isTopExec
+                                  ? 'bg-amber-50/35 border-amber-200'
+                                  : 'bg-white border-stone-200'
+                              }`}
                             >
-                              <div className="grid grid-cols-2 gap-1.5">
-                                <input
-                                  type="text"
-                                  data-testid={`input-member-birth-${m.name}`}
-                                  value={birthEditInput}
-                                  onChange={(e) => setBirthEditInput(e.target.value)}
-                                  placeholder="생년월일 (예: 1958-03-15)"
-                                  className="px-2.5 py-1.5 bg-white border border-amber-300 rounded-lg text-xs font-bold"
-                                />
-                                <div className="grid grid-cols-2 gap-1">
-                                  <button
-                                    type="button"
-                                    onClick={() => setGenderEditInput('M')}
-                                    className={`py-1 rounded-lg text-xs font-black border cursor-pointer ${
-                                      genderEditInput === 'M'
-                                        ? 'bg-blue-600 text-white border-blue-700'
-                                        : 'bg-white text-stone-600 border-stone-300'
+                              {/* 1줄: 번호 + 이름 + [직책 탭 ▾] + [남/여] + [시니어] ... [삭제] */}
+                              <div className="flex items-center justify-between gap-1.5">
+                                <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                                  <span
+                                    className={`w-5 h-5 rounded-full text-[10px] flex items-center justify-center font-black shrink-0 ${
+                                      isTopExec
+                                        ? 'bg-amber-400 text-stone-950'
+                                        : 'bg-emerald-100 text-emerald-900'
                                     }`}
                                   >
-                                    남자
-                                  </button>
+                                    {idx + 1}
+                                  </span>
                                   <button
                                     type="button"
-                                    onClick={() => setGenderEditInput('F')}
-                                    className={`py-1 rounded-lg text-xs font-black border cursor-pointer ${
-                                      genderEditInput === 'F'
-                                        ? 'bg-pink-600 text-white border-pink-700'
-                                        : 'bg-white text-stone-600 border-stone-300'
-                                    }`}
+                                    data-testid={`btn-edit-name-${cleanMName}`}
+                                    onClick={() =>
+                                      setMemberQuickFieldModal({
+                                        clubId: managingClub.id,
+                                        memberId: m.id,
+                                        memberName: cleanMName,
+                                        phone: hasPhone ? m.phone || '' : '',
+                                        birthDate: m.birthDate || '',
+                                        focus: 'NAME',
+                                      })
+                                    }
+                                    className="font-black text-stone-900 hover:text-emerald-800 text-sm truncate inline-flex items-center gap-0.5 cursor-pointer"
+                                    title="이름 수정"
                                   >
-                                    여자
+                                    <span className="truncate">{m.name}</span>
+                                    <span className="text-[10px] text-stone-400 font-normal shrink-0">✏️</span>
                                   </button>
-                                </div>
-                              </div>
-                              <div className="flex items-center justify-between gap-1.5 flex-wrap">
-                                <div className="flex items-center gap-1">
-                                  {(
-                                    [
-                                      ['AUTO', '생년월일 자동'],
-                                      ['SENIOR', '시니어부 지정'],
-                                      ['GENERAL', '일반부 지정'],
-                                    ] as const
-                                  ).map(([modeKey, lbl]) => (
-                                    <button
-                                      key={modeKey}
-                                      type="button"
-                                      onClick={() => setSeniorOverrideInput(modeKey)}
-                                      className={`px-2 py-1 rounded-lg text-[10.5px] font-black border cursor-pointer ${
-                                        seniorOverrideInput === modeKey
-                                          ? 'bg-amber-600 text-white border-amber-700'
-                                          : 'bg-white text-stone-700 border-stone-300'
-                                      }`}
-                                    >
-                                      {lbl}
-                                    </button>
-                                  ))}
-                                </div>
-                                <div className="flex items-center gap-1 ml-auto">
+
+                                  {/* 직책 탭 (클릭 시 직책 변경 팝업) */}
                                   <button
                                     type="button"
-                                    data-testid={`btn-save-member-birth-${m.name}`}
+                                    data-testid={`btn-managing-role-${cleanMName}`}
+                                    onClick={() => {
+                                      setCustomRoleInput(m.customRoleName || '');
+                                      setRoleModalMember({
+                                        memberId: m.id,
+                                        memberName: m.name,
+                                        currentRole: m.role,
+                                        customRoleName: m.customRoleName,
+                                      });
+                                    }}
+                                    className={`text-[10.5px] px-2 py-0.5 rounded-lg font-black cursor-pointer transition active:scale-95 shrink-0 ${roleBadge.style}`}
+                                  >
+                                    {roleBadge.text} ▾
+                                  </button>
+
+                                  {/* 직책 바로 옆: [남/여] + [일반부 ↔ 시니어] 2개 버튼 */}
+                                  <button
+                                    type="button"
+                                    data-testid={`btn-managing-gender-${cleanMName}`}
                                     onClick={() => {
                                       const updated = ClubStorage.updateMemberProfile(managingClub.id, m.id, {
-                                        birthDate: birthEditInput,
-                                        gender: genderEditInput,
-                                        isSeniorOverride:
-                                          seniorOverrideInput === 'SENIOR'
-                                            ? true
-                                            : seniorOverrideInput === 'GENERAL'
-                                            ? false
-                                            : undefined,
+                                        gender: m.gender === 'F' ? 'M' : 'F',
                                       });
                                       if (updated) {
                                         setManagingClub({ ...updated });
                                         setClubs(ClubStorage.getAllClubs());
-                                        setBirthEditTargetId(null);
-                                        showToast(`🎂 '${m.name}' 님의 생년월일·시니어부 설정이 저장되었습니다!`);
                                       }
                                     }}
-                                    className="px-3 py-1 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-[11px] font-black cursor-pointer"
+                                    className={`text-[10px] px-1.5 py-0.5 rounded-md font-black border cursor-pointer shrink-0 ${
+                                      m.gender === 'F'
+                                        ? 'bg-pink-50 text-pink-700 border-pink-200'
+                                        : 'bg-blue-50 text-blue-700 border-blue-200'
+                                    }`}
                                   >
-                                    저장
+                                    {m.gender === 'F' ? '여' : '남'}
                                   </button>
+
                                   <button
                                     type="button"
-                                    onClick={() => setBirthEditTargetId(null)}
-                                    className="px-2 py-1 bg-stone-200 text-stone-700 rounded-lg text-[11px] font-bold cursor-pointer"
+                                    data-testid={`btn-managing-senior-${cleanMName}`}
+                                    onClick={() => {
+                                      const updated = ClubStorage.updateMemberProfile(managingClub.id, m.id, {
+                                        isSeniorOverride: !mSenior,
+                                      });
+                                      if (updated) {
+                                        setManagingClub({ ...updated });
+                                        setClubs(ClubStorage.getAllClubs());
+                                      }
+                                    }}
+                                    className={`text-[10px] px-1.5 py-0.5 rounded-md font-black border cursor-pointer shrink-0 transition ${
+                                      mSenior
+                                        ? 'bg-amber-400 text-stone-950 border-amber-500 shadow-2xs'
+                                        : 'bg-stone-50 text-stone-600 border-stone-300 hover:bg-stone-100'
+                                    }`}
                                   >
-                                    취소
+                                    {mSenior ? '시니어' : '일반부'}
                                   </button>
                                 </div>
+
+                                {totalMembers.length > 1 && (
+                                  <button
+                                    type="button"
+                                    data-testid={`btn-member-remove-${m.id}`}
+                                    onClick={() =>
+                                      setMemberRemoveTarget({
+                                        clubId: managingClub.id,
+                                        clubName: managingClub.name,
+                                        memberId: m.id,
+                                        memberName: m.name,
+                                      })
+                                    }
+                                    className="px-2 py-0.5 bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white font-black text-[10px] rounded-lg border border-rose-200 transition cursor-pointer shrink-0"
+                                  >
+                                    삭제
+                                  </button>
+                                )}
+                              </div>
+
+                              {/* 2줄: [전화번호] · [생년월일] (없으면 터치해 바로 입력, 불필요 문구 제거) */}
+                              <div className="flex items-center gap-2 pl-6 text-[11px] flex-wrap">
+                                <button
+                                  type="button"
+                                  data-testid={`btn-quick-phone-${cleanMName}`}
+                                  onClick={() =>
+                                    setMemberQuickFieldModal({
+                                      clubId: managingClub.id,
+                                      memberId: m.id,
+                                      memberName: m.name,
+                                      phone: hasPhone ? m.phone || '' : '',
+                                      birthDate: m.birthDate || '',
+                                      focus: 'PHONE',
+                                    })
+                                  }
+                                  className={`px-2 py-0.5 rounded-lg border font-bold cursor-pointer transition ${
+                                    hasPhone
+                                      ? 'bg-stone-50 text-stone-700 border-stone-200 hover:border-emerald-400'
+                                      : 'bg-stone-50 text-stone-400 border-dashed border-stone-300 hover:text-emerald-800 hover:border-emerald-400'
+                                  }`}
+                                >
+                                  📞 {hasPhone ? m.phone : '전화번호'}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  data-testid={`btn-quick-birth-${cleanMName}`}
+                                  onClick={() =>
+                                    setMemberQuickFieldModal({
+                                      clubId: managingClub.id,
+                                      memberId: m.id,
+                                      memberName: m.name,
+                                      phone: hasPhone ? m.phone || '' : '',
+                                      birthDate: m.birthDate || '',
+                                      focus: 'BIRTH',
+                                    })
+                                  }
+                                  className={`px-2 py-0.5 rounded-lg border font-bold cursor-pointer transition ${
+                                    m.birthDate
+                                      ? 'bg-stone-50 text-stone-700 border-stone-200 hover:border-emerald-400'
+                                      : 'bg-stone-50 text-stone-400 border-dashed border-stone-300 hover:text-emerald-800 hover:border-emerald-400'
+                                  }`}
+                                >
+                                  🎂 {m.birthDate || '생년월일'}
+                                </button>
                               </div>
                             </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                          );
+                        })}
+                      </div>
+                    )}
 
                 {/* 🔐 탈퇴 회원 비밀 보관소 (영구 보존 & 복귀 시 원상 회복) */}
                 {(() => {
@@ -6667,16 +6378,8 @@ ${shareUrl}`;
                     )}
                   </div>
 
-                  {canManageHere && (
-                    <div className="px-2.5 py-1.5 rounded-xl bg-emerald-50/90 border border-emerald-200 text-[10.5px] font-bold text-emerald-950 flex items-center justify-between gap-2">
-                      <span>👑 회장 · 총무 관리 모드: 우측 직책 뱃지를 누르면 직책 변경이 가능합니다.</span>
-                    </div>
-                  )}
-
                   <div data-testid="detail-members-sorted-list" className="space-y-1.5">
                     {sortedDetailMembers.map((m, idx) => {
-                      const comp = getUserCompleted9Holes(m.name);
-                      const tier = calculateTier(comp);
                       const roleBadge = getRoleBadge(m.role, m.customRoleName);
                       const cleanMName = m.name.replace(/\(본인\)/g, '').trim();
                       const isTopExec =
@@ -6684,139 +6387,198 @@ ${shareUrl}`;
                         m.role === 'MANAGER' ||
                         Boolean(m.customRoleName?.includes('회장') || m.customRoleName?.includes('총무'));
                       const isSen = isSeniorPlayer(m, memberSeniorAgeThreshold);
+                      const hasPhone = ClubStorage.isMemberPhoneConfirmed(m);
 
                       return (
                         <div
                           key={m.id || idx}
                           data-testid={`detail-member-row-${idx}`}
-                          className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 font-bold text-stone-800 ${
+                          className={`px-3 py-2.5 rounded-2xl border space-y-1.5 font-bold text-stone-800 ${
                             isTopExec
-                              ? 'bg-amber-50/40 border-amber-200'
-                              : 'bg-stone-50 border-stone-200'
+                              ? 'bg-amber-50/35 border-amber-200'
+                              : 'bg-white border-stone-200'
                           }`}
                         >
-                          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                            <span
-                              className={`w-5 h-5 rounded-full text-[10px] flex items-center justify-center font-black shrink-0 ${
-                                isTopExec
-                                  ? 'bg-amber-400 text-stone-950'
-                                  : 'bg-emerald-100 text-emerald-800'
-                              }`}
-                            >
-                              {idx + 1}
-                            </span>
-                            <span className="truncate text-sm font-black text-stone-900">{m.name}</span>
-                            <DiamondTierBadge
-                              tier={tier}
-                              completedCount={comp}
-                              size="xs"
-                              showLabel={true}
-                            />
-                            {canManageHere ? (
-                              <>
+                          <div className="flex items-center justify-between gap-1.5">
+                            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                              <span
+                                className={`w-5 h-5 rounded-full text-[10px] flex items-center justify-center font-black shrink-0 ${
+                                  isTopExec
+                                    ? 'bg-amber-400 text-stone-950'
+                                    : 'bg-emerald-100 text-emerald-800'
+                                }`}
+                              >
+                                {idx + 1}
+                              </span>
+                              {canManageHere ? (
                                 <button
                                   type="button"
-                                  data-testid={`btn-detail-gender-${cleanMName}`}
-                                  onClick={() => {
-                                    const nextG = m.gender === 'F' ? 'M' : 'F';
-                                    const upd = ClubStorage.updateMemberProfile(selectedClubDetail.id, m.id, {
-                                      gender: nextG,
-                                    });
-                                    if (upd) {
-                                      setSelectedClubDetail({ ...upd });
-                                      refreshAllData();
-                                    }
-                                  }}
-                                  className={`text-[10px] px-1.5 py-0.5 rounded font-black border cursor-pointer ${
-                                    m.gender === 'F'
-                                      ? 'bg-pink-50 text-pink-700 border-pink-200'
-                                      : 'bg-blue-50 text-blue-700 border-blue-200'
-                                  }`}
+                                  data-testid={`btn-detail-edit-name-${cleanMName}`}
+                                  onClick={() =>
+                                    setMemberQuickFieldModal({
+                                      clubId: selectedClubDetail.id,
+                                      memberId: m.id,
+                                      memberName: cleanMName,
+                                      phone: hasPhone ? m.phone || '' : '',
+                                      birthDate: m.birthDate || '',
+                                      focus: 'NAME',
+                                    })
+                                  }
+                                  className="truncate text-sm font-black text-stone-900 hover:text-emerald-800 inline-flex items-center gap-0.5 cursor-pointer"
+                                  title="이름 수정"
                                 >
-                                  {m.gender === 'F' ? '여' : '남'}
+                                  <span className="truncate">{m.name}</span>
+                                  <span className="text-[10px] text-stone-400 font-normal shrink-0">✏️</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  data-testid={`btn-detail-senior-${cleanMName}`}
-                                  onClick={() => {
-                                    const upd = ClubStorage.updateMemberProfile(selectedClubDetail.id, m.id, {
-                                      isSeniorOverride: !isSen,
-                                    });
-                                    if (upd) {
-                                      setSelectedClubDetail({ ...upd });
-                                      refreshAllData();
-                                    }
-                                  }}
-                                  className={`text-[10px] px-1.5 py-0.5 rounded font-black border cursor-pointer ${
-                                    isSen
-                                      ? 'bg-amber-100 text-amber-950 border-amber-300'
-                                      : 'bg-white text-stone-500 border-stone-200'
-                                  }`}
-                                >
-                                  {isSen ? '시니어✓' : '일반'}
-                                </button>
-                              </>
-                            ) : (
-                              <>
-                                {m.gender === 'F' && (
-                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-pink-50 text-pink-700 border border-pink-200 font-black">
-                                    여
+                              ) : (
+                                <span className="truncate text-sm font-black text-stone-900">{m.name}</span>
+                              )}
+
+                              {canManageHere ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    data-testid={`btn-detail-role-${cleanMName}`}
+                                    onClick={() => {
+                                      setCustomRoleInput(m.customRoleName || '');
+                                      setRoleModalMember({
+                                        memberId: m.id,
+                                        memberName: m.name,
+                                        currentRole: m.role,
+                                        customRoleName: m.customRoleName,
+                                      });
+                                    }}
+                                    className={`text-[10.5px] px-2 py-0.5 rounded-lg font-black cursor-pointer transition active:scale-95 shrink-0 ${roleBadge.style}`}
+                                    title="직책 변경"
+                                  >
+                                    {roleBadge.text} ▾
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`btn-detail-gender-${cleanMName}`}
+                                    onClick={() => {
+                                      const nextG = m.gender === 'F' ? 'M' : 'F';
+                                      const upd = ClubStorage.updateMemberProfile(selectedClubDetail.id, m.id, {
+                                        gender: nextG,
+                                      });
+                                      if (upd) {
+                                        setSelectedClubDetail({ ...upd });
+                                        refreshAllData();
+                                      }
+                                    }}
+                                    className={`text-[10px] px-1.5 py-0.5 rounded-md font-black border cursor-pointer shrink-0 ${
+                                      m.gender === 'F'
+                                        ? 'bg-pink-50 text-pink-700 border-pink-200'
+                                        : 'bg-blue-50 text-blue-700 border-blue-200'
+                                    }`}
+                                  >
+                                    {m.gender === 'F' ? '여' : '남'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`btn-detail-senior-${cleanMName}`}
+                                    onClick={() => {
+                                      const upd = ClubStorage.updateMemberProfile(selectedClubDetail.id, m.id, {
+                                        isSeniorOverride: !isSen,
+                                      });
+                                      if (upd) {
+                                        setSelectedClubDetail({ ...upd });
+                                        refreshAllData();
+                                      }
+                                    }}
+                                    className={`text-[10px] px-1.5 py-0.5 rounded-md font-black border cursor-pointer shrink-0 transition ${
+                                      isSen
+                                        ? 'bg-amber-400 text-stone-950 border-amber-500 shadow-2xs'
+                                        : 'bg-stone-50 text-stone-600 border-stone-300 hover:bg-stone-100'
+                                    }`}
+                                  >
+                                    {isSen ? '시니어' : '일반부'}
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  <span className={`text-[10px] px-2 py-0.5 rounded-lg font-black ${roleBadge.style}`}>
+                                    {roleBadge.text}
                                   </span>
-                                )}
-                                {isSen && (
-                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-300 font-black">
-                                    시니어
-                                  </span>
-                                )}
-                              </>
+                                  {m.gender === 'F' && (
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-pink-50 text-pink-700 border border-pink-200 font-black">
+                                      여
+                                    </span>
+                                  )}
+                                  {isSen && (
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-300 font-black">
+                                      시니어
+                                    </span>
+                                  )}
+                                </>
+                              )}
+                            </div>
+
+                            {canManageHere && sortedDetailMembers.length > 1 && (
+                              <button
+                                type="button"
+                                data-testid={`btn-detail-remove-${cleanMName}`}
+                                onClick={() =>
+                                  setMemberRemoveTarget({
+                                    clubId: selectedClubDetail.id,
+                                    clubName: selectedClubDetail.name,
+                                    memberId: m.id,
+                                    memberName: m.name,
+                                  })
+                                }
+                                className="px-2 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-200 text-[10px] font-black cursor-pointer transition shrink-0"
+                                title="회원 탈퇴 · 삭제"
+                              >
+                                삭제
+                              </button>
                             )}
                           </div>
 
-                          <div className="flex items-center gap-1 shrink-0">
-                            {canManageHere ? (
-                              <>
-                                <button
-                                  type="button"
-                                  data-testid={`btn-detail-role-${cleanMName}`}
-                                  onClick={() => {
-                                    setCustomRoleInput(m.customRoleName || '');
-                                    setRoleModalMember({
-                                      memberId: m.id,
-                                      memberName: m.name,
-                                      currentRole: m.role,
-                                      customRoleName: m.customRoleName,
-                                    });
-                                  }}
-                                  className={`text-[10.5px] px-2 py-1 rounded-lg font-black cursor-pointer transition active:scale-95 ${roleBadge.style}`}
-                                  title="직책 변경"
-                                >
-                                  {roleBadge.text} ▾
-                                </button>
-                                {sortedDetailMembers.length > 1 && (
-                                  <button
-                                    type="button"
-                                    data-testid={`btn-detail-remove-${cleanMName}`}
-                                    onClick={() =>
-                                      setMemberRemoveTarget({
-                                        clubId: selectedClubDetail.id,
-                                        clubName: selectedClubDetail.name,
-                                        memberId: m.id,
-                                        memberName: m.name,
-                                      })
-                                    }
-                                    className="w-6 h-6 rounded-lg bg-white hover:bg-rose-50 text-stone-400 hover:text-rose-600 border border-stone-200 flex items-center justify-center text-xs font-black cursor-pointer transition"
-                                    title="회원 탈퇴 · 삭제"
-                                  >
-                                    ✕
-                                  </button>
-                                )}
-                              </>
-                            ) : (
-                              <span className={`text-[10px] px-2 py-0.5 rounded-lg font-black ${roleBadge.style}`}>
-                                {roleBadge.text}
-                              </span>
-                            )}
-                          </div>
+                          {canManageHere && (
+                            <div className="flex items-center gap-2 pl-6 text-[11px] flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setMemberQuickFieldModal({
+                                    clubId: selectedClubDetail.id,
+                                    memberId: m.id,
+                                    memberName: m.name,
+                                    phone: hasPhone ? m.phone || '' : '',
+                                    birthDate: m.birthDate || '',
+                                    focus: 'PHONE',
+                                  })
+                                }
+                                className={`px-2 py-0.5 rounded-lg border font-bold cursor-pointer transition ${
+                                  hasPhone
+                                    ? 'bg-stone-50 text-stone-700 border-stone-200 hover:border-emerald-400'
+                                    : 'bg-stone-50 text-stone-400 border-dashed border-stone-300 hover:text-emerald-800 hover:border-emerald-400'
+                                }`}
+                              >
+                                📞 {hasPhone ? m.phone : '전화번호'}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setMemberQuickFieldModal({
+                                    clubId: selectedClubDetail.id,
+                                    memberId: m.id,
+                                    memberName: m.name,
+                                    phone: hasPhone ? m.phone || '' : '',
+                                    birthDate: m.birthDate || '',
+                                    focus: 'BIRTH',
+                                  })
+                                }
+                                className={`px-2 py-0.5 rounded-lg border font-bold cursor-pointer transition ${
+                                  m.birthDate
+                                    ? 'bg-stone-50 text-stone-700 border-stone-200 hover:border-emerald-400'
+                                    : 'bg-stone-50 text-stone-400 border-dashed border-stone-300 hover:text-emerald-800 hover:border-emerald-400'
+                                }`}
+                              >
+                                🎂 {m.birthDate || '생년월일'}
+                              </button>
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -7105,6 +6867,311 @@ ${shareUrl}`;
                   {isJapanese ? '閉じる' : '닫기'}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: 오프라인 회원 등록 전용 팝업 (단계별 팝업창 UX 표준 · LIFO 뒤로가기 연동) */}
+      {showOfflineMemberForm && managingClub && (
+        <div
+          data-testid="offline-member-form-box"
+          onClick={() => setShowOfflineMemberForm(false)}
+          className="fixed inset-0 z-[100] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl w-full max-w-sm shadow-2xl border-2 border-indigo-500 overflow-hidden"
+          >
+            <div className="px-4 py-3 bg-indigo-900 text-white flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setShowOfflineMemberForm(false)}
+                className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-black cursor-pointer"
+              >
+                ← 이전
+              </button>
+              <span className="font-black text-sm">+ 오프라인 회원 등록</span>
+              <button
+                type="button"
+                onClick={() => setShowOfflineMemberForm(false)}
+                className="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-xs cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-4 space-y-2.5 text-xs">
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="text"
+                  data-testid="input-offline-member-name"
+                  value={offlineMemberName}
+                  onChange={(e) => setOfflineMemberName(e.target.value)}
+                  placeholder="이름 (예: 최장군)"
+                  className="px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-black text-stone-900"
+                />
+                <select
+                  data-testid="select-offline-member-role"
+                  value={offlineMemberRole}
+                  onChange={(e) => setOfflineMemberRole(e.target.value as any)}
+                  className="px-2.5 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-black text-stone-900"
+                >
+                  <option value="MEMBER">일반회원</option>
+                  <option value="MANAGER">총무</option>
+                  <option value="PRESIDENT">회장</option>
+                  <option value="VICE_PRESIDENT">부회장</option>
+                  <option value="AUDITOR">감사</option>
+                  <option value="ADVISOR">고문</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="tel"
+                  data-testid="input-offline-member-phone"
+                  value={offlineMemberPhone}
+                  onChange={(e) => setOfflineMemberPhone(e.target.value)}
+                  placeholder="전화번호 (선택)"
+                  className="px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold"
+                />
+                <input
+                  type="text"
+                  data-testid="input-offline-member-birthdate"
+                  value={offlineMemberBirthDate}
+                  onChange={(e) => setOfflineMemberBirthDate(e.target.value)}
+                  placeholder="생년월일 (선택)"
+                  className="px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setOfflineMemberGender('M')}
+                  className={`py-2 rounded-xl text-xs font-black border cursor-pointer ${
+                    offlineMemberGender === 'M'
+                      ? 'bg-blue-600 text-white border-blue-700'
+                      : 'bg-stone-50 text-stone-600 border-stone-200'
+                  }`}
+                >
+                  남자
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOfflineMemberGender('F')}
+                  className={`py-2 rounded-xl text-xs font-black border cursor-pointer ${
+                    offlineMemberGender === 'F'
+                      ? 'bg-pink-600 text-white border-pink-700'
+                      : 'bg-stone-50 text-stone-600 border-stone-200'
+                  }`}
+                >
+                  여자
+                </button>
+              </div>
+
+              <textarea
+                data-testid="textarea-offline-bulk"
+                value={offlineBulkText}
+                onChange={(e) => setOfflineBulkText(e.target.value)}
+                rows={2}
+                placeholder="여러 명 붙여넣기 가능 (예: 홍길동 010-1234-5678)"
+                className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-[11px] font-medium"
+              />
+
+              <button
+                type="button"
+                data-testid="btn-submit-offline-member"
+                onClick={() => {
+                  const entries: Array<{ name: string; phone?: string; role?: any; birthDate?: string; gender?: 'M' | 'F' }> = [];
+                  if (offlineMemberName.trim()) {
+                    entries.push({
+                      name: offlineMemberName.trim(),
+                      phone: offlineMemberPhone.trim(),
+                      role: offlineMemberRole,
+                      birthDate: offlineMemberBirthDate.trim() || undefined,
+                      gender: offlineMemberGender,
+                    });
+                  }
+                  if (offlineBulkText.trim()) {
+                    offlineBulkText
+                      .split(/\n|,/)
+                      .map((line) => line.trim())
+                      .filter(Boolean)
+                      .forEach((line) => {
+                        const parts = line.split(/\s+/);
+                        const name = parts[0];
+                        const phone = parts.find((p) => p.includes('010')) || '';
+                        const birthDate = parts.find((p) => /^(19|20)\d{2}[-./]?\d{2}[-./]?\d{2}$/.test(p) || /^\d{6}$/.test(p));
+                        const gender: 'M' | 'F' | undefined = line.includes('여') ? 'F' : line.includes('남') ? 'M' : undefined;
+                        const role = line.includes('고문')
+                          ? 'ADVISOR'
+                          : line.includes('부회장')
+                          ? 'VICE_PRESIDENT'
+                          : line.includes('총무')
+                          ? 'MANAGER'
+                          : line.includes('회장')
+                          ? 'PRESIDENT'
+                          : 'MEMBER';
+                        if (name) entries.push({ name, phone, role, birthDate, gender });
+                      });
+                  }
+                  if (entries.length === 0) return;
+                  const res = ClubStorage.registerOfflineMembers(managingClub.id, entries);
+                  if (res.club) {
+                    if (offlineMemberName.trim() && (offlineMemberRole === 'PRESIDENT' || offlineMemberRole === 'MANAGER')) {
+                      const addedM = res.club.members.find((m) => m.name.trim() === offlineMemberName.trim());
+                      if (addedM) {
+                        ClubStorage.updateMemberRole(managingClub.id, addedM.id, offlineMemberRole);
+                      }
+                    }
+                    const latest = ClubStorage.getClubById(managingClub.id) || res.club;
+                    setManagingClub({ ...latest });
+                    setClubs(ClubStorage.getAllClubs());
+                    setOfflineMemberName('');
+                    setOfflineMemberPhone('');
+                    setOfflineMemberBirthDate('');
+                    setOfflineBulkText('');
+                    setShowOfflineMemberForm(false);
+                    showToast(`✅ 오프라인 회원 ${res.addedCount}명이 등록되었습니다.`);
+                  }
+                }}
+                className="w-full py-3 bg-indigo-700 hover:bg-indigo-800 text-white font-black text-sm rounded-2xl shadow-md cursor-pointer"
+              >
+                ✓ 등록 완료
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: 회원 이름 · 전화번호 · 생년월일 1초 수정 팝업 (LIFO 뒤로가기 연동) */}
+      {memberQuickFieldModal && (
+        <div
+          data-testid="modal-member-quick-field"
+          onClick={() => setMemberQuickFieldModal(null)}
+          className="fixed inset-0 z-[105] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl w-full max-w-sm shadow-2xl border-2 border-emerald-500 overflow-hidden"
+          >
+            <div className="px-4 py-3 bg-emerald-900 text-white flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setMemberQuickFieldModal(null)}
+                className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-black cursor-pointer"
+              >
+                ← 이전
+              </button>
+              <span className="font-black text-sm truncate">회원 정보 수정</span>
+              <button
+                type="button"
+                onClick={() => setMemberQuickFieldModal(null)}
+                className="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-xs cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3 text-xs">
+              <div>
+                <label className="font-black text-stone-700 block mb-1">✏️ 이름</label>
+                <input
+                  type="text"
+                  data-testid="input-quick-field-name"
+                  autoFocus={memberQuickFieldModal.focus === 'NAME'}
+                  value={memberQuickFieldModal.memberName}
+                  onChange={(e) =>
+                    setMemberQuickFieldModal((prev) => (prev ? { ...prev, memberName: e.target.value } : prev))
+                  }
+                  placeholder="성함 입력 (예: 고기성)"
+                  className="w-full px-3 py-2.5 bg-stone-50 border-2 border-stone-300 rounded-xl text-sm font-black text-stone-900 focus:border-emerald-600 focus:outline-hidden"
+                />
+              </div>
+
+              <div>
+                <label className="font-black text-stone-700 block mb-1">📞 전화번호</label>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  data-testid="input-quick-field-phone"
+                  autoFocus={memberQuickFieldModal.focus === 'PHONE'}
+                  value={memberQuickFieldModal.phone}
+                  onChange={(e) => {
+                    const d = e.target.value.replace(/\D/g, '').slice(0, 11);
+                    const f =
+                      d.length <= 3
+                        ? d
+                        : d.length <= 7
+                        ? `${d.slice(0, 3)}-${d.slice(3)}`
+                        : `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}`;
+                    setMemberQuickFieldModal((prev) => (prev ? { ...prev, phone: f } : prev));
+                  }}
+                  placeholder="010-0000-0000"
+                  className="w-full px-3 py-2.5 bg-stone-50 border-2 border-stone-300 rounded-xl text-sm font-mono font-black text-stone-900 focus:border-emerald-600 focus:outline-hidden"
+                />
+              </div>
+
+              <div>
+                <label className="font-black text-stone-700 block mb-1">🎂 생년월일</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  data-testid="input-quick-field-birth"
+                  autoFocus={memberQuickFieldModal.focus === 'BIRTH'}
+                  value={memberQuickFieldModal.birthDate}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    const digits = raw.replace(/\D/g, '').slice(0, 8);
+                    const formatted =
+                      digits.length === 8
+                        ? `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}`
+                        : raw;
+                    setMemberQuickFieldModal((prev) => (prev ? { ...prev, birthDate: formatted } : prev));
+                  }}
+                  placeholder="예: 1958-03-15 (또는 19580315)"
+                  className="w-full px-3 py-2.5 bg-stone-50 border-2 border-stone-300 rounded-xl text-sm font-mono font-black text-stone-900 focus:border-emerald-600 focus:outline-hidden"
+                />
+              </div>
+
+              <button
+                type="button"
+                data-testid="btn-save-quick-field"
+                onClick={() => {
+                  const cleanNm = memberQuickFieldModal.memberName.trim();
+                  if (cleanNm.length < 2) {
+                    showToast('⚠️ 이름을 2글자 이상 입력해 주세요.');
+                    return;
+                  }
+                  const phoneDigits = memberQuickFieldModal.phone.replace(/\D/g, '');
+                  if (phoneDigits.length > 0 && phoneDigits.length < 10) {
+                    showToast('⚠️ 전화번호는 10~11자리로 입력하거나 비워두세요.');
+                    return;
+                  }
+                  const updated = ClubStorage.updateMemberProfile(
+                    memberQuickFieldModal.clubId,
+                    memberQuickFieldModal.memberId,
+                    {
+                      name: cleanNm,
+                      phone: memberQuickFieldModal.phone,
+                      birthDate: memberQuickFieldModal.birthDate,
+                    }
+                  );
+                  if (!updated) {
+                    showToast('⚠️ 이미 같은 이름의 회원이 등록되어 있습니다.');
+                    return;
+                  }
+                  if (managingClub?.id === updated.id) setManagingClub({ ...updated });
+                  if (selectedClubDetail?.id === updated.id) setSelectedClubDetail({ ...updated });
+                  refreshAllData();
+                  setMemberQuickFieldModal(null);
+                  showToast(`✅ '${cleanNm}' 님 정보가 저장되었습니다.`);
+                }}
+                className="w-full py-3 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white font-black text-sm cursor-pointer shadow-md"
+              >
+                ✓ 저장
+              </button>
             </div>
           </div>
         </div>
