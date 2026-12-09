@@ -29,6 +29,7 @@ import { buildCourseBlocksFromSession, incrementUserCompleted9Holes, calculateTi
 import { DiamondTierBadge } from '@/components/DiamondTierBadge';
 import { RoundExceptionModals } from '@/components/RoundExceptionModals';
 import { WatchConnectModal } from '@/components/WatchConnectModal';
+import { GloveVoicePanel } from '@/components/GloveVoicePanel';
 
 export default function RoundPlayPage() {
   const params = useParams();
@@ -164,6 +165,9 @@ export default function RoundPlayPage() {
   const [showWatchConnectModal, setShowWatchConnectModal] = useState<boolean>(false);
   // [과업 1]: 상단 헤더 인라인 Par 변경 칩 팝업 상태
   const [showInlineParChips, setShowInlineParChips] = useState<boolean>(false);
+
+  // 🎙️ [안드로이드 최적화 장갑 모드]: 1번 홀 1회 터치 후 9홀까지 말로 타수 입력
+  const [gloveVoiceEnabled, setGloveVoiceEnabled] = useState<boolean>(false);
 
   // 🏌️ [5대 마스터 아키텍처 1] 2단계 경기 동선: 'TEE_SHOT' (1단계 코스안내 전광판) | 'SCORING' (2단계 스코어 기입창)
   const [holeStep, setHoleStep] = useState<'TEE_SHOT' | 'SCORING'>(() => {
@@ -1430,6 +1434,46 @@ export default function RoundPlayPage() {
     });
 
     updateSession({ ...session, players: updatedPlayers });
+  };
+
+  // 🎙️ 장갑 모드 음성 입력 전용: 선수 실제 타수(+선택 OB) 즉시 반영
+  const handleVoiceSetPlayerScore = (playerId: string, actualStrokes: number, addOb?: boolean) => {
+    if (!session || !isCurrentUserLeader) return;
+    const clamped = Math.max(1, Math.min(15, Math.round(actualStrokes)));
+    const curConfirmed = session.confirmedHoles || [];
+    const updatedPlayers = session.players.map((p) => {
+      if (p.id !== playerId || p.isOut) return p;
+      const newScores = { ...(p.scores || {}), [actualHoleNumber]: clamped };
+      const currentOb = p.obCount?.[actualHoleNumber] ?? 0;
+      const newOb = addOb
+        ? { ...(p.obCount || {}), [actualHoleNumber]: currentOb + 1 }
+        : (p.obCount || {});
+      const totalStrokes = curConfirmed.reduce(
+        (acc, hNum) => acc + (newScores[hNum] || 0),
+        0
+      );
+      return {
+        ...p,
+        scores: newScores,
+        obCount: newOb,
+        totalStrokes,
+      };
+    });
+    updateSession({ ...session, players: updatedPlayers });
+  };
+
+  // 🎙️ 장갑 모드 음성 입력 전용: 티샷 시작(TEE_SHOT -> SCORING) 전환
+  const handleVoiceConfirmTeeShot = () => {
+    if (!session) return;
+    lastLocalActionTimeRef.current = Date.now();
+    setHoleStep('SCORING');
+    const updated: RoundSession = {
+      ...session,
+      holeStep: 'SCORING',
+      status: 'IN_PROGRESS',
+      updatedAt: new Date().toISOString(),
+    };
+    updateSession(updated);
   };
 
   // Reset to default for player (0베이스면 0타로 리셋, Par기준이면 해당 홀 기준타수(Par)로 리셋)
@@ -2983,6 +3027,28 @@ export default function RoundPlayPage() {
             </div>
           </div>
 
+          {/* 🎙️ 안드로이드 장갑 모드 (말로 타수 입력) */}
+          {!isJapanese && (
+            <GloveVoicePanel
+              enabled={gloveVoiceEnabled}
+              onToggle={setGloveVoiceEnabled}
+              holeStep={holeStep}
+              actualHoleNumber={actualHoleNumber}
+              holeLabel={`${courseLetter}코스 ${holeInCourse}번 홀`}
+              currentPar={currentPar}
+              isLeader={isFirstHole || isCurrentUserLeader}
+              activePlayers={session.players
+                .filter((p) => !p.isOut && !restingPlayerIds.includes(p.id))
+                .map((p) => ({ id: p.id, name: p.name }))}
+              countingMode={countingMode}
+              onUpdatePar={(pVal) => handleSaveHoleSpec(pVal, Number(holeMetadata.distanceMeter) || 0, true)}
+              onConfirmTeeShot={handleVoiceConfirmTeeShot}
+              onSetPlayerScore={handleVoiceSetPlayerScore}
+              onNextHole={handleNextHole}
+              onFinishRound={handleFinishRound}
+            />
+          )}
+
           {/* 2. 상단 로컬룰 주의 띠 (로컬룰 등록 시만 표시) */}
           <LocalRuleBanner hole={actualHoleNumber} localRule={holeMetadata.localRule} />
 
@@ -3125,6 +3191,28 @@ export default function RoundPlayPage() {
               })}
             </div>
           </div>
+          {/* 🎙️ 안드로이드 장갑 모드 (말로 타수 입력) */}
+          {!isJapanese && (
+            <GloveVoicePanel
+              enabled={gloveVoiceEnabled}
+              onToggle={setGloveVoiceEnabled}
+              holeStep={holeStep}
+              actualHoleNumber={actualHoleNumber}
+              holeLabel={`${courseLetter}코스 ${holeInCourse}번 홀`}
+              currentPar={currentPar}
+              isLeader={isCurrentUserLeader}
+              activePlayers={session.players
+                .filter((p) => !p.isOut && !restingPlayerIds.includes(p.id))
+                .map((p) => ({ id: p.id, name: p.name }))}
+              countingMode={countingMode}
+              onUpdatePar={(pVal) => handleSaveHoleSpec(pVal, Number(holeMetadata.distanceMeter) || 0, true)}
+              onConfirmTeeShot={handleVoiceConfirmTeeShot}
+              onSetPlayerScore={handleVoiceSetPlayerScore}
+              onNextHole={handleNextHole}
+              onFinishRound={handleFinishRound}
+            />
+          )}
+
           {/* 4인 스코어 기입 그리드 */}
           <div className="space-y-1.5 pt-0">
             {/* 플레이어 목록 안내 및 조장/동반자 설정 버튼 */}
