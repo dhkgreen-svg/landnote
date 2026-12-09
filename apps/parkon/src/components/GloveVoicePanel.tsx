@@ -42,6 +42,7 @@ export function GloveVoicePanel({
   onFinishRound,
 }: GloveVoicePanelProps) {
   const [supported, setSupported] = useState(true);
+  const [holeAnnounceEnabled, setHoleAnnounceEnabled] = useState(true);
   const [isListening, setIsListening] = useState(false);
   const [heardText, setHeardText] = useState('');
   const [statusPrompt, setStatusPrompt] = useState('');
@@ -55,7 +56,10 @@ export function GloveVoicePanel({
   const isSpeakingRef = useRef(false);
   const suppressRestartRef = useRef(false);
   const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const speechSafetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const speechSessionIdRef = useRef(0);
   const lastAnnouncedHoleRef = useRef<string>('');
+  const prevPassiveHoleRef = useRef<number | null>(null);
 
   // Keep latest props in refs so SpeechRecognition callbacks never read stale closures
   const propsRef = useRef({
@@ -256,6 +260,12 @@ export function GloveVoicePanel({
   const speakAndResume = (message: string) => {
     const cleanMsg = message.replace(/([A-Z])-/g, '$1 ');
     setStatusPrompt(cleanMsg);
+    if (speechSafetyTimerRef.current) {
+      clearTimeout(speechSafetyTimerRef.current);
+      speechSafetyTimerRef.current = null;
+    }
+    const mySpeechId = ++speechSessionIdRef.current;
+
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       if (enabledRef.current) startRecognitionNow();
       return;
@@ -273,8 +283,12 @@ export function GloveVoicePanel({
 
       let resumed = false;
       const resume = () => {
-        if (resumed) return;
+        if (resumed || mySpeechId !== speechSessionIdRef.current) return;
         resumed = true;
+        if (speechSafetyTimerRef.current) {
+          clearTimeout(speechSafetyTimerRef.current);
+          speechSafetyTimerRef.current = null;
+        }
         isSpeakingRef.current = false;
         if (enabledRef.current) {
           restartTimerRef.current = setTimeout(() => startRecognitionNow(), 800);
@@ -285,7 +299,10 @@ export function GloveVoicePanel({
       utter.onerror = resume;
       window.speechSynthesis.speak(utter);
       // Safety fallback in case Android WebView TTS onend does not fire
-      setTimeout(resume, Math.min(12000, Math.max(2200, spokenMsg.length * 160)));
+      speechSafetyTimerRef.current = setTimeout(
+        resume,
+        Math.min(12000, Math.max(2200, spokenMsg.length * 160))
+      );
     } catch {
       isSpeakingRef.current = false;
       if (enabledRef.current) startRecognitionNow();
@@ -349,7 +366,9 @@ export function GloveVoicePanel({
 
     if (cmd.type === 'CONFIRM_START') {
       if (p.awaitingNextHole) {
-        speakAndResume('저장했습니다.');
+        setAwaitingNextHole(false);
+        setIsScoringStarted(false);
+        stopRecognitionNow();
         p.onNextHole();
       } else if (p.holeStep === 'TEE_SHOT') {
         p.onConfirmTeeShot();
@@ -366,7 +385,9 @@ export function GloveVoicePanel({
     }
 
     if (cmd.type === 'NEXT_HOLE') {
-      speakAndResume('저장했습니다.');
+      setAwaitingNextHole(false);
+      setIsScoringStarted(false);
+      stopRecognitionNow();
       p.onNextHole();
       return;
     }
@@ -449,6 +470,11 @@ export function GloveVoicePanel({
   // 홀 전환 또는 장갑 모드 ON 시 자동 안내 + 안드로이드 WakeLock 유지
   useEffect(() => {
     if (!enabled) {
+      speechSessionIdRef.current++;
+      if (speechSafetyTimerRef.current) {
+        clearTimeout(speechSafetyTimerRef.current);
+        speechSafetyTimerRef.current = null;
+      }
       stopRecognitionNow();
       lastAnnouncedHoleRef.current = '';
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -480,33 +506,80 @@ export function GloveVoicePanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, actualHoleNumber]);
 
+  // 일반 모드(장갑 모드 OFF)에서도 홀 전환 시 "에이 이번 홀입니다" 1회 짧은 음성 안내 (마이크 미사용)
+  useEffect(() => {
+    if (enabled) {
+      prevPassiveHoleRef.current = actualHoleNumber;
+      return;
+    }
+    if (prevPassiveHoleRef.current === null) {
+      prevPassiveHoleRef.current = actualHoleNumber;
+      return;
+    }
+    if (prevPassiveHoleRef.current !== actualHoleNumber) {
+      prevPassiveHoleRef.current = actualHoleNumber;
+      if (holeAnnounceEnabled && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+          const spoken = toTtsSpokenHole(`${holeLabel}입니다.`);
+          const utter = new SpeechSynthesisUtterance(spoken);
+          utter.lang = 'ko-KR';
+          utter.rate = 1.05;
+          window.speechSynthesis.speak(utter);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }, [enabled, actualHoleNumber, holeLabel, holeAnnounceEnabled]);
+
   if (!isLeader || !supported) return null;
 
   if (!enabled) {
     return (
-      <button
-        type="button"
-        data-testid="btn-glove-voice-toggle"
-        onClick={() => onToggle(true)}
-        className="w-full py-2.5 px-3 rounded-2xl bg-gradient-to-r from-indigo-900 via-purple-900 to-indigo-950 hover:from-indigo-800 hover:to-purple-900 text-white border border-indigo-400/50 shadow-sm flex items-center justify-between gap-2 transition active:scale-[0.99] cursor-pointer"
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="w-7 h-7 rounded-xl bg-amber-400 text-stone-950 flex items-center justify-center shrink-0">
-            <Mic className="w-4 h-4 stroke-[2.5]" />
-          </span>
-          <div className="text-left min-w-0">
-            <p className="text-xs font-black leading-tight truncate">
-              🎙️ 장갑 모드 켜기 (말로 타수 입력)
-            </p>
-            <p className="text-[10px] text-indigo-200 font-semibold truncate">
-              안드로이드 최적화 · 1번 터치로 9홀까지 말로 진행
-            </p>
+      <div className="flex items-center gap-1.5 w-full">
+        <button
+          type="button"
+          data-testid="btn-glove-voice-toggle"
+          onClick={() => onToggle(true)}
+          className="flex-1 min-w-0 py-2.5 px-3 rounded-2xl bg-gradient-to-r from-indigo-900 via-purple-900 to-indigo-950 hover:from-indigo-800 hover:to-purple-900 text-white border border-indigo-400/50 shadow-sm flex items-center justify-between gap-2 transition active:scale-[0.99] cursor-pointer"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-7 h-7 rounded-xl bg-amber-400 text-stone-950 flex items-center justify-center shrink-0">
+              <Mic className="w-4 h-4 stroke-[2.5]" />
+            </span>
+            <div className="text-left min-w-0">
+              <p className="text-xs font-black leading-tight truncate">
+                🎙️ 장갑 모드 켜기 (말로 타수 입력)
+              </p>
+              <p className="text-[10px] text-indigo-200 font-semibold truncate">
+                {holeAnnounceEnabled
+                  ? '홀 이동 시 자동 음성 안내 켜짐 · 말로 입력하려면 켜기'
+                  : '안드로이드 최적화 · 1번 터치로 9홀까지 말로 진행'}
+              </p>
+            </div>
           </div>
-        </div>
-        <span className="text-[11px] font-black bg-amber-400 text-stone-950 px-2.5 py-1 rounded-xl shrink-0">
-          켜기
-        </span>
-      </button>
+          <span className="text-[11px] font-black bg-amber-400 text-stone-950 px-2.5 py-1 rounded-xl shrink-0">
+            켜기
+          </span>
+        </button>
+        <button
+          type="button"
+          data-testid="btn-hole-announce-toggle"
+          onClick={() => setHoleAnnounceEnabled((prev) => !prev)}
+          title={holeAnnounceEnabled ? '홀 이동 음성 안내 끄기' : '홀 이동 음성 안내 켜기'}
+          className={`py-2.5 px-2.5 rounded-2xl border shadow-sm text-xs font-black shrink-0 transition active:scale-95 cursor-pointer flex flex-col items-center justify-center ${
+            holeAnnounceEnabled
+              ? 'bg-emerald-800 text-white border-emerald-500'
+              : 'bg-stone-200 text-stone-600 border-stone-300'
+          }`}
+        >
+          <Volume2 className="w-4 h-4" />
+          <span className="text-[9px] leading-none mt-0.5">
+            {holeAnnounceEnabled ? '홀안내' : '무음'}
+          </span>
+        </button>
+      </div>
     );
   }
 
