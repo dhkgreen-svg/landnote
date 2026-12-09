@@ -10,6 +10,47 @@ import { sanitizeLegacyDummyCourse, sanitizeLegacyCrowdSpecsMap } from './course
 export const MEMBER_CODE_STORAGE_KEY = 'parkon_member_code_v1';
 export const DEVICE_ID_STORAGE_KEY = 'parkon_device_id_v1';
 export const DEVICE_VERIFIED_CODE_KEY = 'parkon_device_verified_code_v2';
+export const USER_PHONE_STORAGE_KEY = 'parkon_user_phone_v1';
+export const LEGACY_USER_PHONE_KEY = 'parkon_user_phone';
+
+export function formatKoreanPhoneHyphen(val?: string | null): string {
+  const digits = String(val || '').replace(/\D/g, '').slice(0, 11);
+  if (digits.length <= 3) return digits;
+  if (digits.length <= 7) return `${digits.slice(0, 3)}-${digits.slice(3)}`;
+  if (digits.length === 10) return `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6)}`;
+  return `${digits.slice(0, 3)}-${digits.slice(3, 7)}-${digits.slice(7)}`;
+}
+
+export function getSavedUserPhone(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const prof = ParkOnStorage.getUserProfile();
+    const candidates = [
+      prof?.phoneNumber,
+      localStorage.getItem(USER_PHONE_STORAGE_KEY),
+      localStorage.getItem(LEGACY_USER_PHONE_KEY),
+    ];
+    for (const c of candidates) {
+      const digits = String(c || '').replace(/\D/g, '');
+      if (digits.length >= 8 && digits !== '01012345678' && digits !== '01000000000') {
+        return formatKoreanPhoneHyphen(digits);
+      }
+    }
+  } catch {}
+  return '';
+}
+
+export function saveUserPhoneEverywhere(rawPhone?: string | null): string {
+  if (typeof window === 'undefined') return '';
+  const digits = String(rawPhone || '').replace(/\D/g, '');
+  if (!digits || digits === '01012345678' || digits === '01000000000') return '';
+  const formatted = digits.length >= 9 ? formatKoreanPhoneHyphen(digits) : String(rawPhone || '').trim();
+  try {
+    localStorage.setItem(USER_PHONE_STORAGE_KEY, formatted);
+    localStorage.setItem(LEGACY_USER_PHONE_KEY, formatted);
+  } catch {}
+  return formatted;
+}
 
 export function getOrCreateDeviceId(): string {
   if (typeof window === 'undefined') return 'server';
@@ -261,7 +302,7 @@ export function getOrGenerateMemberCode(forceGenerate = false): string {
       'PKYV', 'PKYW', 'PKYX', 'PKYY', 'PKYZ'
     ];
 
-    const userPhone = profile?.phoneNumber || (typeof window !== 'undefined' ? localStorage.getItem('parkon_user_phone') || '' : '');
+    const userPhone = getSavedUserPhone() || profile?.phoneNumber || '';
 
 const cleanDigits = userPhone.replace(/\D/g, '');
 
@@ -365,7 +406,7 @@ export async function syncMemberDataToCloud(forceImmediate = false): Promise<{ s
     const deletedClubIds = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('parkon_deleted_club_ids_v1') || '[]') : [];
     const leftClubIds = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('parkon_left_club_ids_v1') || '[]') : [];
     const deletedClubEventIds = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('parkon_deleted_club_event_ids_v1') || '[]') : [];
-    const userPhone = profile?.phoneNumber || (typeof window !== 'undefined' ? localStorage.getItem('parkon_user_phone') || '' : '');
+    const userPhone = getSavedUserPhone() || profile?.phoneNumber || '';
 
     // 📱↔💻 이미지 시합 성적 정리 (오픈 시합) 기록 경량화 동기화 (원본 base64 제외 후 점수/순위/옵션만 업로드)
     let openTournaments: any[] = [];
@@ -419,7 +460,42 @@ export async function syncMemberDataToCloud(forceImmediate = false): Promise<{ s
     }
 
     const json = await res.json();
-    return { success: true, memberCode: json.memberCode || memberCode, message: json.message || '백업 성공' };
+    const resolvedCode = json.memberCode || memberCode;
+    if (typeof window !== 'undefined' && resolvedCode) {
+      localStorage.setItem(MEMBER_CODE_STORAGE_KEY, resolvedCode);
+      // One-ID 통합 또는 클럽 수기 명부/동반자 대리 기록이 서버에서 자동 합쳐진 경우 로컬에도 즉시 반영
+      const merged = json.mergedData;
+      if (merged) {
+        if (merged.phoneNumber) {
+          saveUserPhoneEverywhere(merged.phoneNumber);
+        }
+        if (Array.isArray(merged.clubs) && merged.clubs.length > 0) {
+          const localClubs = JSON.parse(localStorage.getItem('parkon_clubs_v2') || '[]');
+          const cMap = new Map<string, any>();
+          (Array.isArray(localClubs) ? localClubs : []).forEach((c: any) => c?.id && cMap.set(c.id, c));
+          merged.clubs.forEach((c: any) => c?.id && cMap.set(c.id, c));
+          const hasReal = Array.from(cMap.values()).some((c: any) => c.id !== 'club-default-1');
+          const nextClubs = Array.from(cMap.values()).filter((c: any) => !hasReal || c.id !== 'club-default-1');
+          localStorage.setItem('parkon_clubs_v2', JSON.stringify(nextClubs));
+        }
+        if (Array.isArray(merged.myClubIds) && merged.myClubIds.length > 0) {
+          const localIds = JSON.parse(localStorage.getItem('parkon_my_club_ids_v1') || '[]');
+          const nextIds = Array.from(new Set([...(Array.isArray(localIds) ? localIds : []), ...merged.myClubIds]));
+          localStorage.setItem('parkon_my_club_ids_v1', JSON.stringify(nextIds));
+        }
+        if (Array.isArray(merged.completedRounds) && merged.completedRounds.length > completedRounds.length) {
+          ParkOnStorage.saveCompletedRounds(merged.completedRounds, true);
+        }
+        if (Array.isArray(json.autoLinkedClubNames) && json.autoLinkedClubNames.length > 0) {
+          window.dispatchEvent(new CustomEvent('parkon_clubs_updated'));
+        }
+      }
+    }
+    return {
+      success: true,
+      memberCode: resolvedCode,
+      message: json.message || '백업 성공',
+    };
   } catch (err: any) {
     console.warn('Cloud sync error (fallback to local):', err?.message || err);
     return { success: false, memberCode: getOrGenerateMemberCode(), message: err?.message };
@@ -530,13 +606,25 @@ export async function fetchAndRestoreMemberData(
     localStorage.setItem(MEMBER_CODE_STORAGE_KEY, memberCode);
 
     // 2. 프로필 복원 (skipSync=true로 클라우드 재귀 트리거 차단)
+    const restoredPhone = result.data.phoneNumber || profile?.phoneNumber || '';
+    if (restoredPhone) {
+      saveUserPhoneEverywhere(restoredPhone);
+    }
     if (profile) {
-      ParkOnStorage.saveUserProfile(profile, true);
+      ParkOnStorage.saveUserProfile(
+        {
+          ...profile,
+          ...(restoredPhone ? { phoneNumber: saveUserPhoneEverywhere(restoredPhone) || restoredPhone } : {}),
+        },
+        true
+      );
     } else if (userName) {
       ParkOnStorage.saveUserProfile({
         userName,
-        nationalGrade: '공인 싱글 1급',
-        clubName: '구미 파크골프 클럽',
+        realName: userName,
+        ...(restoredPhone ? { phoneNumber: saveUserPhoneEverywhere(restoredPhone) || restoredPhone } : {}),
+        nationalGrade: '정회원',
+        clubName: '',
       }, true);
     }
 
@@ -625,13 +713,8 @@ export async function fetchAndRestoreMemberData(
       localStorage.setItem('parkon_companions_v1', JSON.stringify(companions));
     }
 
-    // 6. 훈장 및 전국 투어 기록 복원
-    if (badges) {
-      localStorage.setItem('parkon_course_badges_v1', JSON.stringify(badges));
-    }
-    if (tour) {
-      localStorage.setItem('parkon_national_tour_v1', JSON.stringify(tour));
-    }
+    // 6. 훈장 및 전국 투어 기록: 과거 클라우드 유령 뱃지 복원 금지 -> 병합된 정식 경기 타임라인(SSOT)에서 100% 실시간 역산
+    BadgeStorage.recalculateBadgesAfterDeletion(mergedRounds, ParkOnStorage.getAllCourses());
 
     // 7. 현장 실측 수정 구장 제원, 빅데이터 홀 스펙, 나만의 코스 공략집 무손실 타임스탬프 병합 복원
     let hasUnsyncedLocalSpecsOrYardage = false;
@@ -952,11 +1035,12 @@ export async function fetchAndRestoreMemberData(
 }
 
 /**
- * 8자리/7자리 고유번호 분실 시: 휴대폰 번호(또는 성함)로 번호 1초 조회
+ * 휴대폰 번호(전체 또는 뒷자리 4자리) · 성함 · 소셜 이메일로 클라우드 회원 계정 1초 조회
  */
 export async function findMemberCodeByNameAndPhone(
   name?: string,
-  phone?: string
+  phone?: string,
+  email?: string
 ): Promise<{
   success: boolean;
   matches?: { memberCode: string; userName: string; clubName?: string; roundCount?: number; medalCount?: number; phoneNumber?: string }[];
@@ -964,8 +1048,9 @@ export async function findMemberCodeByNameAndPhone(
 }> {
   const cleanName = (name || '').trim();
   const cleanPhone = (phone || '').trim();
+  const cleanEmail = (email || '').trim();
 
-  if (!cleanName && !cleanPhone) {
+  if (!cleanName && !cleanPhone && !cleanEmail) {
     return { success: false, message: '휴대폰 번호 또는 성함을 입력해 주세요.' };
   }
 
@@ -976,6 +1061,9 @@ export async function findMemberCodeByNameAndPhone(
     }
     if (cleanPhone) {
       params.append('phone', cleanPhone);
+    }
+    if (cleanEmail) {
+      params.append('email', cleanEmail);
     }
 
     const res = await fetch(`/api/sync/member?${params.toString()}`);

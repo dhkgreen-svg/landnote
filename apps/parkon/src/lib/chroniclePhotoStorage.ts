@@ -23,6 +23,7 @@ const DB_NAME = 'parkon_chronicle_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'chronicle_photos';
 const LOCALSTORAGE_FALLBACK_KEY = 'parkon_chronicle_photos_fallback_v1';
+const PHOTO_SESSION_IDS_KEY = 'parkon_photo_session_ids_v1';
 
 class ChroniclePhotoStorageService {
   private dbPromise: Promise<IDBDatabase> | null = null;
@@ -76,8 +77,17 @@ class ChroniclePhotoStorageService {
     }
   }
 
+  private syncSessionIdsIndex(photos: ChroniclePhotoItem[]) {
+    if (typeof window === 'undefined') return;
+    try {
+      const ids = Array.from(new Set((photos || []).map((p) => p.sessionId).filter(Boolean)));
+      localStorage.setItem(PHOTO_SESSION_IDS_KEY, JSON.stringify(ids));
+    } catch {}
+  }
+
   private saveFallbackPhotos(photos: ChroniclePhotoItem[]) {
     if (typeof window === 'undefined') return;
+    this.syncSessionIdsIndex(photos);
     try {
       localStorage.setItem(LOCALSTORAGE_FALLBACK_KEY, JSON.stringify(photos));
     } catch (e) {
@@ -101,6 +111,7 @@ class ChroniclePhotoStorageService {
         req.onsuccess = () => {
           const list: ChroniclePhotoItem[] = req.result || [];
           list.sort((a, b) => b.createdAt - a.createdAt);
+          this.syncSessionIdsIndex(list);
           resolve(list);
         };
         req.onerror = () => {
@@ -193,7 +204,10 @@ class ChroniclePhotoStorageService {
         const tx = db.transaction(STORE_NAME, 'readwrite');
         const store = tx.objectStore(STORE_NAME);
         const req = store.put(target);
-        req.onsuccess = () => resolve();
+        req.onsuccess = () => {
+          this.getAllPhotos().catch(() => {});
+          resolve();
+        };
         req.onerror = () => {
           this.saveFallbackPhotos(all);
           resolve();
@@ -218,7 +232,10 @@ class ChroniclePhotoStorageService {
         const tx = db.transaction(STORE_NAME, 'readwrite');
         const store = tx.objectStore(STORE_NAME);
         const req = store.delete(id);
-        req.onsuccess = () => resolve();
+        req.onsuccess = () => {
+          this.getAllPhotos().catch(() => {});
+          resolve();
+        };
         req.onerror = () => resolve();
       });
     } catch {}
@@ -273,12 +290,14 @@ class ChroniclePhotoStorageService {
     let badges: any[] = [];
     if (typeof window !== 'undefined') {
       try {
-        const rawRounds = localStorage.getItem('parkon_completed_rounds');
+        const rawRounds =
+          localStorage.getItem('parkon_completed_rounds_v1') ||
+          localStorage.getItem('parkon_completed_rounds');
         if (rawRounds) completedRounds = JSON.parse(rawRounds);
       } catch {}
       try {
-        const rawBadges = localStorage.getItem('parkon_course_badges');
-        if (rawBadges) badges = JSON.parse(rawBadges);
+        const rawBadges = localStorage.getItem('parkon_course_badges_v2');
+        if (rawBadges) badges = Object.values(JSON.parse(rawBadges));
       } catch {}
     }
 
@@ -328,39 +347,28 @@ class ChroniclePhotoStorageService {
           // 1. Restore photos
           const photosCount = await this.bulkAddPhotos(rawPhotos);
 
-          // 2. Restore completed rounds
+          // 2. Restore completed rounds (v1 표준 저장소 동기화 + 정식 경기 SSOT 기반 스탬프/투어 퍼즐 재구축)
           let roundsCount = 0;
           if (typeof window !== 'undefined' && rawRounds.length > 0) {
             try {
-              let existingRounds: any[] = [];
-              const rawExisting = localStorage.getItem('parkon_completed_rounds');
-              if (rawExisting) existingRounds = JSON.parse(rawExisting);
+              const { ParkOnStorage } = await import('./storage');
+              const existingRounds = ParkOnStorage.getCompletedRounds();
               const existingIds = new Set(existingRounds.map((r: any) => r.id));
-              const newRounds = rawRounds.filter((r: any) => !existingIds.has(r.id));
+              const newRounds = rawRounds.filter((r: any) => r && r.id && !existingIds.has(r.id));
               if (newRounds.length > 0) {
                 const mergedRounds = [...newRounds, ...existingRounds];
-                localStorage.setItem('parkon_completed_rounds', JSON.stringify(mergedRounds));
+                ParkOnStorage.saveCompletedRounds(mergedRounds);
                 roundsCount = newRounds.length;
+              } else {
+                ParkOnStorage.rollbackStatsAfterRoundDelete(existingRounds);
               }
             } catch (err) {
               console.warn('[ChroniclePhotoStorage] Failed to merge rounds:', err);
             }
-          }
-
-          // 3. Restore badges if present
-          if (typeof window !== 'undefined' && rawBadges.length > 0) {
+          } else if (typeof window !== 'undefined') {
             try {
-              let existingBadges: any[] = [];
-              const rawExistingB = localStorage.getItem('parkon_course_badges');
-              if (rawExistingB) existingBadges = JSON.parse(rawExistingB);
-              const bMap = new Map();
-              existingBadges.forEach((b: any) => bMap.set(b.courseId, b));
-              rawBadges.forEach((b: any) => {
-                if (!bMap.has(b.courseId) || (b.visitCount || 0) > (bMap.get(b.courseId)?.visitCount || 0)) {
-                  bMap.set(b.courseId, b);
-                }
-              });
-              localStorage.setItem('parkon_course_badges', JSON.stringify(Array.from(bMap.values())));
+              const { ParkOnStorage } = await import('./storage');
+              ParkOnStorage.rollbackStatsAfterRoundDelete(ParkOnStorage.getCompletedRounds());
             } catch {}
           }
 

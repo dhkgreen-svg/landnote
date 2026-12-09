@@ -1657,7 +1657,7 @@ ${shareUrl}`;
     }
   };
 
-  // 회장/총무 클럽 통합 관리실 오픈
+  // 회장/총무 클럽 통합 관리실 오픈 (오픈 즉시 클라우드 최신 명단·가입신청 동기화!)
   const handleOpenClubManagement = (club: ParkGolfClub, defaultTab: 'PENDING' | 'MEMBERS' | 'DUES' = 'MEMBERS') => {
     setManagingClub(club);
     setManagingClubTab(defaultTab);
@@ -1665,6 +1665,15 @@ ${shareUrl}`;
     setEditRecruitQuota(club.recruitQuota !== undefined ? club.recruitQuota : 5);
     setEditRecruitDate(club.recruitTargetDate || '');
     setEditRecruitNotes(club.recruitNotes || '');
+    ClubStorage.fetchClubsFromSupabase()
+      .then((list) => {
+        const latest = list.find((c) => c.id === club.id);
+        if (latest) {
+          refreshAllData();
+          setManagingClub((prev) => (prev && prev.id === club.id ? { ...latest } : prev));
+        }
+      })
+      .catch(() => {});
   };
 
   // 단원(회원) 모집 설정 저장
@@ -1683,9 +1692,10 @@ ${shareUrl}`;
     }
   };
 
-  // 카카오톡 클럽 가입 초청장 복사
+  // 카카오톡 클럽 가입 초청장 복사 (복사 즉시 클라우드에 최신 클럽 명부 업로드하여 타 기기 열람 100% 보장)
   const handleCopyClubInvite = async (e: React.MouseEvent, club: ParkGolfClub) => {
     e.stopPropagation();
+    ClubStorage.syncClubToSupabase(club).catch(() => {});
     const text = ClubStorage.generateClubInviteText(club);
     const success = await copyTextToClipboard(text);
 

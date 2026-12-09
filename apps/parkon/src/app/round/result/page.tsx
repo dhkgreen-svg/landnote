@@ -3,9 +3,11 @@
 import React, { useEffect, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Award, Share2, Copy, Check, Home, BookmarkCheck, ArrowRight, ShieldAlert, Sparkles, Trophy, Camera, CreditCard, Trash2 } from 'lucide-react';
+import { Award, Share2, Copy, Check, Home, BookmarkCheck, ArrowRight, ShieldAlert, Sparkles, Trophy, Camera, CreditCard, Trash2, Smartphone, X } from 'lucide-react';
 import { RoundSession, Course } from '@/types/parkon';
 import { ParkOnStorage } from '@/lib/storage';
+import { formatKoreanPhoneHyphen, getSavedUserPhone } from '@/lib/memberCodeUtils';
+import { useBackHandler } from '@/lib/backNavigation';
 import { CompanionStorage } from '@/lib/companionStorage';
 import { BusinessCardStorage } from '@/lib/businessCardStorage';
 import { BusinessCardModal } from '@/components/BusinessCardModal';
@@ -86,6 +88,54 @@ function ResultContent() {
   const [isFull18Completed, setIsFull18Completed] = useState<boolean>(false);
   const [showRestaurantModal, setShowRestaurantModal] = useState<boolean>(false);
   const [seniorLargeMode, setSeniorLargeMode] = useState<boolean>(false);
+
+  // 📱 동반자 휴대폰 번호로 성적표 클라우드 대리 귀속 모달 상태
+  const [companionTarget, setCompanionTarget] = useState<{ id: string; name: string } | null>(null);
+  const [companionPhoneInput, setCompanionPhoneInput] = useState<string>('');
+  const [companionSending, setCompanionSending] = useState<boolean>(false);
+  const [companionSendError, setCompanionSendError] = useState<string>('');
+  const [companionSentMap, setCompanionSentMap] = useState<Record<string, string>>({});
+
+  useBackHandler(Boolean(companionTarget), () => setCompanionTarget(null));
+
+  const handleAssignCompanionRound = async () => {
+    if (!session || !companionTarget) return;
+    const digits = companionPhoneInput.replace(/\D/g, '');
+    if (digits.length < 10 || digits.length > 11) {
+      setCompanionSendError('동반자 휴대폰 번호 10~11자리(010-XXXX-XXXX)를 입력해 주세요.');
+      return;
+    }
+    setCompanionSending(true);
+    setCompanionSendError('');
+    try {
+      const res = await fetch('/api/sync/member', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'assign_companion_round',
+          companionName: companionTarget.name,
+          companionPhone: formatKoreanPhoneHyphen(digits),
+          roundSession: session,
+        }),
+      });
+      const data = await res.json();
+      setCompanionSending(false);
+      if (!res.ok || !data.success) {
+        setCompanionSendError(data.message || '전달 중 오류가 발생했습니다.');
+        return;
+      }
+      const formatted = formatKoreanPhoneHyphen(digits);
+      setCompanionSentMap((prev) => ({ ...prev, [companionTarget.id]: formatted }));
+      setSaveSuccessToast(
+        `✅ '${companionTarget.name}' 님(${formatted}) 계정에 오늘 성적표가 귀속되었습니다! 본인 폰에서 번호만 치면 연대기에 바로 뜹니다.`
+      );
+      setTimeout(() => setSaveSuccessToast(null), 5000);
+      setCompanionTarget(null);
+    } catch {
+      setCompanionSending(false);
+      setCompanionSendError('네트워크 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.');
+    }
+  };
 
   const handleExchangeCards = () => {
     if (!session) return;
@@ -661,6 +711,31 @@ function ResultContent() {
         </button>
       </div>
 
+      {/* 미로그인 방문자: 라운드 종료 시 자연스러운 1초 클라우드 보관 유도 배너 */}
+      {!session.isVirtual && !kakaoUser?.id && !getSavedUserPhone() && (
+        <div className="bg-gradient-to-r from-emerald-800 to-teal-900 text-white p-3.5 rounded-2xl shadow-md border border-emerald-400/50 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs font-black text-amber-300">💾 오늘 친 성적을 평생 보관할까요?</p>
+            <p className="text-[11px] text-emerald-100 font-semibold leading-snug mt-0.5">
+              휴대폰 번호나 카톡으로 1초 연동하면 새 폰·PC에서도 기록이 영구 보존됩니다.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowKakaoModal(true)}
+            className="px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 font-black text-xs shrink-0 cursor-pointer shadow-xs transition active:scale-95"
+          >
+            1초 연동 ▶
+          </button>
+        </div>
+      )}
+
+      {saveSuccessToast && (
+        <div className="bg-emerald-100 border-2 border-emerald-400 text-emerald-950 text-xs font-black text-center py-2.5 px-3.5 rounded-2xl shadow-xs animate-fadeIn">
+          {saveSuccessToast}
+        </div>
+      )}
+
       {/* 2. Leaderboard Table (과업 3: 상시 열람 앵커) */}
       <div id="final-scorecard-section" className="scroll-mt-4" />
       <div className="bg-white rounded-2xl p-4 border border-stone-200 shadow-sm space-y-3">
@@ -750,27 +825,48 @@ function ResultContent() {
                     </div>
                   </div>
 
-                  {/* One-touch Claim Button */}
-                  <button
-                    onClick={() => handleClaimRecord(player.id)}
-                    className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition ${
-                      isSaved
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-white border border-stone-300 text-stone-700 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-500'
-                    }`}
-                    title={isEnglish ? 'Save to my phone' : isJapanese ? 'マイスマホに保存' : '내 폰에 소장하기'}
-                  >
-                    {isSaved ? (
-                      <>
-                        <BookmarkCheck className="w-3.5 h-3.5" />
-                        <span>{isEnglish ? 'Saved' : isJapanese ? '保存済み' : '소장됨'}</span>
-                      </>
-                    ) : (
-                      <>
-                        <span>{isEnglish ? 'Save to Chronicle 📌' : isJapanese ? 'マイスコア保存 📌' : '내 기록 저장 📌'}</span>
-                      </>
-                    )}
-                  </button>
+                  {/* 본인 기록 소장 / 동반자 번호로 성적 대리 귀속 버튼 */}
+                  {player.isSelf ? (
+                    <button
+                      type="button"
+                      onClick={() => handleClaimRecord(player.id)}
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition cursor-pointer ${
+                        isSaved
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-white border border-stone-300 text-stone-700 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-500'
+                      }`}
+                    >
+                      {isSaved ? (
+                        <>
+                          <BookmarkCheck className="w-3.5 h-3.5" />
+                          <span>{isEnglish ? 'Saved' : isJapanese ? '保存済み' : '소장됨'}</span>
+                        </>
+                      ) : (
+                        <span>{isEnglish ? 'Save 📌' : isJapanese ? 'マイスコア保存 📌' : '내 기록 저장 📌'}</span>
+                      )}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cleanCompName = String(player.name || '')
+                          .replace(/\(본인\)|\(게스트\)|\[게스트\]/g, '')
+                          .trim();
+                        setCompanionTarget({ id: player.id, name: cleanCompName });
+                        setCompanionPhoneInput(companionSentMap[player.id] || '');
+                        setCompanionSendError('');
+                      }}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black flex items-center gap-1 transition cursor-pointer shrink-0 ${
+                        companionSentMap[player.id]
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-emerald-50 border border-emerald-400 text-emerald-900 hover:bg-emerald-600 hover:text-white'
+                      }`}
+                      title="동반자 휴대폰 번호로 오늘 성적표를 보내두면 본인 로그인 시 자동 표시됩니다"
+                    >
+                      <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                      <span>{companionSentMap[player.id] ? '성적 전달됨 ✓' : '번호로 성적전달'}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -1255,6 +1351,73 @@ function ResultContent() {
         onClose={() => setShowBusinessCardModal(false)}
         initialTab="EXCHANGED"
       />
+
+      {/* 📱 동반자 휴대폰 번호로 성적표 대리 귀속 팝업 (LIFO 뒤로가기 완벽 지원) */}
+      {companionTarget && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
+          <div className="bg-white rounded-3xl w-full max-w-sm shadow-2xl border border-stone-200 overflow-hidden">
+            <div className="bg-emerald-700 text-white px-4 py-3 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setCompanionTarget(null)}
+                className="text-xs font-black text-emerald-100 hover:text-white cursor-pointer"
+              >
+                ← 이전
+              </button>
+              <h3 className="text-xs sm:text-sm font-black">
+                📱 {companionTarget.name} 님께 성적 보내주기
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCompanionTarget(null)}
+                className="text-white/80 hover:text-white p-1 cursor-pointer"
+                aria-label="닫기"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3 text-xs">
+              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 text-emerald-950 font-semibold leading-relaxed">
+                <strong>{companionTarget.name}</strong> 님의 휴대폰 번호만 입력해 두시면, 나중에 본인이 파키 앱에 로그인(또는 뒷자리 4자리 입력)하는 순간 <strong>오늘 친 성적표가 연대기에 자동 도착</strong>합니다!
+              </div>
+              <div className="space-y-1">
+                <label className="font-black text-stone-800 text-[11px] block">
+                  동반자 휴대폰 번호
+                </label>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  value={companionPhoneInput}
+                  onChange={(e) => {
+                    setCompanionPhoneInput(formatKoreanPhoneHyphen(e.target.value));
+                    setCompanionSendError('');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleAssignCompanionRound();
+                  }}
+                  placeholder="010-0000-0000"
+                  maxLength={13}
+                  className="w-full px-3.5 py-2.5 bg-stone-50 border-2 border-emerald-500 rounded-xl font-mono font-black text-base tracking-wider text-stone-900 outline-none focus:bg-white"
+                  autoFocus
+                />
+              </div>
+              {companionSendError && (
+                <div className="p-2 bg-rose-50 border border-rose-300 rounded-xl text-rose-700 font-bold text-center">
+                  {companionSendError}
+                </div>
+              )}
+              <button
+                type="button"
+                disabled={companionSending}
+                onClick={handleAssignCompanionRound}
+                className="w-full py-3 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-black text-sm rounded-xl shadow-md transition active:scale-95 cursor-pointer"
+              >
+                {companionSending ? '성적표 귀속 처리 중...' : `⛳ ${companionTarget.name} 님 번호로 성적 자동 귀속`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 카카오 1초 로그인 모달 */}
       <KakaoLoginModal

@@ -38,7 +38,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { RoundSession } from '@/types/parkon';
-import { ParkOnStorage } from '@/lib/storage';
+import { ParkOnStorage, isVerifiedOfficialRoundRecord } from '@/lib/storage';
 import { ClubStorage } from '@/lib/clubStorage';
 import { CompanionStorage, Companionship, CompanionLightningRound } from '@/lib/companionStorage';
 import { BusinessCardStorage } from '@/lib/businessCardStorage';
@@ -182,11 +182,15 @@ function ChronicleContent() {
     return ParkOnStorage.getCompletedRounds();
   }, [syncVersion]);
 
-  // 1-1. 실제 사용자가 완주한 공식 라운드만 반영 (가상 연습 라운드 제외)
+  // 1-1. 실제 사용자가 완주한 공식 라운드만 반영 (가상/참고·연습 라운드 제외, 타임라인 SSOT 100% 일치)
   const completedRounds = useMemo(() => {
-    return allCompletedRounds.filter(
-      (r) => !r.isVirtual && r.isOfficial !== false
-    );
+    const official = allCompletedRounds.filter((r) => isVerifiedOfficialRoundRecord(r));
+    if (typeof window !== 'undefined') {
+      import('@/lib/badgeStorage').then((m) => {
+        m.BadgeStorage.recalculateBadgesAfterDeletion(allCompletedRounds, ParkOnStorage.getAllCourses());
+      }).catch(() => {});
+    }
+    return official;
   }, [allCompletedRounds]);
   const totalRoundsCount = completedRounds.length;
   const totalHolesCount = completedRounds.reduce(
@@ -488,60 +492,36 @@ function ChronicleContent() {
         </button>
       </div>
 
-      {/* 👑 VIP 평생 고유번호 카드 & PC 연동 배너 (대표님 지침: 7자리 번호로 비밀번호 없이 연동) */}
+      {/* ☁️ 내 계정 & 기기 간 자동 연동 배너 (복잡한 고유번호 암기 불필요 · 휴대폰/카카오/Google 원터치 연동) */}
       <div className="bg-gradient-to-r from-amber-500 via-amber-400 to-emerald-500 rounded-3xl p-0.5 shadow-lg">
-        <div className="bg-emerald-950 rounded-[22px] p-3.5 sm:p-4 text-white space-y-2.5">
-          <div className="flex items-center justify-between">
+        <div className="bg-emerald-950 rounded-[22px] p-3.5 sm:p-4 text-white flex items-center justify-between gap-3">
+          <div className="min-w-0 space-y-0.5">
             <div className="flex items-center gap-1.5 font-black text-amber-300 text-xs sm:text-sm">
-              <span className="text-base">👑</span>
-              <span>{isEnglish ? 'My Lifetime Member ID (No Password)' : isJapanese ? '生涯固有会員番号 (パスワード不要)' : '나의 평생 고유회원번호 (비밀번호 불필요)'}</span>
-            </div>
-            <span className="text-[9.5px] bg-amber-400 text-emerald-950 font-black px-2 py-0.5 rounded-full shadow-xs">
-              {isEnglish ? 'Auto-Issued' : isJapanese ? '自動発行' : '자동 발급'}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between bg-emerald-900/80 rounded-2xl p-2.5 sm:p-3 border border-amber-300/40 shadow-inner">
-            <div className="flex items-center gap-2">
-              <KeyRound className="w-4 h-4 text-amber-300 shrink-0" />
-              <span className="text-lg sm:text-xl font-black text-amber-300 tracking-wider font-mono">
-                {memberCode || '미발급'}
+              <span className="text-base">☁️</span>
+              <span>
+                {isEnglish
+                  ? 'Cloud Account Auto-Sync'
+                  : isJapanese
+                  ? 'クラウド自動連動 (携帯・LINE・Google)'
+                  : '내 기록 클라우드 자동 보관 · 기기 연동'}
               </span>
             </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handleCopyMemberCode}
-                className={`py-1.5 px-3 rounded-xl text-xs font-black transition active:scale-95 cursor-pointer shadow-xs flex items-center gap-1 shrink-0 whitespace-nowrap ${
-                  codeCopied ? 'bg-emerald-500 text-white' : 'bg-amber-400 hover:bg-amber-300 text-stone-950'
-                }`}
-              >
-                {codeCopied ? <Check className="w-3.5 h-3.5 shrink-0" /> : <Copy className="w-3.5 h-3.5 shrink-0" />}
-                <span className="whitespace-nowrap">{isEnglish ? (codeCopied ? 'Copied!' : 'Copy ID') : isJapanese ? (codeCopied ? 'コピー完了!' : '番号コピー') : (codeCopied ? '복사됨!' : '번호 복사')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setLoginModalMode('login');
-                  setShowLoginModal(true);
-                }}
-                className="py-1.5 px-2.5 rounded-xl text-xs font-black bg-white/20 hover:bg-white/30 text-white border border-white/30 transition active:scale-95 cursor-pointer"
-                title={isEnglish ? 'Login / Switch ID' : isJapanese ? '他の端末/番号でログイン' : '다른 기기/번호로 로그인'}
-              >
-                <span>{isEnglish ? '🔑 Switch ID' : isJapanese ? '🔑 ログイン/切替' : '🔑 로그인/변경'}</span>
-              </button>
-            </div>
+            <p className="text-[11px] text-emerald-100 font-medium leading-snug">
+              {isJapanese
+                ? '他のスマホやPCでも携帯番号(下4桁)またはSNSログインで1秒復元！'
+                : '새 폰이나 PC에서도 휴대폰 뒷자리 4자리 · 카카오 · Google로 1초 만에 복원됩니다.'}
+            </p>
           </div>
-
-          <p className="text-[11px] text-emerald-100 font-medium leading-relaxed">
-            {isEnglish ? (
-              <>💡 <strong>On any PC or other phone</strong>, simply enter this <strong>7-digit ID</strong> to <strong>instantly restore all your chronicle and match records</strong> without a password!</>
-            ) : isJapanese ? (
-              <>💡 <strong>パソコンや他のスマホ</strong>でこの<strong>7桁の番号</strong>を入力するだけで、パスワードなしで<strong>すべての年代記と記録が1秒で復元</strong>されます！</>
-            ) : (
-              <>💡 <strong>PC(컴퓨터)나 다른 휴대폰</strong>에서 이 번호 <strong>7자리</strong>만 넣으시면, 비밀번호 없이 <strong>내 모든 연대기와 경기 기록이 1초 만에 그대로 복원</strong>됩니다!</>
-            )}
-          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setLoginModalMode('login');
+              setShowLoginModal(true);
+            }}
+            className="py-2 px-3 rounded-xl text-xs font-black bg-amber-400 hover:bg-amber-300 text-stone-950 transition active:scale-95 cursor-pointer shrink-0 whitespace-nowrap shadow-xs"
+          >
+            <span>{isEnglish ? 'Account' : isJapanese ? '連携管理' : '연동 관리'}</span>
+          </button>
         </div>
       </div>
 
@@ -940,17 +920,6 @@ function ChronicleContent() {
                         ? 'フィールドでGPS認証のスコアカードを完走すると、公式タイムラインに自動登録されます。'
                         : '실제 구장에서 GPS 인증과 함께 스코어카드를 완주하면 공인 타임라인에 등록됩니다.'}
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        ParkOnStorage.restoreHaepyeongRound();
-                        setSyncVersion((v) => v + 1);
-                      }}
-                      className="mt-3 px-4 py-2.5 bg-gradient-to-r from-emerald-700 to-teal-800 hover:from-emerald-800 hover:to-teal-900 text-white font-black text-xs rounded-xl shadow-md flex items-center justify-center gap-1.5 mx-auto transition active:scale-95 cursor-pointer"
-                    >
-                      <span>⛳</span>
-                      <span>오늘 해평파크골프장 공식 기록 1초 복원하기</span>
-                    </button>
                   </div>
                 );
               }

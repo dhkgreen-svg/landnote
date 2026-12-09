@@ -175,8 +175,16 @@ export function Header() {
 
   useEffect(() => {
     const handleOpen = () => setShowRoundSettingsModal(true);
+    const handlePromptRealName = () => {
+      setModalMode('profile');
+      setShowKakaoModal(true);
+    };
     window.addEventListener('parkon_open_round_settings', handleOpen);
-    return () => window.removeEventListener('parkon_open_round_settings', handleOpen);
+    window.addEventListener('parkon_prompt_realname_confirm', handlePromptRealName);
+    return () => {
+      window.removeEventListener('parkon_open_round_settings', handleOpen);
+      window.removeEventListener('parkon_prompt_realname_confirm', handlePromptRealName);
+    };
   }, []);
 
   return (

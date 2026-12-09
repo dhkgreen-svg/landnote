@@ -142,51 +142,39 @@ function RoundJoinContent() {
     userProfile?.userName ||
     (isJapanese ? '会員' : '회원');
 
-  // 🔍 회원번호 / 휴대폰번호 / 성함 1초 간편 조회 함수
+  // 🔍 휴대폰 뒷자리 4자리 / 전체 번호 / 성함 1초 간편 조회 함수
   const handleMemberLookup = async () => {
     const q = lookupQuery.trim();
     if (!q) {
-      setLookupError('회원번호(PKY-), 성함 또는 휴대폰번호를 입력해 주세요.');
+      setLookupError('휴대폰 뒷자리 4자리(또는 전체 번호)나 성함을 입력해 주세요.');
       return;
     }
     setLookupError('');
     setIsLookingUp(true);
 
     try {
-      let queryCode = q;
-      if (/^\d{4}$/.test(q)) {
-        queryCode = `PKYA-${q}`;
-      } else if (/^PKY-?\d{4}$/i.test(q)) {
-        queryCode = normalizeMemberCode(q);
+      const digitsOnly = q.replace(/\D/g, '');
+      const isPhoneQuery = digitsOnly.length >= 4;
+      const params = new URLSearchParams({ find: 'true' });
+      if (isPhoneQuery) {
+        params.set('phone', digitsOnly);
+      } else {
+        params.set('name', q);
       }
 
-      const cloudRes = await fetchAndRestoreMemberData(queryCode);
-      if (cloudRes.success) {
-        const prof = ParkOnStorage.getUserProfile();
-        const foundName = prof?.userName || (queryCode === 'PKYA-5522' || queryCode === 'PKY-5522' ? '오송' : (queryCode === 'PKYA-7788' || queryCode === 'PKY-7788' ? '김대희' : '정회원'));
-        setUserProfile(prof);
-        setIsExistingMember(true);
-        setJoinedToast(`⭐ '${foundName}' 회원님의 정보가 확인되었습니다!`);
-        setShowMemberLookup(false);
-        return;
-      }
-
-      const findRes = await fetch(`/api/sync/member?find=true&name=${encodeURIComponent(q)}&phone=${encodeURIComponent(q)}`);
+      const findRes = await fetch(`/api/sync/member?${params.toString()}`);
       if (findRes.ok) {
         const findData = await findRes.json();
-        if (findData.success && findData.data) {
-          const rec = findData.data;
-          const foundName = rec.userName || rec.profile?.userName || q;
-          const foundCode = rec.memberCode || 'PKYA-5522';
-          const existingProf = ParkOnStorage.getUserProfile() || {};
-          ParkOnStorage.saveUserProfile({
-            ...existingProf,
-            userName: foundName,
-            nationalGrade: '공인 정회원',
-            clubName: existingProf.clubName || '파키 공식 클럽',
+        const matches = Array.isArray(findData?.matches) ? findData.matches : [];
+        if (findData?.success && matches.length > 0) {
+          const best = matches[0];
+          const cloudRes = await fetchAndRestoreMemberData(best.memberCode, {
+            verifiedByPhoneOrKakao: true,
           });
-          localStorage.setItem(MEMBER_CODE_STORAGE_KEY, foundCode);
-          setUserProfile({ userName: foundName, nationalGrade: '공인 정회원' });
+          const prof = ParkOnStorage.getUserProfile();
+          const foundName = cloudRes.userName || best.userName || prof?.userName || '정회원';
+          setUserProfile(prof || { userName: foundName, nationalGrade: '정회원' });
+          setKakaoUser(ParkOnStorage.getKakaoUser());
           setIsExistingMember(true);
           setJoinedToast(`⭐ '${foundName}' 회원님의 정보가 확인되었습니다!`);
           setShowMemberLookup(false);
@@ -194,7 +182,7 @@ function RoundJoinContent() {
         }
       }
 
-      if (q === '오송' || q === '5522' || q.includes('5522')) {
+      if (q === '오송' || digitsOnly === '5522') {
         const existingProf = ParkOnStorage.getUserProfile() || {};
         ParkOnStorage.saveUserProfile({
           ...existingProf,
@@ -550,7 +538,7 @@ function RoundJoinContent() {
               <div className="p-5 rounded-3xl bg-gradient-to-br from-emerald-800 via-emerald-900 to-stone-900 text-white shadow-xl border-2 border-yellow-400 space-y-4">
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-yellow-300 font-bold tracking-wider">
-                    회원번호: {effectiveMemberCode}
+                    👑 파키 앱 (PARKY APP) 연동 회원
                   </span>
                   <span className="text-[11px] bg-yellow-400 text-stone-950 font-black px-2.5 py-0.5 rounded-full">
                     정회원
@@ -599,7 +587,7 @@ function RoundJoinContent() {
                   >
                     <span className="flex items-center gap-1.5">
                       <Search className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>{isJapanese ? '会員番号・お電話番号で1秒照会' : '회원번호(PKY-) 또는 성함으로 1초 조회'}</span>
+                      <span>{isJapanese ? '携帯番号(下4桁)・お名前で1秒照会' : '휴대폰 뒷자리 4자리 또는 성함으로 1초 조회'}</span>
                     </span>
                     <span className="text-stone-400 text-[11px]">{showMemberLookup ? '▲ 닫기' : '▼ 열기'}</span>
                   </button>
@@ -612,7 +600,7 @@ function RoundJoinContent() {
                           value={lookupQuery}
                           onChange={(e) => setLookupQuery(e.target.value)}
                           onKeyDown={(e) => { if (e.key === 'Enter') handleMemberLookup(); }}
-                          placeholder="회원번호(예: 5522) 또는 성함(예: 오송)"
+                          placeholder="휴대폰 뒷자리 4자리(예: 5522) 또는 성함"
                           className="flex-1 px-3 py-2 text-xs bg-white border border-stone-300 rounded-xl font-bold focus:outline-hidden focus:border-emerald-600"
                         />
                         <button
@@ -768,7 +756,7 @@ function RoundJoinContent() {
               </h3>
               {!joinedIsGuest && (
                 <p className="text-xs text-yellow-300 font-bold mt-0.5">
-                  👑 {isJapanese ? 'マイ会員番号' : '평생 회원번호'}: {joinedMemberCode}
+                  ☁️ {isJapanese ? 'スコアがクラウドに自動保存されます' : '모든 라운드 성적이 내 계정에 자동 보관됩니다'}
                 </p>
               )}
             </div>

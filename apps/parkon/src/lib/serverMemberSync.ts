@@ -26,7 +26,7 @@ export interface MemberSyncRecord {
   updatedAt: string;
 }
 
-export const MEMBER_SYNC_CACHE_FILE = path.join(os.tmpdir(), 'parkon_member_sync_cache.json');
+export const MEMBER_SYNC_CACHE_FILE = path.join(os.tmpdir(), 'parkon_member_sync_v2_cache.json');
 
 export const FAKE_TEST_ROUND_IDS = new Set([
   'round_rec_1',

@@ -5,13 +5,50 @@ import { supabase } from './supabase';
 import { ParkOnStorage, KakaoAuthUser } from './storage';
 import {
   fetchAndRestoreMemberData,
+  findMemberCodeByNameAndPhone,
   getOrGenerateMemberCode,
   getSavedMemberCode,
+  getSavedUserPhone,
   isPlaceholderName,
+  saveUserPhoneEverywhere,
   syncMemberDataToCloud,
 } from './memberCodeUtils';
 
 const SOCIAL_HYDRATED_KEY = 'parkon_social_hydrated_uid_v1';
+
+const NON_REALNAME_ALIAS_KEYWORDS = [
+  '산들바람',
+  '나이스',
+  '버디',
+  '이글',
+  '홀인원',
+  '파크',
+  '골프',
+  '골퍼',
+  '도사',
+  '왕언니',
+  '멋쟁이',
+  '공주',
+  '왕자',
+  '타이거',
+  '싱글',
+  '초보',
+  '회장',
+  '총무',
+];
+
+/**
+ * 카카오·구글 프로필명이 클럽 명부/시합 채점표에 쓸 수 있는 한글 실명(2~4자)인지 판별
+ * 별명('산들바람', 'tiger77' 등)이면 별명(aliasName)으로 분리 보관하고 실명을 보호합니다.
+ */
+export function isLikelyKoreanRealName(name?: string | null): boolean {
+  if (!name) return false;
+  const clean = name.trim();
+  if (isPlaceholderName(clean)) return false;
+  if (!/^[가-힣]{2,4}$/.test(clean)) return false;
+  if (NON_REALNAME_ALIAS_KEYWORDS.some((kw) => clean.includes(kw))) return false;
+  return true;
+}
 
 export async function signInParkOnWithGoogle(): Promise<{ ok: boolean; error?: string }> {
   try {
@@ -65,9 +102,8 @@ export async function getParkOnSocialUser(): Promise<User | null> {
 }
 
 /**
- * Permanently binds an existing/restored 8-digit member code & phone number
- * to the currently signed-in Supabase Google/Kakao account so all future logins
- * on any device automatically restore the matched account.
+ * 현재 기기의 내부 계정 식별키와 휴대폰 번호·실명을 Google/카카오 소셜 계정에 영구 매칭하여
+ * 어떤 기기에서 어떤 로그인 방법을 써도 100% 동일 계정으로 열리도록 보장합니다.
  */
 export async function bindMemberCodeToSocialAccount(
   memberCode: string,
@@ -88,7 +124,7 @@ export async function bindMemberCodeToSocialAccount(
     }
     if (options?.phoneNumber) {
       const digits = options.phoneNumber.replace(/\D/g, '');
-      if (digits.length >= 4 && digits !== '01012345678') {
+      if (digits.length >= 8 && digits !== '01012345678') {
         patch.phone_number = options.phoneNumber.trim();
       }
     }
@@ -105,8 +141,8 @@ export async function bindMemberCodeToSocialAccount(
 }
 
 /**
- * Hydrates ParkOn local profile & 8-digit member code from a Supabase Google/Kakao user,
- * and cross-device restores their cloud rounds/medals automatically if linked on another device.
+ * 카카오/Google 로그인 세션으로부터 기존 휴대폰/이메일 계정을 자동 탐색해 One-ID로 통합 복원하고,
+ * 카톡 별명('산들바람' 등)과 클럽·시합용 실명을 안전하게 분리 보존합니다.
  */
 export async function hydrateParkOnFromSupabaseUser(user: User): Promise<void> {
   if (typeof window === 'undefined' || !user) return;
@@ -117,13 +153,35 @@ export async function hydrateParkOnFromSupabaseUser(user: User): Promise<void> {
     meta.nickname || meta.full_name || meta.name || (user.email ? user.email.split('@')[0] : '') || ''
   ).trim();
   const avatarUrl = String(meta.avatar_url || meta.picture || '').trim();
-  const cloudMemberCode = String(meta.parkon_member_code || '').trim();
-  const cloudPhoneNumber = String(meta.phone_number || '').trim();
+  let cloudMemberCode = String(meta.parkon_member_code || '').trim();
+  const cloudPhoneNumber = String(meta.phone_number || meta.phone || user.phone || '').trim();
 
   const localMemberCode = getSavedMemberCode();
+  const localPhone = getSavedUserPhone();
 
-  // 1. If this Google/Kakao account already has a memberCode from another device (e.g. Phone -> PC)
-  //    and current device has no code (or different code), restore cloud data automatically!
+  // 0. [One-ID 자동 브릿지]: 소셜 계정에 아직 내부 코드가 바인딩되지 않았더라도,
+  //    휴대폰 번호 또는 이메일로 기존 가입된 계정이 클라우드에 있으면 중복 계정을 만들지 않고 즉시 연결!
+  if (!cloudMemberCode && alreadyHydratedUid !== user.id) {
+    const candidatePhone = cloudPhoneNumber || localPhone;
+    if (candidatePhone || user.email) {
+      try {
+        const lookup = await findMemberCodeByNameAndPhone(
+          undefined,
+          candidatePhone || undefined,
+          user.email || undefined
+        );
+        if (lookup.success && lookup.matches && lookup.matches.length === 1) {
+          cloudMemberCode = lookup.matches[0].memberCode;
+          await bindMemberCodeToSocialAccount(cloudMemberCode, {
+            userName: lookup.matches[0].userName,
+            phoneNumber: lookup.matches[0].phoneNumber || candidatePhone,
+          });
+        }
+      } catch {}
+    }
+  }
+
+  // 1. 이미 매칭된 클라우드 계정이 있으면 다른 기기(PC/새 폰)에서도 즉시 기록·클럽 무손실 복원
   if (cloudMemberCode && cloudMemberCode !== localMemberCode && alreadyHydratedUid !== user.id) {
     sessionStorage.setItem(SOCIAL_HYDRATED_KEY, user.id);
     const res = await fetchAndRestoreMemberData(cloudMemberCode, {
@@ -137,57 +195,82 @@ export async function hydrateParkOnFromSupabaseUser(user: User): Promise<void> {
     }
   }
 
-  // 2. Ensure local ParkOn profile & KakaoAuthUser reflect the authenticated social account
+  // 2. 실명(본명) vs 카톡/구글 별명 자동 분리 보호
   const existingProfile = ParkOnStorage.getUserProfile();
   const existingKakao = ParkOnStorage.getKakaoUser();
 
-  const hasValidLocalName = Boolean(
-    existingProfile?.userName && !isPlaceholderName(existingProfile.userName)
+  const existingRealCandidate = (existingProfile?.realName || existingProfile?.userName || '').trim();
+  const hasConfirmedLocalRealName = isLikelyKoreanRealName(existingRealCandidate);
+  const socialIsRealName = isLikelyKoreanRealName(socialName);
+
+  const preservedRealName = hasConfirmedLocalRealName
+    ? existingRealCandidate
+    : socialIsRealName
+    ? socialName
+    : '';
+
+  const preservedAliasName = !socialIsRealName && socialName && !isPlaceholderName(socialName)
+    ? socialName
+    : existingKakao?.aliasName || '';
+
+  const resolvedDisplayName =
+    preservedRealName ||
+    (existingProfile?.userName && !isPlaceholderName(existingProfile.userName) ? existingProfile.userName : '') ||
+    preservedAliasName ||
+    '파크골퍼';
+
+  const effectivePhone = localPhone || saveUserPhoneEverywhere(cloudPhoneNumber);
+  const nextNicknames = Array.from(
+    new Set(
+      [
+        preservedRealName,
+        preservedAliasName,
+        ...(Array.isArray(existingProfile?.nicknames) ? existingProfile.nicknames : []),
+      ].filter((x) => x && !isPlaceholderName(x))
+    )
   );
-  const resolvedName = hasValidLocalName
-    ? existingProfile.userName
-    : socialName || existingKakao?.realName || existingKakao?.nickname || '파크골퍼';
 
-  const existingPhoneDigits = String(existingProfile?.phoneNumber || '').replace(/\D/g, '');
-  const hasRealLocalPhone = Boolean(existingPhoneDigits.length >= 4 && existingPhoneDigits !== '01012345678');
+  ParkOnStorage.saveUserProfile({
+    ...existingProfile,
+    userName: resolvedDisplayName,
+    ...(preservedRealName ? { realName: preservedRealName } : {}),
+    ...(effectivePhone ? { phoneNumber: effectivePhone } : {}),
+    ...(user.email ? { email: user.email } : {}),
+    ...(nextNicknames.length > 0 ? { nicknames: nextNicknames } : {}),
+  });
 
-  if ((!hasValidLocalName && socialName) || (!hasRealLocalPhone && cloudPhoneNumber)) {
-    ParkOnStorage.saveUserProfile({
-      ...existingProfile,
-      userName: resolvedName,
-      realName: existingProfile?.realName && !isPlaceholderName(existingProfile.realName)
-        ? existingProfile.realName
-        : resolvedName,
-      ...(!hasRealLocalPhone && cloudPhoneNumber ? { phoneNumber: cloudPhoneNumber } : {}),
-    });
-    if (!hasRealLocalPhone && cloudPhoneNumber) {
-      localStorage.setItem('parkon_user_phone', cloudPhoneNumber);
-    }
+  const providerName = String(user.app_metadata?.provider || 'kakao');
+  const socialAuthUser: KakaoAuthUser = {
+    ...(existingKakao || {}),
+    id: existingKakao?.id || `sb_${user.id.slice(0, 12)}`,
+    nickname: resolvedDisplayName,
+    realName: preservedRealName || existingKakao?.realName || '',
+    aliasName: preservedAliasName,
+    preferredDisplay: preservedRealName ? (existingKakao?.preferredDisplay || 'REAL') : 'ALIAS',
+    clubAliases: existingKakao?.clubAliases || {},
+    profileImageUrl: avatarUrl || existingKakao?.profileImageUrl || '',
+    email: user.email || existingKakao?.email || '',
+    provider: providerName === 'google' ? ('google' as any) : 'kakao',
+    connectedAt: existingKakao?.connectedAt || new Date().toISOString(),
+  };
+  ParkOnStorage.setKakaoUser(socialAuthUser);
+
+  // 카톡 별명('산들바람' 등)만 있고 실명 또는 휴대폰 번호가 비어 있으면 1회 실명·번호 보완 안내 플래그 세팅
+  if (!preservedRealName || !effectivePhone) {
+    try {
+      if (sessionStorage.getItem('parkon_realname_prompted_once') !== '1') {
+        sessionStorage.setItem('parkon_realname_prompted_once', '1');
+        window.dispatchEvent(
+          new CustomEvent('parkon_prompt_realname_confirm', {
+            detail: { aliasName: preservedAliasName, missingPhone: !effectivePhone },
+          })
+        );
+      }
+    } catch {}
   }
 
-  if (!existingKakao || !existingKakao.id) {
-    const socialAuthUser: KakaoAuthUser = {
-      id: `sb_${user.id.slice(0, 12)}`,
-      nickname: resolvedName,
-      realName: resolvedName,
-      aliasName: existingKakao?.aliasName || '',
-      preferredDisplay: existingKakao?.preferredDisplay || 'REAL',
-      clubAliases: existingKakao?.clubAliases || {},
-      profileImageUrl: avatarUrl || existingKakao?.profileImageUrl || '',
-      email: user.email || existingKakao?.email || '',
-      connectedAt: new Date().toISOString(),
-    };
-    ParkOnStorage.setKakaoUser(socialAuthUser);
-  } else if (avatarUrl && !existingKakao.profileImageUrl) {
-    ParkOnStorage.setKakaoUser({
-      ...existingKakao,
-      profileImageUrl: avatarUrl,
-      email: user.email || existingKakao.email,
-    });
-  }
-
-  // 3. Ensure permanent 8-digit member code exists and bind it to the Google/Kakao cloud user
-  const ensuredCode = localMemberCode || getOrGenerateMemberCode();
+  // 3. 내부 계정 키 자동 동기화 및 소셜 계정 영구 바인딩
+  const ensuredCode = localMemberCode || getOrGenerateMemberCode(true);
   if (alreadyHydratedUid !== user.id) {
     sessionStorage.setItem(SOCIAL_HYDRATED_KEY, user.id);
     if (ensuredCode && ensuredCode !== cloudMemberCode) {
@@ -195,7 +278,8 @@ export async function hydrateParkOnFromSupabaseUser(user: User): Promise<void> {
         .updateUser({
           data: {
             parkon_member_code: ensuredCode,
-            nickname: resolvedName,
+            ...(preservedRealName ? { nickname: preservedRealName } : {}),
+            ...(effectivePhone ? { phone_number: effectivePhone } : {}),
           },
         })
         .catch(() => {});

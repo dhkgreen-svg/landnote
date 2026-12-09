@@ -4,7 +4,13 @@ import { useBackHandler } from '@/lib/backNavigation';
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Sparkles, ShieldCheck, Lock, Smartphone, ArrowRight } from 'lucide-react';
 import { ParkOnStorage, KakaoAuthUser } from '@/lib/storage';
-import { getOrGenerateMemberCode, syncMemberDataToCloud } from '@/lib/memberCodeUtils';
+import {
+  fetchAndRestoreMemberData,
+  findMemberCodeByNameAndPhone,
+  getOrGenerateMemberCode,
+  saveUserPhoneEverywhere,
+  syncMemberDataToCloud,
+} from '@/lib/memberCodeUtils';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 
 const formatPhoneWithHyphen = (val: string): string => {
@@ -57,11 +63,13 @@ export function WelcomeModal({ onOpenKakaoLogin, onOpenInstallGuide }: WelcomeMo
     const hasKakao = Boolean(ParkOnStorage.getKakaoUser());
     const isNewUserQuery = urlParams.get('mode') === 'new' || urlParams.get('join') === 'true' || urlParams.get('auth') === '1' || urlParams.get('welcome') === 'false';
 
+    // [Zero-Wall 진입]: 첫 접속 시 화면을 가로막는 강제 가입 팝업을 띄우지 않고 즉시 구장·날씨·점수판을 이용하게 허용!
+    // 명시적으로 ?welcome=true / ?reset=true 요청이 있거나 설치 이벤트 호출 시에만 팝업 표출
     let timer: NodeJS.Timeout | null = null;
-    if (!isNewUserQuery && (forceWelcome || shouldReset || (!isDismissed && !isWelcomed && !hasKakao))) {
+    if (!isNewUserQuery && (forceWelcome || shouldReset)) {
       timer = setTimeout(() => {
         setIsOpen(true);
-      }, 300);
+      }, 250);
     }
 
     const handleOpenEvent = () => setIsOpen(true);
@@ -100,44 +108,48 @@ export function WelcomeModal({ onOpenKakaoLogin, onOpenInstallGuide }: WelcomeMo
     const effectiveName = rawName;
     const isRealUserName = true;
 
-    // 1. 프로필 저장 및 8자리 고유번호 발급 + 즉시 로그인 이벤트 전파 (iOS/안드로이드 공통)
+    // 1. 기존 가입 번호인지 먼저 확인 후 복원 또는 신규 저장 (iOS/안드로이드 공통)
     try {
-      const profile = ParkOnStorage.getUserProfile() || {};
-      const nextNicknames = isRealUserName
-        ? Array.from(new Set([effectiveName, ...(Array.isArray(profile.nicknames) ? profile.nicknames : [])]))
-        : (profile.nicknames || []);
-      ParkOnStorage.saveUserProfile({
-        ...profile,
-        userName: effectiveName,
-        realName: effectiveName,
-        phoneNumber: formattedPhone,
-        activeNickname: effectiveName,
-        nicknames: nextNicknames,
-        nationalGrade: profile.nationalGrade && profile.nationalGrade !== '기록 준비중' ? profile.nationalGrade : '정회원',
-        clubName: profile.clubName || '',
-      });
+      const lookup = await findMemberCodeByNameAndPhone(undefined, cleanDigits);
+      if (lookup.success && lookup.matches && lookup.matches.length === 1) {
+        await fetchAndRestoreMemberData(lookup.matches[0].memberCode, { verifiedByPhoneOrKakao: true });
+      } else {
+        const profile = ParkOnStorage.getUserProfile() || {};
+        const nextNicknames = isRealUserName
+          ? Array.from(new Set([effectiveName, ...(Array.isArray(profile.nicknames) ? profile.nicknames : [])]))
+          : (profile.nicknames || []);
+        const savedFormatted = saveUserPhoneEverywhere(formattedPhone) || formattedPhone;
+        ParkOnStorage.saveUserProfile({
+          ...profile,
+          userName: effectiveName,
+          realName: effectiveName,
+          phoneNumber: savedFormatted,
+          activeNickname: effectiveName,
+          nicknames: nextNicknames,
+          nationalGrade: profile.nationalGrade && profile.nationalGrade !== '기록 준비중' ? profile.nationalGrade : '정회원',
+          clubName: profile.clubName || '',
+        });
 
-      const guestUser: KakaoAuthUser = {
-        id: 'user_' + (cleanDigits || Date.now()),
-        nickname: effectiveName,
-        realName: effectiveName,
-        aliasName: effectiveName,
-        preferredDisplay: 'REAL',
-        connectedAt: new Date().toISOString(),
-      };
-      ParkOnStorage.setKakaoUser(guestUser);
+        const guestUser: KakaoAuthUser = {
+          id: 'user_' + (cleanDigits || Date.now()),
+          nickname: effectiveName,
+          realName: effectiveName,
+          aliasName: effectiveName,
+          preferredDisplay: 'REAL',
+          connectedAt: new Date().toISOString(),
+        };
+        ParkOnStorage.setKakaoUser(guestUser);
 
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('parkon_welcomed', 'true');
-        localStorage.setItem('parkon_user_phone', formattedPhone);
-        localStorage.setItem('parkon_player_name', effectiveName);
-        localStorage.setItem('parkon_active_nickname', effectiveName);
-        localStorage.setItem('parkon_nicknames', JSON.stringify(nextNicknames));
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('parkon_welcomed', 'true');
+          localStorage.setItem('parkon_player_name', effectiveName);
+          localStorage.setItem('parkon_active_nickname', effectiveName);
+          localStorage.setItem('parkon_nicknames', JSON.stringify(nextNicknames));
+        }
+
+        getOrGenerateMemberCode(true);
+        syncMemberDataToCloud(true).catch(() => {});
       }
-
-      // 8자리 회원번호 즉석 발급 & 클라우드 백그라운드 동기화
-      getOrGenerateMemberCode(true);
-      syncMemberDataToCloud().catch(() => {});
 
       // 헤더 및 전역 로그인 상태 즉시 갱신 (iOS 분기 및 PWA 설치 프롬프트보다 먼저 실행!)
       window.dispatchEvent(new Event('storage'));
@@ -368,7 +380,7 @@ export function WelcomeModal({ onOpenKakaoLogin, onOpenInstallGuide }: WelcomeMo
                 }}
                 className="text-[11px] text-emerald-800 hover:text-emerald-950 font-black underline underline-offset-2 cursor-pointer transition flex items-center justify-center gap-1 mx-auto"
               >
-                <span>{isJapanese ? '📱 Google・LINE・番号で記録復元 ▶' : '🔑 구글 · 카카오 · 고유번호로 기존 기록 찾기 ▶'}</span>
+                <span>{isJapanese ? '📱 Google・LINE・携帯番号で記録復元 ▶' : '🔑 카카오 · Google · 휴대폰으로 기존 기록 찾기 ▶'}</span>
               </button>
             </div>
           </div>

@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { saveCompletedRoundForAllPlayers } from '@/lib/serverMemberSync';
+import {
+  getSharedRoomsMemoryMap,
+  upsertCloudRoomRecord,
+  fetchCloudRoomById,
+  fetchAllCloudRooms,
+} from '@/lib/cloudStoreAdapter';
+
+let roundRoomsTableMissing = false;
 
 interface RoomPlayer {
   id: string;
@@ -25,11 +33,7 @@ interface ParkOnRoom {
 
 // Fallback in-memory map across serverless invocations within the same Node process
 const getMemoryMap = (): Map<string, ParkOnRoom> => {
-  const g = globalThis as any;
-  if (!g.__parkonRooms) {
-    g.__parkonRooms = new Map<string, ParkOnRoom>();
-  }
-  return g.__parkonRooms;
+  return getSharedRoomsMemoryMap() as Map<string, ParkOnRoom>;
 };
 
 const isPlaceholder = (n?: string): boolean => {
@@ -94,45 +98,65 @@ async function getRoom(roomId: string): Promise<ParkOnRoom | null> {
     return memCandidate;
   }
 
-  // DB-First across serverless instances: always check Supabase round_rooms so another instance's
-  // stale memoryMap never hides newly entered hole scores!
+  // 1) Shared Cloud Room Store across Vercel serverless instances
   try {
-    for (const cid of candidateIds) {
-      const { data, error } = await supabase
-        .from('round_rooms')
-        .select('*')
-        .eq('room_id', cid)
-        .maybeSingle();
-
-      if (data && !error) {
-        const dbUpdatedAt = Number(data.updated_at || 0);
-        if (memCandidate && memCandidate.updatedAt > dbUpdatedAt) {
-          return memCandidate;
-        }
-        const parsed: ParkOnRoom = {
-          roomId: data.room_id,
-          leaderName: data.leader_name,
-          courseId: data.course_id,
-          courseName: data.course_name,
-          courseLetter: data.course_letter,
-          startHoleIndex: data.start_hole_index,
-          playerCount: data.player_count,
-          players: data.players || [],
-          status: data.status,
-          roundId: data.round_id,
-          roundSession: data.round_session,
-          updatedAt: dbUpdatedAt || Date.now(),
-        };
-        memoryMap.set(roomId, parsed);
-        memoryMap.set(cid, parsed);
-        if (parsed.roundId) {
-          memoryMap.set(parsed.roundId, parsed);
-        }
-        return parsed;
+    const cloudRoom = await fetchCloudRoomById(candidateIds);
+    if (cloudRoom && cloudRoom.roomId) {
+      const cloudTs = Number(cloudRoom.updatedAt || 0);
+      if (!memCandidate || cloudTs >= memCandidate.updatedAt) {
+        memoryMap.set(roomId, cloudRoom);
+        memoryMap.set(cloudRoom.roomId, cloudRoom);
+        if (cloudRoom.roundId) memoryMap.set(cloudRoom.roundId, cloudRoom);
+        return cloudRoom as ParkOnRoom;
       }
     }
-  } catch (e) {
-    // Graceful fallback to memory
+  } catch {}
+
+  // 2) Legacy round_rooms table fallback (skipped once confirmed absent)
+  if (!roundRoomsTableMissing) {
+    try {
+      for (const cid of candidateIds) {
+        const { data, error } = await supabase
+          .from('round_rooms')
+          .select('*')
+          .eq('room_id', cid)
+          .maybeSingle();
+
+        if (error && (error.code === 'PGRST205' || error.code === '42P01' || String(error.message || '').includes('Could not find'))) {
+          roundRoomsTableMissing = true;
+          break;
+        }
+
+        if (data && !error) {
+          const dbUpdatedAt = Number(data.updated_at || 0);
+          if (memCandidate && memCandidate.updatedAt > dbUpdatedAt) {
+            return memCandidate;
+          }
+          const parsed: ParkOnRoom = {
+            roomId: data.room_id,
+            leaderName: data.leader_name,
+            courseId: data.course_id,
+            courseName: data.course_name,
+            courseLetter: data.course_letter,
+            startHoleIndex: data.start_hole_index,
+            playerCount: data.player_count,
+            players: data.players || [],
+            status: data.status,
+            roundId: data.round_id,
+            roundSession: data.round_session,
+            updatedAt: dbUpdatedAt || Date.now(),
+          };
+          memoryMap.set(roomId, parsed);
+          memoryMap.set(cid, parsed);
+          if (parsed.roundId) {
+            memoryMap.set(parsed.roundId, parsed);
+          }
+          return parsed;
+        }
+      }
+    } catch {
+      // Graceful fallback
+    }
   }
 
   if (memCandidate) {
@@ -165,44 +189,20 @@ async function getRoom(roomId: string): Promise<ParkOnRoom | null> {
   return null;
 }
 
-// Fetch latest room from Supabase DB or fallback memory
 async function getLatestRoom(): Promise<ParkOnRoom | null> {
   const memoryMap = getMemoryMap();
 
   try {
-    const { data, error } = await supabase
-      .from('round_rooms')
-      .select('*')
-      .order('updated_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (data && !error) {
-      const parsed: ParkOnRoom = {
-        roomId: data.room_id,
-        leaderName: data.leader_name,
-        courseId: data.course_id,
-        courseName: data.course_name,
-        courseLetter: data.course_letter,
-        startHoleIndex: data.start_hole_index,
-        playerCount: data.player_count,
-        players: data.players || [],
-        status: data.status,
-        roundId: data.round_id,
-        roundSession: data.round_session,
-        updatedAt: Number(data.updated_at || Date.now()),
-      };
-      memoryMap.set(parsed.roomId, parsed);
-      if (parsed.roundId) {
-        memoryMap.set(parsed.roundId, parsed);
-      }
-      return parsed;
+    const cloudRooms = await fetchAllCloudRooms(20);
+    if (cloudRooms.length > 0) {
+      const sorted = [...cloudRooms].sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
+      const top = sorted[0] as ParkOnRoom;
+      memoryMap.set(top.roomId, top);
+      if (top.roundId) memoryMap.set(top.roundId, top);
+      return top;
     }
-  } catch (e) {
-    // Graceful fallback to memory
-  }
+  } catch {}
 
-  // Find latest from memory map
   let latest: ParkOnRoom | null = null;
   memoryMap.forEach((r) => {
     if (!latest || r.updatedAt > latest.updatedAt) {
@@ -213,7 +213,7 @@ async function getLatestRoom(): Promise<ParkOnRoom | null> {
   return latest;
 }
 
-// Save room to Supabase DB and fallback map
+// Save room to shared cloud store and fallback map
 async function saveRoom(room: ParkOnRoom, skipSupabase = false): Promise<void> {
   const memoryMap = getMemoryMap();
   memoryMap.set(room.roomId, room);
@@ -228,28 +228,7 @@ async function saveRoom(room: ParkOnRoom, skipSupabase = false): Promise<void> {
     return;
   }
 
-  try {
-    const payload = {
-      room_id: room.roomId,
-      leader_name: room.leaderName,
-      course_id: room.courseId,
-      course_name: room.courseName,
-      course_letter: room.courseLetter,
-      start_hole_index: room.startHoleIndex,
-      player_count: room.playerCount,
-      players: room.players,
-      status: room.status,
-      round_id: room.roundId || null,
-      round_session: room.roundSession || null,
-      updated_at: room.updatedAt || Date.now(),
-    };
-
-    await supabase
-      .from('round_rooms')
-      .upsert(payload, { onConflict: 'room_id' });
-  } catch (e) {
-    // Graceful fallback
-  }
+  await upsertCloudRoomRecord(room);
 }
 
 // GET /api/round/room?roomId=...

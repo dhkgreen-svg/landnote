@@ -38,6 +38,10 @@ import { DEFAULT_COURSES, generateStandardHoles } from './defaultCourses';
 import { getCachedMasterCourseSpecs } from './courseSpecClient';
 import { isDummyTemplateCourse, sanitizeLegacyDummyCourse, sanitizeLegacyCrowdSpecsMap, PRE_VERIFIED_REAL_COURSE_NAMES } from './courseSpecShared';
 import { JAPAN_DEFAULT_COURSES, loadJapanCoursesOnDemand } from './courseLocalization';
+import { isVerifiedOfficialRoundRecord } from './courseBlockTier';
+import { BadgeStorage } from './badgeStorage';
+
+export { isVerifiedOfficialRoundRecord };
 
 export const ALL_BASE_COURSES: Course[] = [...DEFAULT_COURSES];
 
@@ -849,29 +853,6 @@ export const ParkOnStorage = {
             return r;
           });
 
-          // 🛡️ [비상 자동 복원]: 혹시라도 이전 버전 퍼지로 인해 해평 라운드가 비워졌다면 current_round에서 자동 복원
-          if (!valid.some((r) => r.courseName?.includes('해평'))) {
-            try {
-              const cur = localStorage.getItem(STORAGE_KEYS.CURRENT_ROUND);
-              if (cur) {
-                const curRound = JSON.parse(cur);
-                if (curRound && (curRound.courseName?.includes('해평') || curRound.courseName?.includes('해병'))) {
-                  const restored: RoundSession = {
-                    ...curRound,
-                    id: curRound.id || `round_haepyeong_${Date.now()}`,
-                    courseName: '해평파크골프장',
-                    courseId: 'course-90c7e293-e544-45b5-a8ad-6b240b63504e',
-                    status: 'COMPLETED',
-                    isOfficial: true,
-                    isGpsVerified: true,
-                    isFieldVerified: true,
-                  };
-                  valid.unshift(restored);
-                  localStorage.setItem(STORAGE_KEYS.COMPLETED_ROUNDS, JSON.stringify(valid));
-                }
-              }
-            } catch {}
-          }
           const deduped = deduplicateCompletedRounds(valid);
           if (deduped.length !== parsed.length) {
             try {
@@ -909,9 +890,7 @@ export const ParkOnStorage = {
     if (typeof window === 'undefined') return 0;
     try {
       const rounds = this.getCompletedRounds();
-      const officialCount = (rounds || []).filter(
-        (r) => r && r.isOfficial !== false && !r.isVirtual
-      ).length;
+      const officialCount = (rounds || []).filter((r) => isVerifiedOfficialRoundRecord(r)).length;
       localStorage.setItem('completedRoundsCount', officialCount.toString());
       localStorage.setItem('parkon_user_completed_9holes', officialCount.toString());
       return officialCount;
@@ -1126,7 +1105,7 @@ export const ParkOnStorage = {
   rollbackStatsAfterRoundDelete(remainingRounds: RoundSession[]): void {
     if (typeof window === 'undefined') return;
     try {
-      const officialRounds = (remainingRounds || []).filter((r) => r && r.isOfficial !== false && !r.isVirtual);
+      const officialRounds = (remainingRounds || []).filter((r) => isVerifiedOfficialRoundRecord(r));
       const completedRoundsCount = officialRounds.length;
 
       // 1) 단일 공식 완주 DB 필드(`completedRoundsCount`) 및 9홀 완주 카운트 100% 일치 갱신
@@ -1137,31 +1116,8 @@ export const ParkOnStorage = {
         localStorage.setItem(`parkon_user_completed_9holes_${memberCode.trim()}`, completedRoundsCount.toString());
       }
 
-      // 2) [핵심]: 해당 구장의 '누적 완주 횟수(visitCount)' 차감 롤백 (-1회 정확히 차감 동기화)
-      try {
-        const rawBadges = localStorage.getItem('parkon_course_badges_v2');
-        if (rawBadges) {
-          const allBadges = JSON.parse(rawBadges);
-          Object.keys(allBadges).forEach((cId) => {
-            allBadges[cId] = {
-              ...allBadges[cId],
-              visitCount: completedRoundsCount,
-            };
-          });
-          localStorage.setItem('parkon_course_badges_v2', JSON.stringify(allBadges));
-        }
-      } catch {}
-
-      try {
-        const { BadgeStorage } = require('./badgeStorage');
-        if (BadgeStorage && typeof BadgeStorage.recalculateBadgesAfterDeletion === 'function') {
-          BadgeStorage.recalculateBadgesAfterDeletion(remainingRounds);
-        }
-      } catch (err) {
-        import('./badgeStorage').then((m) => {
-          m.BadgeStorage.recalculateBadgesAfterDeletion(remainingRounds);
-        }).catch(() => {});
-      }
+      // 2) [핵심 단일 진실 공급원]: 정식 경기 목록 기준으로 구장 스탬프 및 전국 17개 시도 투어 퍼즐 100% 재구축 (유령 명패 0%)
+      BadgeStorage.recalculateBadgesAfterDeletion(remainingRounds, this.getAllCourses());
 
       // 3) Supabase 원격 티어 통계 동기화 (차감된 완주수로 동기화)
       const activeCode = memberCode?.trim();
@@ -1192,8 +1148,11 @@ export const ParkOnStorage = {
       });
       localStorage.setItem(STORAGE_KEYS.DELETED_ROUND_IDS, JSON.stringify(Array.from(deletedSet)));
       localStorage.setItem(STORAGE_KEYS.COMPLETED_ROUNDS, JSON.stringify([]));
+      localStorage.setItem('parkon_completed_rounds', JSON.stringify([]));
       localStorage.removeItem('parkon_safety_stash_rounds_v1');
+      this.rollbackStatsAfterRoundDelete([]);
       window.dispatchEvent(new Event('parkon_member_synced'));
+      window.dispatchEvent(new Event('parkon_badge_updated'));
       window.dispatchEvent(new Event('storage'));
     } catch (e) {
       console.error('Failed to clear completed rounds:', e);

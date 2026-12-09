@@ -5,6 +5,8 @@ import React, { useState, useEffect } from 'react';
 import { X, Check, Users, Phone, MapPin, Sparkles, Send, Shield, Info, Calendar } from 'lucide-react';
 import { ParkGolfClub } from '@/types/club';
 import { ClubStorage } from '@/lib/clubStorage';
+import { ParkOnStorage } from '@/lib/storage';
+import { formatKoreanPhoneHyphen, getSavedUserPhone, isPlaceholderName } from '@/lib/memberCodeUtils';
 
 interface ClubJoinModalProps {
   isOpen: boolean;
@@ -43,15 +45,22 @@ export function ClubJoinModal({
   const [applicantExperience, setApplicantExperience] = useState('INTERMEDIATE');
   const [message, setMessage] = useState('');
 
-  // Prefill user name if available in localStorage
+  // Prefill user name & phone if available
   useEffect(() => {
     if (isOpen && typeof window !== 'undefined') {
-      const storedName =
+      const prof = ParkOnStorage.getUserProfile();
+      const candName =
+        prof?.realName ||
+        prof?.userName ||
+        ParkOnStorage.getUserDisplayName() ||
         localStorage.getItem('parkon_user_name') ||
-        localStorage.getItem('parkon_last_registered_member_name') ||
         '';
-      if (storedName) {
-        setApplicantName(storedName);
+      if (candName && !isPlaceholderName(candName)) {
+        setApplicantName(candName);
+      }
+      const savedPh = getSavedUserPhone();
+      if (savedPh) {
+        setApplicantPhone(savedPh);
       }
       setMessage('클럽 회원 가입을 신청합니다. 정기 월례회 및 친선 라운드에 성실히 참여하겠습니다!');
     }
@@ -227,8 +236,9 @@ export function ClubJoinModal({
                   type="text"
                   required
                   value={applicantPhone}
-                  onChange={(e) => setApplicantPhone(e.target.value)}
-                  placeholder="예: 010-1234-5678"
+                  onChange={(e) => setApplicantPhone(formatKoreanPhoneHyphen(e.target.value))}
+                  placeholder="010-0000-0000"
+                  maxLength={13}
                   className="w-full bg-stone-50 border border-stone-300 rounded-xl px-3 py-2 text-xs font-bold text-stone-900 outline-none focus:border-emerald-600 focus:bg-white"
                 />
               </div>

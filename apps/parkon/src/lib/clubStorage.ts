@@ -44,9 +44,32 @@ const STORAGE_KEYS = {
 };
 
 // 📱↔💻 스마트폰 ↔ PC 클럽/대회 변경 사항 즉시 클라우드 자동 업로드 헬퍼
+function pushClubListToSharedApi(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.CLUBS);
+    if (!raw) return;
+    const clubs: ParkGolfClub[] = JSON.parse(raw);
+    if (!Array.isArray(clubs)) return;
+    const myIds: string[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.MY_CLUB_IDS) || '[]');
+    const mySet = new Set(Array.isArray(myIds) ? myIds : []);
+    clubs
+      .filter((c) => c && c.id && c.id !== 'club-default-1' && (mySet.has(c.id) || c.isParkOnClub))
+      .slice(0, 8)
+      .forEach((club) => {
+        fetch('/api/club/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'upsert_club', club }),
+        }).catch(() => {});
+      });
+  } catch {}
+}
+
 function triggerCloudClubSync(): void {
   if (typeof window === 'undefined') return;
   setTimeout(() => {
+    pushClubListToSharedApi();
     import('./memberCodeUtils')
       .then((m) => {
         if (m && typeof m.syncMemberDataToCloud === 'function') {
@@ -3047,6 +3070,22 @@ ${link}`;
       localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(list));
       this.syncClubToSupabase(club);
       if (typeof window !== 'undefined') {
+        fetch('/api/club/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'request_join',
+            clubId,
+            applicant: {
+              name: cleanName,
+              phone: applicant.phone || '',
+              memberCode: cleanCode,
+              diamondTier: tier.code,
+              totalCompleted9Holes: completed,
+              message: applicant.message || '클럽 회원 가입을 신청합니다.',
+            },
+          }),
+        }).catch(() => {});
         window.dispatchEvent(new CustomEvent('parkon_clubs_updated', { detail: club }));
       }
       return true;
@@ -3135,6 +3174,12 @@ ${link}`;
     if (!club || !club.pendingMembers) return false;
 
     club.pendingMembers = club.pendingMembers.filter((p) => p.id !== pendingId);
+    const prevRejected: string[] = Array.isArray((club as any).rejectedPendingIds)
+      ? (club as any).rejectedPendingIds
+      : [];
+    if (!prevRejected.includes(pendingId)) {
+      (club as any).rejectedPendingIds = [...prevRejected, pendingId];
+    }
 
     try {
       localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(list));
@@ -3145,9 +3190,16 @@ ${link}`;
     }
   },
 
-  // 3-1. ☁️ Supabase 및 클라우드 서버 원격 동기화 (오프라인 Fail-Safe 2-Way 연동)
+  // 3-1. ☁️ 클라우드 공유 원장(/api/club/sync) 및 Supabase 원격 동기화 (오프라인 Fail-Safe 2-Way 연동)
   async syncClubToSupabase(club: ParkGolfClub): Promise<boolean> {
     if (!club || !club.id) return false;
+    if (typeof window !== 'undefined' && club.id !== 'club-default-1') {
+      fetch('/api/club/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'upsert_club', club }),
+      }).catch(() => {});
+    }
     triggerCloudClubSync();
     try {
       // 1. clubs 마스터 테이블 Upsert
@@ -3216,70 +3268,120 @@ ${link}`;
     }
   },
 
-  // 3-2. ☁️ Supabase 원격 클럽 목록 불러오기 (캐시 병합)
+  // 3-2. ☁️ 클라우드 공유 클럽 원장(/api/club/sync)에서 최신 명단·가입신청 실시간 병합
   async fetchClubsFromSupabase(): Promise<ParkGolfClub[]> {
     try {
-      const { data: remoteClubs, error } = await supabase
-        .from('clubs')
-        .select('*')
-        .order('created_at', { ascending: false });
-
-      if (error || !remoteClubs || remoteClubs.length === 0) {
-        return this.getAllClubs();
-      }
-
       const deletedIds = new Set<string>(
-        JSON.parse(localStorage.getItem(STORAGE_KEYS.DELETED_CLUB_IDS) || '[]')
+        typeof window !== 'undefined'
+          ? JSON.parse(localStorage.getItem(STORAGE_KEYS.DELETED_CLUB_IDS) || '[]')
+          : []
       );
       const localList = this.getAllClubs();
       const merged = [...localList];
+      let hasChanges = false;
 
-      for (const rc of remoteClubs) {
-        if (!rc?.id || deletedIds.has(rc.id)) continue;
-        const existIdx = merged.findIndex((c) => c.id === rc.id);
-        // 동일 클럽명+홈구장이 이미 다른 ID로 존재하면 중복 추가 방지
-        if (existIdx === -1) {
-          const normRemoteName = String(rc.name || '').replace(/\s+/g, '').trim();
-          const hasDupName = merged.some(
-            (c) => String(c.name || '').replace(/\s+/g, '').trim() === normRemoteName
-          );
-          if (hasDupName) continue;
-        }
-        const mappedClub: ParkGolfClub = {
-          id: rc.id,
-          name: rc.name,
-          region: rc.region,
-          homeCourseId: rc.home_course_id,
-          homeCourseName: rc.home_course_name,
-          description: rc.description || '',
-          presidentName: rc.president_name || '',
-          managerName: rc.manager_name || '',
-          contactPhone: rc.contact_phone || '',
-          memberCount: rc.member_count || 1,
-          members: existIdx !== -1 ? merged[existIdx].members : [],
-          isPublic: rc.is_public !== false,
-          isParkOnClub: rc.is_parkon_club,
-          recruitStatus: rc.recruit_status || 'ALWAYS',
-          recruitQuota: rc.recruit_quota || 50,
-          annualDuesAmount: rc.annual_dues_amount || 50000,
-          badgeColor: rc.badge_color || 'emerald',
-          createdAt: rc.created_at || new Date().toISOString(),
-        };
+      if (typeof window !== 'undefined') {
+        const res = await fetch('/api/club/sync', { cache: 'no-store' });
+        if (res.ok) {
+          const json = await res.json();
+          const cloudClubs: ParkGolfClub[] = Array.isArray(json?.clubs) ? json.clubs : [];
+          for (const rc of cloudClubs) {
+            if (!rc?.id || rc.id === 'club-default-1' || deletedIds.has(rc.id)) continue;
+            const existIdx = merged.findIndex((c) => c.id === rc.id);
+            if (existIdx === -1) {
+              const normRemoteName = String(rc.name || '').replace(/\s+/g, '').trim();
+              const hasDupName = merged.some(
+                (c) => String(c.name || '').replace(/\s+/g, '').trim() === normRemoteName
+              );
+              if (hasDupName) continue;
+              merged.push(normalizeClubRosterAndRoles(rc).club);
+              hasChanges = true;
+            } else {
+              const cur = merged[existIdx];
+              const cleanBase = (s?: string) => String(s || '').replace(/\(본인\)|\(게스트\)|\[게스트\]/g, '').trim();
+              const removedSet = new Set(
+                [...(cur.removedMemberNames || []), ...(rc.removedMemberNames || [])]
+                  .map(cleanBase)
+                  .filter(Boolean)
+              );
+              const rejectedSet = new Set<string>([
+                ...(Array.isArray((cur as any).rejectedPendingIds) ? (cur as any).rejectedPendingIds : []),
+                ...(Array.isArray((rc as any).rejectedPendingIds) ? (rc as any).rejectedPendingIds : []),
+              ]);
 
-        if (existIdx === -1) {
-          merged.push(mappedClub);
-        } else {
-          merged[existIdx] = {
-            ...merged[existIdx],
-            ...mappedClub,
-            members: merged[existIdx].members,
-          };
+              // 명단 병합: 타 기기에서 회원이 직접 터치해 채운 전화번호·정회원 확정 상태(CONFIRMED)를 로컬 명부에 즉시 반영!
+              const memberMap = new Map<string, ClubMember>();
+              (cur.members || []).forEach((m) => {
+                const cn = cleanBase(m.name);
+                if (cn && !removedSet.has(cn)) memberMap.set(cn, { ...m });
+              });
+              (rc.members || []).forEach((rm) => {
+                const cn = cleanBase(rm.name);
+                if (!cn || removedSet.has(cn)) return;
+                const prev = memberMap.get(cn);
+                if (!prev) {
+                  memberMap.set(cn, { ...rm });
+                  hasChanges = true;
+                  return;
+                }
+                const prevDigits = String(prev.phone || '').replace(/\D/g, '');
+                const rmDigits = String(rm.phone || '').replace(/\D/g, '');
+                const bestPhone = rmDigits.length >= 10 && prevDigits.length < 10 ? rm.phone : prev.phone || rm.phone;
+                const bestConfirmed =
+                  prev.rosterStatus === 'CONFIRMED' || rm.rosterStatus === 'CONFIRMED' || String(bestPhone || '').replace(/\D/g, '').length >= 10;
+                const bestOffline =
+                  prev.isOfflineMember === false || rm.isOfflineMember === false ? false : prev.isOfflineMember;
+                const bestCode = prev.memberCode || rm.memberCode;
+                if (
+                  bestPhone !== prev.phone ||
+                  (bestConfirmed && prev.rosterStatus !== 'CONFIRMED') ||
+                  bestOffline !== prev.isOfflineMember
+                ) {
+                  hasChanges = true;
+                }
+                memberMap.set(cn, {
+                  ...prev,
+                  phone: bestPhone,
+                  ...(bestCode ? { memberCode: bestCode } : {}),
+                  isOfflineMember: bestOffline,
+                  rosterStatus: bestConfirmed ? 'CONFIRMED' : prev.rosterStatus,
+                });
+              });
+
+              const activeNames = new Set(Array.from(memberMap.keys()));
+              const pendingMap = new Map<string, any>();
+              [...(cur.pendingMembers || []), ...(rc.pendingMembers || [])].forEach((p: any) => {
+                if (!p?.name) return;
+                const cn = cleanBase(p.name);
+                if (!cn || activeNames.has(cn)) return;
+                if (p.id && rejectedSet.has(p.id)) return;
+                const pk = cn + '_' + String(p.phone || '').replace(/\D/g, '').slice(-4);
+                if (!pendingMap.has(pk)) {
+                  if (!(cur.pendingMembers || []).some((lp) => cleanBase(lp.name) === cn)) {
+                    hasChanges = true;
+                  }
+                  pendingMap.set(pk, p);
+                }
+              });
+
+              const nextClub = normalizeClubRosterAndRoles({
+                ...cur,
+                members: Array.from(memberMap.values()),
+                pendingMembers: Array.from(pendingMap.values()),
+                ...(rejectedSet.size > 0 ? { rejectedPendingIds: Array.from(rejectedSet) } as any : {}),
+              }).club;
+              merged[existIdx] = nextClub;
+            }
+          }
         }
       }
 
-      try {
-        localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(merged));
-      } catch {}
+      if (hasChanges && typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(merged));
+          window.dispatchEvent(new CustomEvent('parkon_clubs_updated'));
+        } catch {}
+      }
 
       return merged;
     } catch {
@@ -3294,14 +3396,13 @@ ${link}`;
         ? `${window.location.origin}/club/join?clubId=${club.id}`
         : `https://www.parkgolfallinone.com/club/join?clubId=${club.id}`;
 
-    return `[파키 앱 (PARKY APP) 공식 클럽 가입 초청장 ⛳]
-"${club.name}"에서 ${club.managerName || '총무'}님이 귀하를 정회원으로 초대합니다!
+    return `[파키 앱 (PARKY APP) 공식 클럽 초청장 ⛳]
+"${club.name}"에서 정회원 여러분을 초대합니다!
 
 📍 홈 구장: ${club.homeCourseName} (${club.region})
 👥 회원 수: ${club.memberCount}명 활동 중
-💬 클럽 소개: ${club.description}
 
-👇 아래 링크를 터치하여 파키 앱 (PARKY APP)에서 1초 만에 가입 신청하세요!
+👇 아래 링크를 누르고 명단에서 [내 이름]만 터치하면 3초 만에 정회원 연동 완료! (신규 가입 신청도 가능)
 ${shareUrl}`;
   },
 

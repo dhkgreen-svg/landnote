@@ -1,6 +1,6 @@
 'use client';
 
-import { getOfficialCompletedRoundsCount } from './courseBlockTier';
+import { getOfficialCompletedRoundsCount, isVerifiedOfficialRoundRecord } from './courseBlockTier';
 
 export type BadgeTier = 'ROOKIE' | 'REGULAR' | 'MASTER' | 'HONORARY_MASTER' | 'GUARDIAN';
 
@@ -303,16 +303,12 @@ export const BadgeStorage = {
     }
   },
 
-  // 2. 특정 구장 뱃지 가져오기 (단일 진실 공급원 `completedRoundsCount`와 100% 일치 동기화)
+  // 2. 특정 구장 뱃지 가져오기 (해당 구장의 실제 정식 완주 횟수 기준)
   getBadge(courseId: string): CourseBadgeRecord | null {
     const all = this.getAllBadges();
     const badge = all[courseId] || null;
-    const syncedCount = getOfficialCompletedRoundsCount();
-    if (badge) {
-      return {
-        ...badge,
-        visitCount: syncedCount,
-      };
+    if (badge && badge.visitCount > 0) {
+      return badge;
     }
     return null;
   },
@@ -400,56 +396,116 @@ export const BadgeStorage = {
   },
 
   // 4. 9홀 모듈형 정상 완주 기록 & 뱃지 갱신 + 17개 시도 퍼즐 조각 자동 해금
-  // 5. [긴급 데이터 무결성]: 경기 삭제 시 해당 구장 누적 완주 횟수(visitCount) 및 뱃지 티어 자동 롤백 (-1회 차감 동기화)
-  recalculateBadgesAfterDeletion(remainingRounds: any[]): void {
+  // 5. [단일 진실 공급원 100% 재구축]: 정식 경기 타임라인 기준으로 구장 스탬프·전국 17개 시도 투어 퍼즐을 1:1 재계산 (유령 찌꺼기 0%)
+  recalculateBadgesAfterDeletion(
+    remainingRounds: any[],
+    allCourses?: Array<{ id?: string; name?: string; region?: string; regionKo?: string; address?: string; country?: string }>,
+    chroniclePhotos?: Array<{ sessionId?: string }>
+  ): void {
     if (typeof window === 'undefined') return;
     try {
-      const officialRounds = (remainingRounds || []).filter((r) => r && r.isOfficial !== false && !r.isVirtual);
+      const deletedRaw = localStorage.getItem('parkon_deleted_round_ids_v1');
+      const deletedSet = new Set<string>(deletedRaw ? JSON.parse(deletedRaw) : []);
+      const officialRounds = (remainingRounds || []).filter(
+        (r) => r && r.id && !deletedSet.has(r.id) && isVerifiedOfficialRoundRecord(r, chroniclePhotos)
+      );
       const syncedTotalCount = officialRounds.length;
-      const allBadges = this.getAllBadges();
 
-      Object.keys(allBadges).forEach((courseId) => {
-        const courseRounds = officialRounds.filter(
-          (r) => r.courseId === courseId || r.courseName === allBadges[courseId].courseName
-        );
-        let lastDateStr = '';
-        let lastCompletedAt = '';
-        let lastCompletedHoles = 0;
-        let lastCompletedBlocks = 0;
+      const rebuiltBadges: Record<string, CourseBadgeRecord> = {};
+      const rebuiltTour: Record<string, ProvinceTourRecord> = {};
 
-        courseRounds.forEach((r) => {
-          const hCount = r.confirmedHoles?.length || r.totalHoles || 0;
-          if (hCount >= 9) {
-            const blocks = Math.max(1, Math.round(hCount / 9));
-            if (r.completedAt) {
-              const d = new Date(r.completedAt);
-              const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-              if (!lastDateStr || dateStr > lastDateStr) {
-                lastDateStr = dateStr;
-                lastCompletedAt = `${dateStr} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-                lastCompletedHoles = hCount;
-                lastCompletedBlocks = blocks;
-              }
-            }
+      officialRounds.forEach((r) => {
+        const cName = String(r.courseName || '파크골프장').trim();
+        const cId = String(r.courseId || cName).trim();
+        const hCount = Number(r.confirmedHoles?.length || r.totalHoles || 9);
+        const blocks = hCount >= 9 ? Math.max(1, Math.round(hCount / 9)) : 1;
+
+        let dateStr = '';
+        let timeStr = '';
+        const rawTime = r.completedAt || r.startedAt;
+        if (rawTime) {
+          const d = new Date(rawTime);
+          if (!isNaN(d.getTime())) {
+            dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+            timeStr = `${dateStr} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
           }
-        });
+        }
 
-        const visitCount = syncedTotalCount;
-        const tierInfo = getBadgeTierInfo(visitCount);
-        allBadges[courseId] = {
-          ...allBadges[courseId],
-          visitCount,
+        // 1) 구장별 실제 정식 경기 완주 명패 집계
+        const prevBadge = rebuiltBadges[cId];
+        const nextVisitCount = (prevBadge?.visitCount || 0) + 1;
+        const tierInfo = getBadgeTierInfo(nextVisitCount);
+        const isNewer = !prevBadge?.lastDateStr || (dateStr && dateStr >= prevBadge.lastDateStr);
+
+        rebuiltBadges[cId] = {
+          courseId: cId,
+          courseName: cName,
+          visitCount: nextVisitCount,
+          todayRoundCount: prevBadge && prevBadge.lastDateStr === dateStr ? (prevBadge.todayRoundCount || 1) + 1 : 1,
+          lastDateStr: isNewer ? (dateStr || prevBadge?.lastDateStr || '') : (prevBadge?.lastDateStr || ''),
+          lastCompletedAt: isNewer ? (timeStr || prevBadge?.lastCompletedAt || '') : (prevBadge?.lastCompletedAt || ''),
           tier: tierInfo.tier,
           tierTitle: tierInfo.title,
           hasInstantSpecAccess: tierInfo.canBypassTwoStrike,
-          lastDateStr,
-          lastCompletedAt,
-          lastCompletedHoles,
-          lastCompletedBlocks,
+          lastCompletedHoles: isNewer ? hCount : prevBadge?.lastCompletedHoles,
+          lastCompletedBlocks: isNewer ? blocks : prevBadge?.lastCompletedBlocks,
         };
+
+        // 2) 전국 17개 시도 투어 퍼즐 재계산 (국내 9홀 이상 정식 완주만 해금)
+        const courseObj = allCourses?.find((c) => c.id === cId || c.name === cName);
+        const isOverseas = Boolean(
+          courseObj?.country === 'JP' ||
+          cId.startsWith('jp-') ||
+          cName.includes('일본') ||
+          cName.includes('홋카이도') ||
+          cName.includes('마쿠베츠') ||
+          cName.includes('つつじが丘')
+        );
+
+        if (!isOverseas && hCount >= 9) {
+          const regionHint = courseObj?.regionKo || courseObj?.region || courseObj?.address || r.region || '';
+          const provinceId = resolveProvince(regionHint, cName);
+          const existingTour = rebuiltTour[provinceId] || {
+            provinceId,
+            isUnlocked: true,
+            unlockedAt: timeStr || dateStr,
+            coursesVisited: [],
+            totalRounds: 0,
+            trophyTier: 'BRONZE' as const,
+          };
+
+          const visitedIdx = existingTour.coursesVisited.findIndex(
+            (cv) => cv.courseId === cId || cv.courseName === cName
+          );
+          if (visitedIdx >= 0) {
+            existingTour.coursesVisited[visitedIdx].roundCount += blocks;
+            if (timeStr && timeStr > (existingTour.coursesVisited[visitedIdx].lastVisitedAt || '')) {
+              existingTour.coursesVisited[visitedIdx].lastVisitedAt = timeStr;
+            }
+          } else {
+            existingTour.coursesVisited.push({
+              courseId: cId,
+              courseName: cName,
+              roundCount: blocks,
+              lastVisitedAt: timeStr || dateStr,
+            });
+          }
+
+          existingTour.totalRounds += blocks;
+          const uniqueVisited = existingTour.coursesVisited.length;
+          existingTour.trophyTier = uniqueVisited >= 5 ? 'GOLD' : uniqueVisited >= 3 ? 'SILVER' : 'BRONZE';
+          rebuiltTour[provinceId] = existingTour;
+        }
       });
 
-      localStorage.setItem(STORAGE_KEYS.COURSE_BADGES, JSON.stringify(allBadges));
+      // 정식 경기가 0건이면 유령 구장 스탬프·레거시 키·전국 투어 퍼즐 모두 100% 빈 객체로 초기화
+      localStorage.setItem(STORAGE_KEYS.COURSE_BADGES, JSON.stringify(rebuiltBadges));
+      localStorage.setItem(STORAGE_KEYS.NATIONAL_TOUR, JSON.stringify(rebuiltTour));
+      localStorage.removeItem('parkon_course_badges_v1');
+      localStorage.removeItem('parkon_national_tour_v1');
+      if (syncedTotalCount === 0) {
+        localStorage.removeItem('parkon_tour_stamps_v1');
+      }
       localStorage.setItem('completedRoundsCount', syncedTotalCount.toString());
       localStorage.setItem('parkon_user_completed_9holes', syncedTotalCount.toString());
     } catch (e) {

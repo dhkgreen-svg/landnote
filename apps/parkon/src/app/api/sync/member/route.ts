@@ -6,6 +6,14 @@ import { createClient } from '@supabase/supabase-js';
 import baselineMembersData from '@/data/member_sync_baseline.json';
 import { saveCompletedRoundForAllPlayers } from '@/lib/serverMemberSync';
 import { sanitizeLegacyDummyCourse, sanitizeLegacyCrowdSpecsMap } from '@/lib/courseSpecShared';
+import {
+  fetchAllCloudClubs,
+  fetchAllCloudMemberSyncRecords,
+  fetchCloudMemberSyncByCodes,
+  isValidRealPhoneDigits,
+  upsertCloudClubRecord,
+  upsertCloudMemberSyncRecord,
+} from '@/lib/cloudStoreAdapter';
 
 export interface MemberSyncRecord {
   memberCode: string;
@@ -34,7 +42,7 @@ export interface MemberSyncRecord {
   updatedAt: string;
 }
 
-const MEMBER_SYNC_CACHE_FILE = path.join(os.tmpdir(), 'parkon_member_sync_cache.json');
+const MEMBER_SYNC_CACHE_FILE = path.join(os.tmpdir(), 'parkon_member_sync_v2_cache.json');
 const SUPABASE_MEMBER_SYNC_TABLE = 'member_sync_records';
 let supabaseSyncTableUnavailable = false;
 
@@ -53,7 +61,14 @@ function getServerSupabase() {
 }
 
 async function fetchMemberFromSupabaseFallback(candidateKeys: string[]): Promise<MemberSyncRecord | null> {
-  if (supabaseSyncTableUnavailable || candidateKeys.length === 0) return null;
+  if (candidateKeys.length === 0) return null;
+  try {
+    const cloudRec = await fetchCloudMemberSyncByCodes(candidateKeys);
+    if (cloudRec && typeof cloudRec === 'object') {
+      return cloudRec as MemberSyncRecord;
+    }
+  } catch {}
+  if (supabaseSyncTableUnavailable) return null;
   const sb = getServerSupabase();
   if (!sb) return null;
   try {
@@ -84,7 +99,9 @@ async function fetchMemberFromSupabaseFallback(candidateKeys: string[]): Promise
 }
 
 async function upsertMemberToSupabaseFallback(cleanCode: string, record: MemberSyncRecord): Promise<void> {
-  if (supabaseSyncTableUnavailable || !cleanCode) return;
+  if (!cleanCode) return;
+  await upsertCloudMemberSyncRecord(cleanCode, record);
+  if (supabaseSyncTableUnavailable) return;
   const sb = getServerSupabase();
   if (!sb) return;
   try {
@@ -329,50 +346,99 @@ function resolveUniqueCleanCode(
 }
 
 /**
- * 휴대폰 번호/성함 매칭 검사기 (전체 11자리 검색 시 타인의 뒷자리 4자리와 오매칭되는 버그 완벽 수정)
+ * 클라우드(ams0..amsz + 레거시 인증 회원)에서 최신 전체 회원 원장을 인메모리 맵에 병합
  */
-function checkMemberMatch(rec: MemberSyncRecord, cleanSearchName: string, searchPhone: string): boolean {
+async function hydrateMembersMapFromCloud(): Promise<Map<string, MemberSyncRecord>> {
+  const map = getMembersMap();
+  try {
+    const cloudList = await fetchAllCloudMemberSyncRecords();
+    for (const rec of cloudList) {
+      if (!rec || typeof rec !== 'object') continue;
+      const cleanKey = toHalfWidth(rec.memberCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (!cleanKey) continue;
+      const prev = map.get(cleanKey);
+      if (!prev) {
+        map.set(cleanKey, rec as MemberSyncRecord);
+      } else {
+        const tPrev = new Date(prev.updatedAt || 0).getTime();
+        const tNext = new Date(rec.updatedAt || 0).getTime();
+        if (tNext > tPrev) {
+          map.set(cleanKey, { ...prev, ...rec });
+        }
+      }
+    }
+  } catch {}
+  return map;
+}
+
+/**
+ * 휴대폰 번호/성함/이메일 매칭 검사기 (전체 11자리, 뒷자리 4자리, 소셜 이메일 통합 매칭)
+ */
+function checkMemberMatch(
+  rec: MemberSyncRecord,
+  cleanSearchName: string,
+  searchPhone: string,
+  searchEmail = ''
+): boolean {
   const recName = (rec.userName || rec.profile?.userName || rec.profile?.realName || '').replace(/\s+/g, '');
   const recPhone = (rec.phoneNumber || (rec as any).userPhone || rec.profile?.phoneNumber || rec.profile?.phone || '').replace(/\D/g, '');
   const rawAltPhones: string[] = (rec as any).altPhones || [];
   const allPhones = [recPhone, ...rawAltPhones.map((p) => String(p).replace(/\D/g, ''))].filter(Boolean);
+  const recEmail = String(rec.kakaoUser?.email || rec.profile?.email || (rec as any).email || '')
+    .trim()
+    .toLowerCase();
+  const cleanEmail = searchEmail.trim().toLowerCase();
+
+  // 이메일이 제공되고 일치하는 경우 (소셜 로그인 One-ID 자동 브릿지)
+  if (cleanEmail && recEmail && cleanEmail === recEmail) {
+    if (!cleanSearchName || !recName || recName === cleanSearchName || recName.includes(cleanSearchName)) {
+      return true;
+    }
+  }
 
   // 이름 일치 검사 (이름이 제공된 경우에만)
-  const nameMatch = !cleanSearchName || (recName === cleanSearchName || (cleanSearchName.length >= 2 && recName.includes(cleanSearchName)));
+  const nameMatch =
+    !cleanSearchName ||
+    recName === cleanSearchName ||
+    (cleanSearchName.length >= 2 && recName.includes(cleanSearchName));
 
   // 전화번호 일치 검사 (전화번호가 제공된 경우)
   let phoneMatch = true;
   if (searchPhone) {
     const stdCode = normalizeCodeStandard(rec.memberCode || '');
-    const isDaeheeRec = stdCode === 'PKYA-7788' || rec.memberCode === 'PKY-7788' || rec.memberCode === 'PKYA7788' || rec.memberCode === 'PKY7788';
-    if (isDaeheeRec && (
-      searchPhone === '3399' ||
-      searchPhone === '99993399' ||
-      searchPhone === '01099993399' ||
-      searchPhone === '1422' ||
-      searchPhone === '38141422' ||
-      searchPhone === '01038141422' ||
-      searchPhone === '7788' ||
-      searchPhone === '12347788' ||
-      searchPhone === '01012347788'
-    )) {
+    const isDaeheeRec =
+      stdCode === 'PKYA-7788' ||
+      rec.memberCode === 'PKY-7788' ||
+      rec.memberCode === 'PKYA7788' ||
+      rec.memberCode === 'PKY7788';
+    if (
+      isDaeheeRec &&
+      (searchPhone === '3399' ||
+        searchPhone === '99993399' ||
+        searchPhone === '01099993399' ||
+        searchPhone === '1422' ||
+        searchPhone === '38141422' ||
+        searchPhone === '01038141422' ||
+        searchPhone === '7788' ||
+        searchPhone === '12347788' ||
+        searchPhone === '01012347788')
+    ) {
       phoneMatch = true;
     } else if (searchPhone.length >= 8) {
-      // 사용자가 8~11자리 전체 전화번호를 입력한 경우:
-      // 저장된 번호(8자리 이상)와 정확히 일치하거나 끝 8자리가 일치할 때만 매칭! (타인의 4자리 altPhone과 역매칭 금지)
       phoneMatch = allPhones.some((p) => {
         if (p.length < 8) return false;
         return p === searchPhone || p.endsWith(searchPhone) || searchPhone.endsWith(p);
       });
     } else if (searchPhone.length >= 4) {
-      // 사용자가 뒷자리 4~7자리만 입력한 경우:
       phoneMatch = allPhones.some((p) => p === searchPhone || (p.length >= 4 && p.endsWith(searchPhone)));
     } else {
       phoneMatch = false;
     }
+  } else if (cleanEmail) {
+    phoneMatch = Boolean(recEmail && recEmail === cleanEmail);
   }
 
-  return Boolean((cleanSearchName || searchPhone) && nameMatch && phoneMatch);
+  return Boolean((cleanSearchName || searchPhone || cleanEmail) && nameMatch && phoneMatch);
 }
 
 // GET /api/sync/member?code=... OR ?find=true&name=...&phone=... OR ?simulate=1000
@@ -677,23 +743,28 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  // 1. 성함 및 전화번호로 고유번호 찾기 (휴대폰 번호 단일 1초 조회 지원)
-  const isFindMode = searchParams.get('find') === 'true' || searchParams.has('name') || searchParams.has('phone');
+  // 1. 성함 · 전화번호(전체 또는 뒷자리 4자리) · 소셜 이메일로 통합 회원 찾기 (클라우드 DB 전역 검색 지원!)
+  const isFindMode =
+    searchParams.get('find') === 'true' ||
+    searchParams.has('name') ||
+    searchParams.has('phone') ||
+    searchParams.has('email');
   if (isFindMode) {
     const searchName = (searchParams.get('name') || '').trim();
     const searchPhone = (searchParams.get('phone') || '').replace(/\D/g, '');
+    const searchEmail = (searchParams.get('email') || '').trim().toLowerCase();
     const cleanSearchName = searchName.replace(/\s+/g, '');
 
-    if (!cleanSearchName && !searchPhone) {
+    if (!cleanSearchName && !searchPhone && !searchEmail) {
       return NextResponse.json({ success: false, message: '휴대폰 번호 또는 성함을 입력해 주세요.' }, { status: 400 });
     }
 
-    const map = getMembersMap();
+    const map = await hydrateMembersMapFromCloud();
     const matches: MemberSyncRecord[] = [];
     const seenCodes = new Set<string>();
 
     map.forEach((rec) => {
-      if (checkMemberMatch(rec, cleanSearchName, searchPhone)) {
+      if (checkMemberMatch(rec, cleanSearchName, searchPhone, searchEmail)) {
         const stdCode = normalizeCodeStandard(rec.memberCode || '');
         if (!seenCodes.has(stdCode)) {
           seenCodes.add(stdCode);
@@ -937,6 +1008,119 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, removed, remainingCount: map.size });
     }
 
+    // 🏌️‍♂️ 필드 동반자 「조장 대리 저장 ➔ 본인 로그인 시 과거 경기 자동 도착」 액션
+    if (body?.action === 'assign_companion_round') {
+      const companionName = String(body.companionName || '')
+        .replace(/\(본인\)|\(게스트\)|\[게스트\]/g, '')
+        .trim();
+      const rawCompPhone = String(body.companionPhone || '').trim();
+      const compDigits = rawCompPhone.replace(/\D/g, '');
+      const roundSession = body.roundSession;
+
+      if (!companionName || companionName.length < 2) {
+        return NextResponse.json({ success: false, message: '동반자 성함을 확인해 주세요.' }, { status: 400 });
+      }
+      if (compDigits.length < 10 || compDigits.length > 11) {
+        return NextResponse.json(
+          { success: false, message: '동반자 휴대폰 번호 10~11자리를 입력해 주세요.' },
+          { status: 400 }
+        );
+      }
+      if (!roundSession || !Array.isArray(roundSession.players)) {
+        return NextResponse.json({ success: false, message: '성적표 데이터가 없습니다.' }, { status: 400 });
+      }
+
+      const formattedCompPhone =
+        compDigits.length === 10
+          ? `${compDigits.slice(0, 3)}-${compDigits.slice(3, 6)}-${compDigits.slice(6)}`
+          : `${compDigits.slice(0, 3)}-${compDigits.slice(3, 7)}-${compDigits.slice(7)}`;
+
+      const map = await hydrateMembersMapFromCloud();
+
+      // 1) 이미 가입된 휴대폰 번호 계정이 있으면 해당 계정으로 무손실 병합, 없으면 휴대폰 기반 내부 키로 선발급 대기
+      let targetCleanCode = '';
+      let existingComp: MemberSyncRecord | undefined;
+      map.forEach((rec, key) => {
+        if (targetCleanCode) return;
+        const rPhone = String(rec.phoneNumber || rec.profile?.phoneNumber || '').replace(/\D/g, '');
+        const rName = String(rec.userName || rec.profile?.userName || '').replace(/\s+/g, '');
+        if (rPhone === compDigits && (!rName || rName === companionName.replace(/\s+/g, ''))) {
+          targetCleanCode = key;
+          existingComp = rec;
+        }
+      });
+
+      if (!targetCleanCode) {
+        const midVal = parseInt(compDigits.slice(-8, -4), 10) || 0;
+        const requested = `${PREFIXES[midVal % PREFIXES.length]}${compDigits.slice(-4)}`;
+        targetCleanCode = resolveUniqueCleanCode(map, requested, compDigits, companionName);
+        existingComp = map.get(targetCleanCode);
+      }
+
+      const formattedCompCode =
+        targetCleanCode.length === 8
+          ? `${targetCleanCode.slice(0, 4)}-${targetCleanCode.slice(4)}`
+          : targetCleanCode;
+
+      const playerSpecificRound = {
+        ...roundSession,
+        status: 'COMPLETED',
+        isOfficial: roundSession.isOfficial !== false,
+        players: roundSession.players.map((p: any) => {
+          const pClean = String(p?.name || '')
+            .replace(/\(본인\)|\(게스트\)|\[게스트\]/g, '')
+            .trim();
+          return {
+            ...p,
+            isSelf: pClean === companionName,
+          };
+        }),
+      };
+
+      const prevRounds = Array.isArray(existingComp?.completedRounds)
+        ? existingComp!.completedRounds!.filter((r: any) => !isMockOrCorruptedRound(r))
+        : [];
+      const rMap = new Map<string, any>();
+      prevRounds.forEach((r: any) => {
+        const k = r.id || `${r.courseName}_${r.completedAt}`;
+        rMap.set(k, r);
+      });
+      const newKey = playerSpecificRound.id || `${playerSpecificRound.courseName}_${playerSpecificRound.completedAt}`;
+      rMap.set(newKey, playerSpecificRound);
+
+      const nextRecord: MemberSyncRecord = {
+        ...(existingComp || {}),
+        memberCode: formattedCompCode,
+        userName: existingComp?.userName || companionName,
+        phoneNumber: formattedCompPhone,
+        altPhones: Array.from(new Set([...(existingComp?.altPhones || []), formattedCompPhone, compDigits])),
+        profile: {
+          ...(existingComp?.profile || {}),
+          userName: existingComp?.profile?.userName || companionName,
+          realName: existingComp?.profile?.realName || companionName,
+          phoneNumber: formattedCompPhone,
+          nationalGrade: existingComp?.profile?.nationalGrade || '정회원',
+        },
+        completedRounds: Array.from(rMap.values()).sort(
+          (a: any, b: any) => new Date(b.completedAt || 0).getTime() - new Date(a.completedAt || 0).getTime()
+        ),
+        updatedAt: new Date().toISOString(),
+      };
+
+      map.set(targetCleanCode, nextRecord);
+      persistMembers(map);
+      await upsertMemberToSupabaseFallback(targetCleanCode, nextRecord);
+
+      return NextResponse.json({
+        success: true,
+        memberCode: formattedCompCode,
+        userName: nextRecord.userName,
+        phoneNumber: formattedCompPhone,
+        roundCount: nextRecord.completedRounds?.length || 1,
+        message: `'${companionName}' 님의 휴대폰 번호(${formattedCompPhone})로 오늘 성적표가 자동 귀속되었습니다.`,
+      });
+    }
+
     const rawCode = body.memberCode || '';
     let cleanCode = toHalfWidth(rawCode).toUpperCase().replace(/[^A-Z0-9]/g, '');
 
@@ -949,10 +1133,42 @@ export async function POST(req: NextRequest) {
       cleanCode = `${cleanCode.slice(0, 3)}A${cleanCode.slice(3)}`;
     }
 
-    const map = getMembersMap();
+    const map = await hydrateMembersMapFromCloud();
     const incomingPhone = body.phoneNumber || (body as any).userPhone || body.profile?.phoneNumber || body.profile?.phone || '';
     const incomingPhoneDigits = incomingPhone.replace(/\D/g, '');
     const incomingUserName = (body.userName || body.profile?.userName || '').trim();
+    const incomingEmail = String(body.kakaoUser?.email || body.profile?.email || '').trim().toLowerCase();
+
+    // 🔗 [One-ID 통합 브릿지]: 휴대폰 번호(또는 소셜 이메일)로 이미 등록된 기존 클라우드 계정이 있으면
+    // 새 중복 코드를 만들지 않고 기존 단일 계정으로 자동 흡수·통합!
+    if (incomingPhoneDigits.length >= 10 && isValidRealPhoneDigits(incomingPhoneDigits)) {
+      let matchedExistingCode = '';
+      map.forEach((rec, key) => {
+        if (matchedExistingCode) return;
+        const rPhone = String(rec.phoneNumber || rec.profile?.phoneNumber || '').replace(/\D/g, '');
+        if (rPhone !== incomingPhoneDigits) return;
+        const rName = String(rec.userName || rec.profile?.realName || rec.profile?.userName || '').trim();
+        // 이름이 같거나, 한쪽이 아직 별명/임시명인 동일 휴대폰 소유자면 기존 코드로 통합
+        if (!rName || !incomingUserName || rName === incomingUserName || key === cleanCode) {
+          matchedExistingCode = key;
+        }
+      });
+      if (matchedExistingCode) {
+        cleanCode = matchedExistingCode;
+      }
+    } else if (incomingEmail) {
+      let matchedEmailCode = '';
+      map.forEach((rec, key) => {
+        if (matchedEmailCode) return;
+        const rEmail = String(rec.kakaoUser?.email || rec.profile?.email || '').trim().toLowerCase();
+        if (rEmail && rEmail === incomingEmail) {
+          matchedEmailCode = key;
+        }
+      });
+      if (matchedEmailCode) {
+        cleanCode = matchedEmailCode;
+      }
+    }
 
     // 동일 8자리 코드에 다른 전화번호를 가진 회원이 이미 존재할 경우 충돌 없는 고유 코드로 자동 분기!
     cleanCode = resolveUniqueCleanCode(map, cleanCode, incomingPhoneDigits, incomingUserName);
@@ -1065,7 +1281,84 @@ export async function POST(req: NextRequest) {
         dedupPostMap.set(key, c);
       }
     }
+
+    // 🏛️ [클럽 오프라인 수기 명부 ↔ 로그인 회원 자동 결합]:
+    // 총무가 수기로 이름+연락처를 올려둔 회원이 앱에 로그인하면 자동으로 정회원 확정 및 내 클럽에 자동 연결!
+    const cleanRealName = String(body.profile?.realName || incomingUserName || '')
+      .replace(/\(본인\)|\(게스트\)|\[게스트\]/g, '')
+      .trim();
+    const finalPhoneDigits = (incomingPhone || existing?.phoneNumber || '').replace(/\D/g, '');
+    const autoLinkedClubNames: string[] = [];
+
+    if (cleanRealName.length >= 2 && finalPhoneDigits.length >= 10) {
+      try {
+        const allSharedClubs = await fetchAllCloudClubs();
+        for (const sharedClub of allSharedClubs) {
+          if (!sharedClub?.id || deletedClubSet.has(sharedClub.id) || leftClubSet.has(sharedClub.id)) continue;
+          const roster: any[] = Array.isArray(sharedClub.members) ? sharedClub.members : [];
+          let rosterUpgraded = false;
+          const updatedRoster = roster.map((m: any) => {
+            if (!m?.name) return m;
+            const mClean = String(m.name).replace(/\(본인\)|\(게스트\)|\[게스트\]/g, '').trim();
+            const mPhoneDigits = String(m.phone || '').replace(/\D/g, '');
+            const isSameByPhone =
+              mPhoneDigits.length >= 8 &&
+              (mPhoneDigits === finalPhoneDigits || finalPhoneDigits.endsWith(mPhoneDigits)) &&
+              mClean === cleanRealName;
+            const isAlreadyJoinedClub =
+              mClean === cleanRealName &&
+              !mPhoneDigits &&
+              ((Array.isArray(body.myClubIds) && body.myClubIds.includes(sharedClub.id)) ||
+                (Array.isArray(existing?.myClubIds) && existing!.myClubIds!.includes(sharedClub.id)));
+
+            if (isSameByPhone || isAlreadyJoinedClub) {
+              if (m.isOfflineMember !== false || m.rosterStatus !== 'CONFIRMED' || m.memberCode !== formattedCode || !mPhoneDigits) {
+                rosterUpgraded = true;
+              }
+              return {
+                ...m,
+                phone: incomingPhone || existing?.phoneNumber || m.phone || '',
+                memberCode: formattedCode,
+                isOfflineMember: false,
+                rosterStatus: 'CONFIRMED',
+              };
+            }
+            return m;
+          });
+
+          const isMemberOfSharedClub = updatedRoster.some((m: any) => {
+            const mClean = String(m?.name || '').replace(/\(본인\)|\(게스트\)|\[게스트\]/g, '').trim();
+            const mPhoneDigits = String(m?.phone || '').replace(/\D/g, '');
+            return (
+              m?.memberCode === formattedCode ||
+              (mClean === cleanRealName && mPhoneDigits === finalPhoneDigits)
+            );
+          });
+
+          if (rosterUpgraded) {
+            const upgradedClub = { ...sharedClub, members: updatedRoster, memberCount: updatedRoster.length };
+            await upsertCloudClubRecord(upgradedClub);
+            const key = String(upgradedClub.name || '').replace(/\s+/g, '').trim() || upgradedClub.id;
+            dedupPostMap.set(key, upgradedClub);
+            autoLinkedClubNames.push(upgradedClub.name);
+          } else if (isMemberOfSharedClub) {
+            const key = String(sharedClub.name || '').replace(/\s+/g, '').trim() || sharedClub.id;
+            if (!dedupPostMap.has(key)) {
+              dedupPostMap.set(key, sharedClub);
+              autoLinkedClubNames.push(sharedClub.name);
+            }
+          }
+        }
+      } catch {}
+    }
+
     const mergedClubs = Array.from(dedupPostMap.values());
+    // 회원이 소유/수정한 실제 클럽도 공유 클라우드 클럽 원장(acl0)에 동기화
+    for (const c of mergedClubs) {
+      if (c && c.id && c.id !== 'club-default-1' && !deletedClubSet.has(c.id)) {
+        void upsertCloudClubRecord(c).catch(() => {});
+      }
+    }
     const validPostIds = new Set(mergedClubs.map((c: any) => c.id));
 
     const mergedMyClubIds = Array.from(
@@ -1227,6 +1520,15 @@ export async function POST(req: NextRequest) {
       memberCode: record.memberCode,
       clubsCount: mergedClubs.length,
       myClubIdsCount: mergedMyClubIds.length,
+      autoLinkedClubNames,
+      mergedData: {
+        memberCode: record.memberCode,
+        userName: record.userName,
+        phoneNumber: record.phoneNumber,
+        clubs: mergedClubs,
+        myClubIds: mergedMyClubIds,
+        completedRounds: mergedRounds,
+      },
       message: '회원 및 클럽 데이터가 클라우드에 안전하게 보관되었습니다.',
     });
   } catch (e: any) {

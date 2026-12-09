@@ -7,7 +7,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Play, MapPin, History, Award, Flame, Trophy, X, ArrowRight, ChevronDown, ChevronRight, Check, Plus, Star, Search, Trash2, Share2, Download, Heart, Smartphone, Target, Sparkles, Camera } from 'lucide-react';
 import { Course, RoundSession, formatCourseHolesText } from '@/types/parkon';
-import { ParkOnStorage, UserGolfProfile, DEFAULT_USER_PROFILE, ALL_BASE_COURSES } from '@/lib/storage';
+import { ParkOnStorage, UserGolfProfile, DEFAULT_USER_PROFILE, ALL_BASE_COURSES, isVerifiedOfficialRoundRecord } from '@/lib/storage';
 import { ClubStorage } from '@/lib/clubStorage';
 import { ConditionStatus } from '@/components/ConditionStatus';
 import { CourseTodayModal } from '@/components/CourseTodayModal';
@@ -865,13 +865,14 @@ export default function HomePage() {
   // 🛡️ 정식 경기(GPS 현장 인증 · 공식 대회/심판 인증 · 스코어카드/현장 사진 증빙) 판별
   // 집에서 휴대폰으로 가상·연습 입력한 기록은 공식 실적/등급에서 제외하고 '참고·연습' 탭으로 분리
   const isVerifiedOfficialRound = (r: RoundSession): boolean => {
-    if (!r || r.isVirtual === true || r.isOfficial === false) return false;
-    const hasPhotoProof =
-      (Array.isArray(r.photos) && r.photos.length > 0) ||
-      chroniclePhotos.some((cp) => cp.sessionId === r.id) ||
-      String(r.id || '').startsWith('round_ocr_');
-    return Boolean(r.isGpsVerified === true || r.isFieldVerified === true || hasPhotoProof);
+    return isVerifiedOfficialRoundRecord(r, chroniclePhotos);
   };
+
+  // 🛡️ 단일 진실 공급원(SSOT) 자동 정화: 정식 경기 타임라인 변동 시 구장 스탬프·전국 17개 시도 투어 퍼즐을 즉시 1:1 동기화 (가짜/삭제 유령 기록 0%)
+  useEffect(() => {
+    if (!mounted) return;
+    BadgeStorage.recalculateBadgesAfterDeletion(completedRounds, courses, chroniclePhotos);
+  }, [mounted, completedRounds, courses, chroniclePhotos]);
 
   // 실력 및 등급 계산: 실제 현장 정식 경기(GPS/현장/사진 증빙)만 100% 실측 집계 (가상·연습 입력 제외)
   const calculateExpStats = () => {
@@ -2635,7 +2636,15 @@ export default function HomePage() {
 
               {/* ======================= [탭 3: 🏅 방문 구장 & 기념 메달] ======================= */}
               {statsSubTab === 'MEDALS_COURSES' && (() => {
-                // 1. 방문 구장 집계 (국내 vs 일본/해외 투어 구분)
+                // 🛡️ 단일 진실 공급원(SSOT): 오직 검증된 '정식 경기' 타임라인 기록만 방문 구장·투어 퍼즐·기념 메달에 반영 (참고·연습 및 삭제된 유령 기록 100% 배제)
+                const officialRoundsForMedals = completedRounds.filter((r) => isVerifiedOfficialRound(r));
+                const referenceOnlyCount = completedRounds.length - officialRoundsForMedals.length;
+
+                if (typeof window !== 'undefined') {
+                  BadgeStorage.recalculateBadgesAfterDeletion(completedRounds, courses, chroniclePhotos);
+                }
+
+                // 1. 방문 구장 집계 (국내 vs 일본/해외 투어 구분 — 정식 경기 100% 기준)
                 const visitedCoursesMap: Record<string, {
                   courseId: string;
                   courseName: string;
@@ -2647,7 +2656,7 @@ export default function HomePage() {
                   lastDate: string;
                 }> = {};
 
-                completedRounds.forEach((r) => {
+                officialRoundsForMedals.forEach((r) => {
                   const cName = r.courseName || '파크골프장';
                   const cId = r.courseId || cName;
                   const courseObj = courses.find((c) => c.id === cId || c.name === cName);
@@ -2690,62 +2699,31 @@ export default function HomePage() {
                   }
                 });
 
-                if (typeof window !== 'undefined') {
-                  try {
-                    const rawBadges = BadgeStorage.getAllBadges();
-                    Object.values(rawBadges).forEach((b) => {
-                      if (b && b.courseName && !visitedCoursesMap[b.courseName]) {
-                        const courseObj = courses.find((c) => c.id === b.courseId || c.name === b.courseName);
-                        const isOverseas = Boolean(
-                          courseObj?.country === 'JP' ||
-                          b.courseId?.startsWith('jp-') ||
-                          b.courseName.includes('일본') ||
-                          b.courseName.includes('홋카이도') ||
-                          b.courseName.includes('마쿠베츠')
-                        );
-                        const region = courseObj?.regionKo || (isOverseas ? (courseObj?.regionJa || '일본 홋카이도') : (courseObj?.region || '전국'));
-                        visitedCoursesMap[b.courseName] = {
-                          courseId: b.courseId,
-                          courseName: b.courseName,
-                          region,
-                          isOverseas,
-                          visitCount: b.visitCount || 1,
-                          bestScore: 999,
-                          bestParDiff: 0,
-                          lastDate: b.lastDateStr || '',
-                        };
-                      } else if (b && b.courseName && visitedCoursesMap[b.courseName]) {
-                        visitedCoursesMap[b.courseName].visitCount = Math.max(visitedCoursesMap[b.courseName].visitCount, b.visitCount || 1);
-                      }
-                    });
-                  } catch {}
-                }
-
                 const visitedCoursesList = Object.values(visitedCoursesMap);
                 const koreaCourses = visitedCoursesList.filter((c) => !c.isOverseas);
                 const overseasCourses = visitedCoursesList.filter((c) => c.isOverseas);
 
-                // 2. 기념 메달 19종 실전형 판별 (파크골프 규격 반영)
+                // 2. 기념 메달 19종 실전형 판별 (정식 경기 규격만 100% 반영)
                 const meOf = (r: RoundSession) => {
                   return (r.players && r.players.length > 0)
                     ? (r.players.find((p) => p.isSelf) || r.players[0])
                     : ({ id: 'me', name: '나', totalStrokes: (r as any).totalScore || 54, totalParDiff: 0, scores: {}, obCount: {} } as any);
                 };
 
-                const total9Holes = completedRounds.reduce((acc, r) => {
+                const total9Holes = officialRoundsForMedals.reduce((acc, r) => {
                   const me = meOf(r);
                   const is18 = (r.totalHoles && r.totalHoles >= 18) || Object.keys(me?.scores || {}).length >= 18 || (r as any).holes >= 18;
                   return acc + (is18 ? 2 : 1);
                 }, 0);
 
-                const totalOb = completedRounds.reduce((acc, r) => {
+                const totalOb = officialRoundsForMedals.reduce((acc, r) => {
                   const me = meOf(r);
                   return acc + Object.values(me?.obCount || {}).reduce<number>((s, c) => s + (Number(c) || 0), 0);
                 }, 0);
                 const avgObPer9Holes = total9Holes > 0 ? (totalOb / total9Holes) : 0;
 
                 const best18Score = Math.min(
-                  ...completedRounds.map((r) => {
+                  ...officialRoundsForMedals.map((r) => {
                     const me = meOf(r);
                     const is18 = (r.totalHoles && r.totalHoles >= 18) || Object.keys(me?.scores || {}).length >= 18 || (r as any).holes >= 18;
                     const s = me?.totalStrokes || (r as any).totalScore || 0;
@@ -2865,10 +2843,11 @@ export default function HomePage() {
                     icon: '🛡️',
                     title: isEnglish ? 'Flawless Zero-OB Shield' : isJapanese ? 'ノーOB 無欠点完走' : '무결점 노(No) OB',
                     desc: isEnglish ? '18-hole zero-OB round completed' : isJapanese ? '18HノーOB完走' : '18홀 무결점 0 OB 완주',
-                    unlocked: completedRounds.some((r) => {
+                    unlocked: officialRoundsForMedals.some((r) => {
                       const me = meOf(r);
+                      const is18 = (r.totalHoles && r.totalHoles >= 18) || Object.keys(me?.scores || {}).length >= 18 || (r as any).holes >= 18;
                       const obTotal = Object.values(me?.obCount || {}).reduce<number>((acc, cur) => acc + (Number(cur) || 0), 0);
-                      return obTotal === 0 && Boolean(r.completedAt || (me?.scores && Object.keys(me.scores).length >= 9));
+                      return is18 && obTotal === 0 && Boolean(r.completedAt || (me?.scores && Object.keys(me.scores).length >= 18));
                     }),
                   },
                   {
@@ -2876,7 +2855,7 @@ export default function HomePage() {
                     icon: '💎',
                     title: isEnglish ? 'Shot Precision Gold' : isJapanese ? 'ショット安定マスター' : '샷 안정도 골드 훈장',
                     desc: isEnglish ? 'Under 0.5 avg OB per 9-holes' : isJapanese ? '9H平均OB 0.5個以下の安定度' : '9홀당 평균 OB 0.5개 이하 안정 샷',
-                    unlocked: completedRounds.length >= 2 && avgObPer9Holes <= 0.5,
+                    unlocked: officialRoundsForMedals.length >= 2 && avgObPer9Holes <= 0.5,
                   },
 
                   // 5) 타지역 원정 순례 훈장
@@ -3075,17 +3054,21 @@ export default function HomePage() {
 
                             if (displayedCourses.length === 0) {
                               return (
-                                <div className="bg-stone-50 rounded-2xl p-5 text-center border border-stone-200 text-xs text-stone-500 space-y-1">
+                                <div className="bg-stone-50 rounded-2xl p-5 text-center border border-stone-200 text-xs text-stone-500 space-y-1.5">
                                   <div className="text-xl">{courseRegionFilter === 'OVERSEAS' ? '✈️' : '⛳'}</div>
                                   <div className="font-bold text-stone-700">
                                     {courseRegionFilter === 'OVERSEAS'
-                                      ? (isJapanese ? 'まだ日本・海外コースの完走記録がありません' : '아직 일본·해외 구장 완주 기록이 없습니다')
-                                      : (isJapanese ? 'まだ訪問したコースがありません' : '아직 완주한 구장 기록이 없습니다')}
+                                      ? (isJapanese ? 'まだ日本・海外コースの完走記録がありません' : '아직 일본·해외 구장 정식 완주 기록이 없습니다')
+                                      : (isJapanese ? 'まだ公式完走したコースがありません' : '아직 정식 완주한 구장 기록이 없습니다')}
                                   </div>
-                                  <p className="text-[11px] text-stone-400">
+                                  <p className="text-[11px] text-stone-400 leading-relaxed">
                                     {courseRegionFilter === 'OVERSEAS'
-                                      ? (isJapanese ? '日本の本場コースをラウンドして海外スタンプを獲得しましょう！' : '일본/해외 구장 라운드 시 전용 해외 원정 명패가 발급됩니다.')
-                                      : (isJapanese ? 'ラウンドを完走して全国名牌を集めましょう！' : '라운드를 완주하시면 전국 순례 도장이 자동으로 찍힙니다.')}
+                                      ? (isJapanese ? '日本の本場コースをラウンドして海外スタンプを獲得しましょう！' : '일본/해외 구장 정식 라운드 시 전용 해외 원정 명패가 발급됩니다.')
+                                      : referenceOnlyCount > 0
+                                      ? (isJapanese
+                                          ? `参考・練習記録（${referenceOnlyCount}件）は公式名牌・メダルから除外されています。`
+                                          : `참고·연습 기록(${referenceOnlyCount}건)은 가짜·테스트 기록 오염 방지를 위해 공식 구장 명패 및 메달에서 자동 제외됩니다.`)
+                                      : (isJapanese ? '公式ラウンドを完走して全国名牌を集めましょう！' : '정식 경기를 완주하시면 전국 순례 도장과 메달이 자동으로 기록됩니다.')}
                                   </p>
                                 </div>
                               );
@@ -3196,13 +3179,14 @@ export default function HomePage() {
                         {/* 전국 랭킹 상세 팝업 진입 버튼 2종 (내 순위 기반) */}
                         {(() => {
                           const TOTAL_GOLFERS = 150000;
-                          const rawSkillPercent = userExpStats.rankPercent ?? 8.6;
-                          const skillRank = Math.max(1, Math.round(TOTAL_GOLFERS * (rawSkillPercent / 100)));
-                          const skillPercentStr = rawSkillPercent.toFixed(1);
+                          const hasOfficialRecord = userExpStats.hasCompleted && officialRoundsForMedals.length > 0;
+                          const rawSkillPercent = hasOfficialRecord ? (userExpStats.rankPercent ?? 50) : null;
+                          const skillRank = rawSkillPercent !== null ? Math.max(1, Math.round(TOTAL_GOLFERS * (rawSkillPercent / 100))) : null;
+                          const skillPercentStr = rawSkillPercent !== null ? rawSkillPercent.toFixed(1) : null;
 
-                          const rawActivityPercent = Math.max(0.8, Number((100 - userExpStats.activityPercent).toFixed(1)));
-                          const activityRank = Math.max(1, Math.round(TOTAL_GOLFERS * (rawActivityPercent / 100)));
-                          const activityPercentStr = rawActivityPercent.toFixed(1);
+                          const rawActivityPercent = hasOfficialRecord ? Math.max(0.8, Number((100 - userExpStats.activityPercent).toFixed(1))) : null;
+                          const activityRank = rawActivityPercent !== null ? Math.max(1, Math.round(TOTAL_GOLFERS * (rawActivityPercent / 100))) : null;
+                          const activityPercentStr = rawActivityPercent !== null ? rawActivityPercent.toFixed(1) : null;
 
                           return (
                             <div className="grid grid-cols-2 gap-2">
@@ -3215,12 +3199,14 @@ export default function HomePage() {
                                   <span className="text-sm shrink-0">🏆</span>
                                   <div className="text-left min-w-0">
                                     <div className="text-[11px] font-black text-stone-950 truncate">
-                                      {isJapanese
-                                        ? `公認実力: 全国 ${skillRank.toLocaleString()}位`
-                                        : `공인 실력: 전국 ${skillRank.toLocaleString()}등`}
+                                      {skillRank !== null
+                                        ? (isJapanese ? `公認実力: 全国 ${skillRank.toLocaleString()}位` : `공인 실력: 전국 ${skillRank.toLocaleString()}등`)
+                                        : (isJapanese ? '公認実力: 記録待ち' : '공인 실력: 기록 대기 중')}
                                     </div>
                                     <div className="text-[9.5px] text-amber-950/80 font-bold leading-none mt-0.5 truncate">
-                                      {isJapanese ? `上位 ${skillPercentStr}%` : `상위 ${skillPercentStr}%`}
+                                      {skillPercentStr !== null
+                                        ? (isJapanese ? `上位 ${skillPercentStr}%` : `상위 ${skillPercentStr}%`)
+                                        : (isJapanese ? '公式競技完走時に算定' : '정식 경기 완주 시 산정')}
                                     </div>
                                   </div>
                                 </div>
@@ -3238,12 +3224,14 @@ export default function HomePage() {
                                   <span className="text-sm shrink-0">🔥</span>
                                   <div className="text-left min-w-0">
                                     <div className="text-[11px] font-black text-white truncate">
-                                      {isJapanese
-                                        ? `活動: 全国 ${activityRank.toLocaleString()}位`
-                                        : `필드 활동: 전국 ${activityRank.toLocaleString()}등`}
+                                      {activityRank !== null
+                                        ? (isJapanese ? `活動: 全国 ${activityRank.toLocaleString()}位` : `필드 활동: 전국 ${activityRank.toLocaleString()}등`)
+                                        : (isJapanese ? '活動: 記録待ち' : '필드 활동: 기록 대기 중')}
                                     </div>
                                     <div className="text-[9.5px] text-emerald-100 font-bold leading-none mt-0.5 truncate">
-                                      {isJapanese ? `上位 ${activityPercentStr}%` : `상위 ${activityPercentStr}% 열정파`}
+                                      {activityPercentStr !== null
+                                        ? (isJapanese ? `上位 ${activityPercentStr}%` : `상위 ${activityPercentStr}% 열정파`)
+                                        : (isJapanese ? '公式競技 0回' : '정식 경기 0회 · 대기')}
                                     </div>
                                   </div>
                                 </div>

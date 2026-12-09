@@ -269,6 +269,39 @@ export function buildCourseBlocksFromSession(
  */
 const TIER_STORAGE_KEY = 'parkon_user_completed_9holes';
 const SINGLE_SOURCE_COMPLETED_KEY = 'completedRoundsCount';
+export const PHOTO_SESSION_IDS_KEY = 'parkon_photo_session_ids_v1';
+
+/**
+ * 🛡️ 정식 경기 단일 판별 표준 (GPS 현장 인증 · 공식 필드 인증 · 스코어카드/현장 사진 증빙)
+ * 집에서 가상·연습 입력한 참고 기록은 정식 경기·구장 명패·전국 투어·기념 메달에서 100% 분리합니다.
+ */
+export function isVerifiedOfficialRoundRecord(
+  r: any,
+  chroniclePhotos?: Array<{ sessionId?: string }>
+): boolean {
+  if (!r || !r.id || r.isVirtual === true || r.isOfficial === false) return false;
+
+  let hasCachedPhotoSession = false;
+  if (!chroniclePhotos && typeof window !== 'undefined') {
+    try {
+      const rawSessionIds = localStorage.getItem(PHOTO_SESSION_IDS_KEY);
+      if (rawSessionIds) {
+        const parsedIds = JSON.parse(rawSessionIds);
+        if (Array.isArray(parsedIds) && parsedIds.includes(r.id)) {
+          hasCachedPhotoSession = true;
+        }
+      }
+    } catch {}
+  }
+
+  const hasPhotoProof =
+    (Array.isArray(r.photos) && r.photos.length > 0) ||
+    Boolean(chroniclePhotos && chroniclePhotos.some((cp) => cp && cp.sessionId === r.id)) ||
+    hasCachedPhotoSession ||
+    String(r.id || '').startsWith('round_ocr_');
+
+  return Boolean(r.isGpsVerified === true || r.isFieldVerified === true || hasPhotoProof);
+}
 
 export function getOfficialCompletedRoundsCount(): number {
   if (typeof window === 'undefined') return 0;
@@ -285,8 +318,7 @@ export function getOfficialCompletedRoundsCount(): number {
         const officialCount = records.filter((r: any) => {
           if (!r || !r.id) return false;
           if (deletedSet.has(r.id)) return false;
-          if (r.isVirtual === true || r.isOfficial === false) return false;
-          return true;
+          return isVerifiedOfficialRoundRecord(r);
         }).length;
 
         localStorage.setItem(SINGLE_SOURCE_COMPLETED_KEY, officialCount.toString());
@@ -295,11 +327,8 @@ export function getOfficialCompletedRoundsCount(): number {
       }
     }
 
-    const storedSingle = localStorage.getItem(SINGLE_SOURCE_COMPLETED_KEY);
-    if (storedSingle !== null) {
-      const parsed = parseInt(storedSingle, 10);
-      if (!isNaN(parsed)) return Math.max(0, parsed);
-    }
+    localStorage.setItem(SINGLE_SOURCE_COMPLETED_KEY, '0');
+    localStorage.setItem(TIER_STORAGE_KEY, '0');
   } catch {}
   return 0;
 }

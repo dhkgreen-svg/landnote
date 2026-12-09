@@ -6,6 +6,7 @@ import { GeoCountryService } from '@/lib/geoCountryService';
 import { AdminCourseSpecReviewModal } from '@/components/AdminCourseSpecReviewModal';
 import { fetchAdminCourseSpecDashboard } from '@/lib/courseSpecClient';
 import { CourseSpecAuditSummary } from '@/lib/courseSpecShared';
+import { useBackHandler } from '@/lib/backNavigation';
 import { 
   ShieldAlert, 
   Users, 
@@ -197,11 +198,18 @@ interface Metrics {
   anonymousUsersCount?: number;
   kakaoUsersCount?: number;
   totalAppDownloads: number;
+  totalRegisteredClubs?: number;
   provinceStats: ProvinceStat[];
   koreaProvinceStats?: ProvinceStat[];
   japanProvinceStats?: ProvinceStat[];
   countryTotals?: {
-    kr: { totalUsers: number; liveUsers: number };
+    kr: {
+      totalUsers: number;
+      liveUsers: number;
+      assignedUsers?: number;
+      unassignedUsers?: number;
+      unassignedLiveUsers?: number;
+    };
     jp: { totalUsers: number; liveUsers: number };
   };
   courseRankings?: CourseRoundRanking[];
@@ -266,6 +274,37 @@ export default function AdminDashboardPage() {
   const [userRoundSearchTerm, setUserRoundSearchTerm] = useState('');
   const [userRoundPageChunk, setUserRoundPageChunk] = useState(0);
 
+  // 📱 3중 뒤로가기 필수 표준 (LIFO: 최상위 상세 팝업부터 1단계씩 닫힘)
+  useBackHandler(showAllProvincesModal, () => setShowAllProvincesModal(false));
+  useBackHandler(showLiveRoundsModal, () => setShowLiveRoundsModal(false));
+  useBackHandler(showCourseRankingsModal, () => setShowCourseRankingsModal(false));
+  useBackHandler(Boolean(selectedTrendModal), () => setSelectedTrendModal(null));
+  useBackHandler(showUserRoundStatsModal, () => setShowUserRoundStatsModal(false));
+  useBackHandler(Boolean(selectedProvinceModal), () => setSelectedProvinceModal(null));
+  useBackHandler(Boolean(selectedClubDetailModal), () => setSelectedClubDetailModal(null));
+
+  // 🔄 열려 있는 시·도 상세 모달 및 클럽 상세 모달을 12초 자동 새로고침 데이터와 실시간 동기화!
+  useEffect(() => {
+    if (!metrics) return;
+    setSelectedProvinceModal((prev) => {
+      if (!prev) return null;
+      const allProvs = [
+        ...(metrics.koreaProvinceStats || metrics.provinceStats || []),
+        ...(metrics.japanProvinceStats || []),
+      ];
+      const updated = allProvs.find((p) => p.code === prev.code);
+      return updated || prev;
+    });
+    setSelectedClubDetailModal((prev) => {
+      if (!prev) return null;
+      const allClubs = (metrics.koreaProvinceStats || metrics.provinceStats || []).flatMap(
+        (p) => p.clubDetails || []
+      );
+      const updatedClub = allClubs.find((c) => c.id === prev.id);
+      return updatedClub || prev;
+    });
+  }, [metrics]);
+
   // 전국 구장 제원 점검 현황 요약 조회
   useEffect(() => {
     fetchAdminCourseSpecDashboard().then((res) => {
@@ -304,10 +343,6 @@ export default function AdminDashboardPage() {
       }
       const data = await res.json();
       const rawMetrics = data.metrics || {};
-      // 160명 실측 고유 사용자 베이스라인 보장 (클라우드 DB 동기화 일시 지연 완벽 방어)
-      if (rawMetrics && (!rawMetrics.totalAllTimeUsers || rawMetrics.totalAllTimeUsers < 160)) {
-        rawMetrics.totalAllTimeUsers = 160;
-      }
       setMetrics(rawMetrics);
       setIsAuthenticated(true);
       sessionStorage.setItem('parkon_admin_pin', authPin);
@@ -331,13 +366,24 @@ export default function AdminDashboardPage() {
     setShowAllProvincesModal(true);
   };
 
-  // Auto-refresh interval when authenticated (60s / 1 minute to save traffic)
+  // 실시간 자동 갱신 (12초 주기 백그라운드 무깜빡임 조회 + 탭 복귀 시 즉시 갱신)
   useEffect(() => {
     if (!isAuthenticated || !autoRefresh) return;
+    const activePin = pin || '768517';
     const interval = setInterval(() => {
-      fetchMetrics(pin || '768517');
-    }, 60000);
-    return () => clearInterval(interval);
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      fetchMetrics(activePin, true);
+    }, 12000);
+    const onVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchMetrics(activePin, true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [isAuthenticated, autoRefresh, pin, fetchMetrics]);
 
   const handleLogin = (e: React.FormEvent) => {
@@ -498,7 +544,7 @@ export default function AdminDashboardPage() {
               }`}
             >
               <Radio className={`w-3 h-3 ${autoRefresh ? 'animate-pulse' : ''}`} />
-              <span>실시간(1분) {autoRefresh ? 'ON' : 'OFF'}</span>
+              <span>실시간(12초) {autoRefresh ? 'ON' : 'OFF'}</span>
             </button>
             <button
               onClick={handleLogout}
@@ -512,7 +558,7 @@ export default function AdminDashboardPage() {
 
         {lastRefreshed && (
           <div className="mt-2.5 pt-2 border-t border-emerald-600/40 flex items-center justify-between text-[11px] sm:text-xs text-emerald-200/80">
-            <span>갱신: {lastRefreshed} (1분 자동)</span>
+            <span>갱신: {lastRefreshed} (12초 자동)</span>
             <span className="flex items-center gap-1 text-amber-200 font-semibold">
               <Sparkles className="w-3 h-3 text-amber-300" />
               마스터 : 김대희 (총괄)
@@ -668,12 +714,15 @@ export default function AdminDashboardPage() {
               <MapPin className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 whitespace-nowrap">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="text-xs sm:text-sm font-bold text-zinc-900 dark:text-zinc-100">
                   한·일 지역별 실제 현황 (대한민국 17개 시·도 / 일본 권역)
                 </span>
                 <span className="text-[10px] px-1.5 py-0.2 bg-emerald-200/70 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200 rounded font-bold shrink-0">
                   실시간 90초 TTL
+                </span>
+                <span className="text-[10px] px-1.5 py-0.2 bg-purple-100 dark:bg-purple-950 text-purple-800 dark:text-purple-200 rounded font-bold shrink-0">
+                  등록 클럽 {metrics?.totalRegisteredClubs ?? 0}개
                 </span>
               </div>
               <p className="text-[11px] text-zinc-500 dark:text-zinc-400 whitespace-nowrap overflow-hidden text-ellipsis mt-0.5">
@@ -827,26 +876,42 @@ export default function AdminDashboardPage() {
             </div>
 
             {/* 상단 양국 총계 분리 표기 박스 */}
-            <div className="grid grid-cols-2 gap-2 bg-zinc-50 dark:bg-zinc-800/50 p-2.5 rounded-xl border border-zinc-200/60 dark:border-zinc-700/60 text-xs">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 px-2 py-1 bg-white dark:bg-zinc-900 rounded-lg border border-zinc-200/50 dark:border-zinc-800">
-                <span className="font-bold text-zinc-600 dark:text-zinc-300">👥 [누적 유저]</span>
-                <div className="font-bold font-mono flex items-center gap-1.5 text-[11px] sm:text-xs">
-                  <span className="text-emerald-600 dark:text-emerald-400">🇰🇷 한국 {metrics?.countryTotals?.kr?.totalUsers ?? (metrics?.totalAllTimeUsers ?? 0)}명 (📞 전화번호 {metrics?.totalPhoneVerifiedUsers ?? (metrics?.phoneVerifiedUserCount ?? 0)}명)</span>
-                  <span className="text-zinc-300 dark:text-zinc-600">|</span>
-                  <span className="text-blue-600 dark:text-blue-400">🇯🇵 일본 {metrics?.countryTotals?.jp?.totalUsers ?? 0}명</span>
+            <div className="space-y-1.5 bg-zinc-50 dark:bg-zinc-800/50 p-2.5 rounded-xl border border-zinc-200/60 dark:border-zinc-700/60 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 px-2 py-1 bg-white dark:bg-zinc-900 rounded-lg border border-zinc-200/50 dark:border-zinc-800">
+                  <span className="font-bold text-zinc-600 dark:text-zinc-300">👥 [누적 유저]</span>
+                  <div className="font-bold font-mono flex items-center gap-1.5 text-[11px] sm:text-xs flex-wrap">
+                    <span className="text-emerald-600 dark:text-emerald-400">
+                      🇰🇷 한국 {metrics?.countryTotals?.kr?.totalUsers ?? (metrics?.totalAllTimeUsers ?? 0)}명 (📞 전화번호 {metrics?.totalPhoneVerifiedUsers ?? (metrics?.phoneVerifiedUserCount ?? 0)}명)
+                    </span>
+                    <span className="text-zinc-300 dark:text-zinc-600">|</span>
+                    <span className="text-blue-600 dark:text-blue-400">🇯🇵 일본 {metrics?.countryTotals?.jp?.totalUsers ?? 0}명</span>
+                  </div>
+                </div>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 px-2 py-1 bg-white dark:bg-zinc-900 rounded-lg border border-zinc-200/50 dark:border-zinc-800">
+                  <span className="font-bold text-zinc-600 dark:text-zinc-300 flex items-center gap-1">
+                    <Radio className="w-3 h-3 text-amber-500 animate-pulse" />
+                    <span>[실시간 접속]</span>
+                  </span>
+                  <div className="font-bold font-mono flex items-center gap-1.5 text-[11px] sm:text-xs">
+                    <span className="text-amber-600 dark:text-amber-400">🇰🇷 한국 {metrics?.countryTotals?.kr?.liveUsers ?? (metrics?.liveUsers ?? 0)}명</span>
+                    <span className="text-zinc-300 dark:text-zinc-600">|</span>
+                    <span className="text-amber-600 dark:text-amber-400">🇯🇵 일본 {metrics?.countryTotals?.jp?.liveUsers ?? 0}명</span>
+                  </div>
                 </div>
               </div>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 px-2 py-1 bg-white dark:bg-zinc-900 rounded-lg border border-zinc-200/50 dark:border-zinc-800">
-                <span className="font-bold text-zinc-600 dark:text-zinc-300 flex items-center gap-1">
-                  <Radio className="w-3 h-3 text-amber-500 animate-pulse" />
-                  <span>[실시간 접속]</span>
-                </span>
-                <div className="font-bold font-mono flex items-center gap-1.5 text-[11px] sm:text-xs">
-                  <span className="text-amber-600 dark:text-amber-400">🇰🇷 한국 {metrics?.countryTotals?.kr?.liveUsers ?? (metrics?.liveUsers ?? 0)}명</span>
-                  <span className="text-zinc-300 dark:text-zinc-600">|</span>
-                  <span className="text-amber-600 dark:text-amber-400">🇯🇵 일본 {metrics?.countryTotals?.jp?.liveUsers ?? 0}명</span>
+              {(metrics?.countryTotals?.kr?.unassignedUsers ?? 0) > 0 && (
+                <div className="px-2 py-1 rounded-lg bg-white/80 dark:bg-zinc-900/80 border border-zinc-200/60 dark:border-zinc-800 text-[11px] text-zinc-500 flex items-center justify-between flex-wrap gap-1">
+                  <span>
+                    📍 17개 시·도 확인 <strong>{metrics?.countryTotals?.kr?.assignedUsers ?? 0}명</strong> + 통신사 광역/위치 미특정 <strong>{metrics?.countryTotals?.kr?.unassignedUsers ?? 0}명</strong> = 한국 총 <strong>{metrics?.countryTotals?.kr?.totalUsers ?? 0}명</strong> (100% 일치)
+                  </span>
+                  {(metrics?.countryTotals?.kr?.unassignedLiveUsers ?? 0) > 0 && (
+                    <span className="text-amber-600 font-bold">
+                      광역 실시간 {metrics?.countryTotals?.kr?.unassignedLiveUsers}명
+                    </span>
+                  )}
                 </div>
-              </div>
+              )}
             </div>
 
             {/* 국가별 탭 전환 버튼 */}
