@@ -472,7 +472,7 @@ function ResultContent() {
   // Toggle between Official and Practice/Test mode
   const handleToggleOfficial = () => {
     if (!session.isGpsVerified && session.isOfficial === false) {
-      alert(isJapanese ? '現地のGPS認証がない場合、公式戦績・統計には反映できません。' : '실제 구장 현장 GPS 인증이 없는 경우, 대표님 원칙에 따라 공식 전적 및 통계에 반영할 수 없습니다.');
+      alert(isJapanese ? '現地のGPS認証がない場合、公式戦績・統計には反映できません。' : '실제 구장 현장 GPS 인증이 없는 경우, 공식 운영 원칙에 따라 공식 전적 및 통계에 반영할 수 없습니다.');
       return;
     }
     const updated: RoundSession = {

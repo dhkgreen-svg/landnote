@@ -124,12 +124,19 @@ export default function RulesPage() {
     questionTextRef.current = questionText;
   }, [questionText]);
 
-  // Load saved font size preference
+  // Load saved font size preference & URL view query
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('parkon_rules_fontsize') as 'normal' | 'large' | 'xlarge';
       if (saved && ['normal', 'large', 'xlarge'].includes(saved)) {
         setFontSizeMode(saved);
+      }
+      const params = new URLSearchParams(window.location.search);
+      const view = params.get('view');
+      if (view === 'articles') {
+        setRulebookViewMode('articles');
+      } else if (view === 'webtoon') {
+        setRulebookViewMode('webtoon');
       }
     }
   }, []);

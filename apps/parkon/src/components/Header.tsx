@@ -9,7 +9,6 @@ import { getOrGenerateMemberCode, getSavedMemberCode, isPlaceholderName, syncMem
 import { supabase } from '@/lib/supabase';
 import { hydrateParkOnFromSupabaseUser, isLikelyKoreanRealName } from '@/lib/supabaseAuth';
 import { KakaoLoginModal } from './KakaoLoginModal';
-import { HelpRulesHubModal } from './HelpRulesHubModal';
 import { RoundSettingsModal } from './RoundSettingsModal';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { calculateTier, getUserCompleted9Holes } from '@/lib/courseBlockTier';
@@ -33,7 +32,6 @@ export function Header() {
 
   const [mounted, setMounted] = useState(false);
   const [showKakaoModal, setShowKakaoModal] = useState(false);
-  const [showHelpRulesModal, setShowHelpRulesModal] = useState(false);
   const [showRoundSettingsModal, setShowRoundSettingsModal] = useState(false);
   const [modalMode, setModalMode] = useState<'login' | 'profile'>('login');
   const [kakaoUser, setKakaoUser] = useState<KakaoAuthUser | null>(null);
@@ -174,7 +172,7 @@ export function Header() {
         });
       } else if (type === 'RULES') {
         setPendingGuard({
-          url: '/rules',
+          url: url || '/guide',
           type: 'RULES',
           icon: '❓',
           title: isJapanese ? 'ラウンド中にルールを確認しますか？' : isEnglish ? 'Check Rules During Round?' : '지금 라운드 중에 룰 질문을 하시겠습니까?',
@@ -294,14 +292,15 @@ export function Header() {
               <Newspaper className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-purple-700 stroke-[2.5]" />
             </Link>
 
-            {/* 1. 가이드 & 룰 센터 (물음표 3단 허브 모달) 버튼 */}
-            <button
-              type="button"
-              onClick={() => setShowHelpRulesModal(true)}
-              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-amber-100 text-emerald-800 hover:text-amber-950 border border-amber-300 shadow-md flex items-center justify-center transition active:scale-95 shrink-0 cursor-pointer"
+            {/* 1. 파크골프 가이드 & 공식 룰 버튼 */}
+            <Link
+              href="/guide"
+              onClick={(e) => handleNavClick(e, '/guide', 'RULES')}
+              aria-label={isJapanese ? 'パークゴルフガイド・公式ルール' : '파크골프 가이드 및 공식 룰'}
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-amber-100 text-emerald-800 hover:text-amber-950 border border-amber-300 shadow-md flex items-center justify-center transition active:scale-95 shrink-0"
             >
               <HelpCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
-            </button>
+            </Link>
 
             {/* 2. 전국 구장 (장소 찾기) 버튼 */}
             <Link
@@ -380,12 +379,6 @@ export function Header() {
           </div>
         </div>
       )}
-
-      {/* 가이드 & 룰 3단 통합 허브 모달 */}
-      <HelpRulesHubModal
-        isOpen={showHelpRulesModal}
-        onClose={() => setShowHelpRulesModal(false)}
-      />
 
       {/* 카카오 로그인 모달 */}
       <KakaoLoginModal

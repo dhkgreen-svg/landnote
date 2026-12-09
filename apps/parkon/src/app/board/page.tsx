@@ -825,7 +825,7 @@ export default function CommunityBoardPage() {
               <div className="flex items-center justify-between">
                 <span className="text-xs font-black text-amber-300 flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4" />
-                  <span>{isJapanese ? '金大熙(キム・デヒ)代表 ＆ 開発チームより' : '김대희 대표 & 개발팀 드림'}</span>
+                  <span>{isJapanese ? 'PARKY 開発チームより' : '파키 개발팀 (PARKY Dev Team)'}</span>
                 </span>
                 <span className="text-[10px] bg-emerald-500/30 text-emerald-200 px-2 py-0.5 rounded-full font-bold">
                   {isJapanese ? '24時間オープン疎通' : '24시간 열린 소통'}
@@ -833,8 +833,8 @@ export default function CommunityBoardPage() {
               </div>
               <p className="text-xs text-stone-200 leading-relaxed font-medium">
                 {isJapanese
-                  ? 'パークゴルフ オールインワンをご利用いただき、不便な点、修正が必要な球場情報、ご希望の新機能がございましたら、いつでもお気軽にお寄せください。代表と開発チームが直接確認し、改善アップデートでお応えいたします。'
-                  : '파키 앱 (PARKY APP)을 이용하시며 불편했던 점, 잘못된 구장 정보, 바라는 새 기능이 있다면 언제든 남겨주세요! 대표와 개발팀이 모든 글을 직접 정독하고 개선 업데이트로 보답하겠습니다.'}
+                  ? 'パークゴルフ オールインワンをご利用いただき、不便な点、修正が必要な球場情報、ご希望の新機能がございましたら、いつでもお気軽にお寄せください。PARKY 開発チームが直接確認し、改善アップデートでお応えいたします。'
+                  : '파키 앱 (PARKY APP)을 이용하시며 불편했던 점, 잘못된 구장 정보, 바라는 새 기능이 있다면 언제든 남겨주세요! 파키 개발팀이 모든 글을 직접 정독하고 개선 업데이트로 보답하겠습니다.'}
               </p>
               <button
                 type="button"
