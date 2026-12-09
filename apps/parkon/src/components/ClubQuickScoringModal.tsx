@@ -1400,6 +1400,8 @@ export function ClubQuickScoringModal({
       onClose();
       return;
     }
+    // 결과 화면에서 점수 검수·수정 화면(REVIEW)으로 되돌아가면 다시 '집계 중(DRAFT)' 상태로 전환하여 중간 이탈 시 이어서 집계 보장
+    setIsResultConfirmed(false);
     setStep('REVIEW');
   }, [enteredFromHistory, initialChronicle, onClose, returnToPastHistoryList]);
 
@@ -1412,8 +1414,13 @@ export function ClubQuickScoringModal({
       setStep('RANKING');
       return;
     }
+    if (isOpenTournament) {
+      loadOpenTournamentRecordsAsync()
+        .then((recs) => setOpenTournamentHistory(recs))
+        .catch(() => setOpenTournamentHistory(loadOpenTournamentRecordsSync()));
+    }
     setStep('INPUT');
-  }, [enteredFromHistory, initialChronicle, returnToPastHistoryList]);
+  }, [enteredFromHistory, initialChronicle, isOpenTournament, returnToPastHistoryList]);
 
   const handleHeaderBackOrClose = useCallback(() => {
     if (step === 'RANKING') {
@@ -2032,8 +2039,9 @@ export function ClubQuickScoringModal({
   useEffect(() => {
     if (!isOpen || (step !== 'REVIEW' && step !== 'RANKING') || groups.length === 0 || isDeletedRef.current) return;
 
+    // STEP 2(점수 검수·수정 중)에 머물러 있으면 무조건 'DRAFT(집계 중)', STEP 3(결과 보기) 진입 시에만 'CONFIRMED(집계 완료)'
     const currentRecordStatus: 'DRAFT' | 'CONFIRMED' =
-      step === 'RANKING' || isResultConfirmed ? 'CONFIRMED' : 'DRAFT';
+      step === 'RANKING' ? 'CONFIRMED' : 'DRAFT';
     const currentLastStep: 'REVIEW' | 'RANKING' = step === 'RANKING' ? 'RANKING' : 'REVIEW';
 
     if (isIndividual) {
@@ -2095,6 +2103,7 @@ export function ClubQuickScoringModal({
       cid,
       currentRecordStatus,
       currentLastStep,
+      activeGroupIdx,
       eventTitle,
       courseName,
       heldDate,
@@ -2175,6 +2184,7 @@ export function ClubQuickScoringModal({
       quickScoreSettings: {
         recordStatus: currentRecordStatus,
         lastStep: currentLastStep,
+        lastActiveGroupIdx: activeGroupIdx,
         scoringMethod,
         foursomeSubMode,
         foursomeSeniorTieBreak,
@@ -2260,6 +2270,7 @@ export function ClubQuickScoringModal({
     allRankings,
     foursomeRankings,
     groups,
+    activeGroupIdx,
     totalHolesCount,
     totalPlayersCount,
     isResultConfirmed,
@@ -2267,11 +2278,15 @@ export function ClubQuickScoringModal({
 
   if (!isOpen || (!isIndividual && !isOpenTournament && !club)) return null;
 
-  const handleLoadSavedOpenTournament = (rec: ClubChronicleTournament, fromHistoryPopup = false) => {
+  const handleLoadSavedOpenTournament = (
+    rec: ClubChronicleTournament,
+    fromHistoryPopup = false,
+    forceStep?: 'REVIEW' | 'RANKING'
+  ) => {
     isDeletedRef.current = false;
     setConfirmDeleteChronicle(false);
     setEnteredFromHistory(fromHistoryPopup);
-    const isDraft = rec.quickScoreSettings?.recordStatus === 'DRAFT';
+    const isDraft = forceStep ? forceStep === 'REVIEW' : rec.quickScoreSettings?.recordStatus === 'DRAFT';
     setIsResultConfirmed(!isDraft);
     setActiveChronicleId(rec.id);
     setEventTitle(rec.title || '파크골프 시합 성적표');
@@ -2316,13 +2331,18 @@ export function ClubQuickScoringModal({
     if (Array.isArray(rec.quickScoreGroups) && rec.quickScoreGroups.length > 0) {
       setGroups(rec.quickScoreGroups as QuickScoreGroup[]);
     }
-    setActiveGroupIdx(0);
+    const savedGroupCount = Array.isArray(rec.quickScoreGroups) ? rec.quickScoreGroups.length : 0;
+    const restoredGroupIdx =
+      isDraft && typeof rec.quickScoreSettings?.lastActiveGroupIdx === 'number' && savedGroupCount > 0
+        ? Math.min(Math.max(0, rec.quickScoreSettings.lastActiveGroupIdx), savedGroupCount - 1)
+        : 0;
+    setActiveGroupIdx(restoredGroupIdx);
     setRankingSearchQuery('');
     setRankingRenderLimit(100);
     setGroupsRenderLimit(20);
     setRankingSubView('OVERALL');
     setAutoSavedAt('불러옴');
-    setStep(isDraft ? 'REVIEW' : 'RANKING');
+    setStep(forceStep || (isDraft ? 'REVIEW' : 'RANKING'));
   };
 
   const handleSyncOpenTournamentToClub = () => {
@@ -3696,7 +3716,19 @@ export function ClubQuickScoringModal({
                   <button
                     type="button"
                     data-testid="btn-open-photo-input-popup"
-                    onClick={() => setInputPopupMode('PHOTO')}
+                    onClick={() => {
+                      // 시합 성적 정리 메인 메뉴에서 [스코어카드 사진 판독]을 새로 열 때는 이전 보관 시합과 섞이지 않도록 새 시합 세션으로 시작
+                      if (isOpenTournament && groups.length > 0 && stagedPhotos.length === 0) {
+                        const m = new Date().getMonth() + 1;
+                        setActiveChronicleId(`open_tourney_${Date.now()}`);
+                        setEventTitle(`${m}월 파크골프 시합 성적표`);
+                        setGroups([]);
+                        setAutoSavedAt('');
+                        setIsResultConfirmed(false);
+                        setEnteredFromHistory(false);
+                      }
+                      setInputPopupMode('PHOTO');
+                    }}
                     className="w-full p-3.5 rounded-2xl bg-gradient-to-r from-emerald-700 via-emerald-800 to-teal-800 hover:from-emerald-600 hover:to-teal-700 text-white shadow-md border-2 border-emerald-500/60 flex items-center justify-between gap-2 cursor-pointer active:scale-[0.98] transition text-left"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -3739,15 +3771,15 @@ export function ClubQuickScoringModal({
                           </div>
                           <div className="text-[11px] font-bold text-stone-500 truncate">
                             {(() => {
-                              if (openTournamentHistory.length === 0) return '정리한 지난 시합 · 수정 중 기록 확인';
+                              if (openTournamentHistory.length === 0) return '집계 중인 작업 · 지난 시합 성적 확인';
                               const draftCnt = openTournamentHistory.filter(
                                 (r) => r.quickScoreSettings?.recordStatus === 'DRAFT'
                               ).length;
                               const doneCnt = openTournamentHistory.length - draftCnt;
                               if (draftCnt > 0) {
-                                return `✏️ 수정·계산 중 ${draftCnt}건 · 확정 ${doneCnt}건 보관 중`;
+                                return `⏳ 집계 중 ${draftCnt}건 · ✅ 완료 ${doneCnt}건 (눌러서 이어서 작업)`;
                               }
-                              return `지난 성적 ${openTournamentHistory.length}건 자동 보관 중`;
+                              return `✅ 집계 완료 ${openTournamentHistory.length}건 자동 보관 중`;
                             })()}
                           </div>
                         </div>
@@ -3783,46 +3815,14 @@ export function ClubQuickScoringModal({
                   )}
                 </div>
 
-                {/* ✏️ 수정·계산 중이던 임시보관 시합이 있으면 1탭으로 즉시 복구 안내 */}
-                {isOpenTournament &&
-                  groups.length === 0 &&
-                  (() => {
-                    const latestDraft = openTournamentHistory.find(
-                      (r) => r.quickScoreSettings?.recordStatus === 'DRAFT'
-                    );
-                    if (!latestDraft) return null;
-                    return (
-                      <div
-                        data-testid="banner-resume-latest-draft"
-                        className="p-3 bg-amber-50 border-2 border-amber-400 rounded-2xl flex items-center justify-between gap-2.5 shadow-2xs"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-black text-amber-950 truncate">
-                            ✏️ 수정·계산 중이던 시합이 자동 보관되어 있습니다
-                          </div>
-                          <div className="text-[11px] font-bold text-stone-700 truncate mt-0.5">
-                            {latestDraft.title} · {latestDraft.courseName} ({latestDraft.totalParticipants}명)
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          data-testid="btn-resume-latest-draft"
-                          onClick={() => handleLoadSavedOpenTournament(latestDraft, false)}
-                          className="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-black shrink-0 cursor-pointer shadow-xs"
-                        >
-                          이어서 수정 ▶
-                        </button>
-                      </div>
-                    );
-                  })()}
-
                 {ocrNotice && (
                   <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-xl text-xs font-bold text-amber-950 text-left">
                     {ocrNotice}
                   </div>
                 )}
 
-                {totalPlayersCount > 0 && (
+                {/* 시합 성적 정리(isOpenTournament)는 [최근 정리한 시합 성적 다시 보기] 팝업에서 집계 중/완료 기록으로 바로 복귀하므로 하단 중복 버튼 숨김 */}
+                {!isOpenTournament && totalPlayersCount > 0 && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <button
                       type="button"
@@ -6562,16 +6562,23 @@ export function ClubQuickScoringModal({
                   </p>
                 </div>
               ) : (
-                openTournamentHistory.map((rec, idx) => {
+                [...openTournamentHistory]
+                  .sort((a, b) => {
+                    const aDraft = a.quickScoreSettings?.recordStatus === 'DRAFT' ? 0 : 1;
+                    const bDraft = b.quickScoreSettings?.recordStatus === 'DRAFT' ? 0 : 1;
+                    return aDraft - bDraft;
+                  })
+                  .map((rec, idx) => {
                   const hasOriginal = hasTournamentOriginalPhotos(rec);
                   const isDraftRec = rec.quickScoreSettings?.recordStatus === 'DRAFT';
+                  const savedGroupIdx = rec.quickScoreSettings?.lastActiveGroupIdx ?? 0;
                   return (
                     <div
                       key={rec.id}
                       data-testid={`past-tournament-history-item-${idx}`}
                       className={`flex items-center justify-between gap-2.5 rounded-2xl p-3 transition shadow-2xs border-2 ${
                         isDraftRec
-                          ? 'bg-amber-50/80 hover:bg-amber-100/70 border-amber-400'
+                          ? 'bg-amber-50/85 hover:bg-amber-100/75 border-amber-400'
                           : 'bg-indigo-50/45 hover:bg-indigo-50 border-indigo-200'
                       }`}
                     >
@@ -6590,7 +6597,7 @@ export function ClubQuickScoringModal({
                               data-testid="badge-history-status-draft"
                               className="px-2 py-0.5 rounded-lg bg-amber-500 text-stone-950 text-[10.5px] font-black shrink-0"
                             >
-                              ✏️ 수정 · 계산 중
+                              ⏳ 집계 중 (수정 중)
                             </span>
                           ) : (
                             <span
@@ -6621,10 +6628,26 @@ export function ClubQuickScoringModal({
                         <div className="text-[11px] font-bold text-stone-600 truncate">
                           📅 {rec.heldAt} · ⛳ {rec.courseName} · 👥 참가 {rec.totalParticipants}명
                           {rec.totalHoles ? ` (${rec.totalHoles}홀)` : ''}
+                          {isDraftRec ? ` · ${savedGroupIdx + 1}조 작업 위치 자동 복귀` : ''}
                         </div>
                       </button>
 
                       <div className="flex items-center gap-1.5 shrink-0">
+                        {!isDraftRec && Array.isArray(rec.quickScoreGroups) && rec.quickScoreGroups.length > 0 && (
+                          <button
+                            type="button"
+                            data-testid={`btn-edit-open-tournament-${idx}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleLoadSavedOpenTournament(rec, true, 'REVIEW');
+                              setShowPastHistoryPopup(false);
+                            }}
+                            className="px-2.5 py-2 rounded-xl text-[11px] font-black bg-white hover:bg-emerald-50 text-emerald-900 border border-emerald-300 cursor-pointer transition active:scale-95"
+                            title="스코어판 점수 다시 수정"
+                          >
+                            ✏️ 수정
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -6637,7 +6660,7 @@ export function ClubQuickScoringModal({
                               : 'bg-indigo-700 hover:bg-indigo-800 text-white'
                           }`}
                         >
-                          {isDraftRec ? '이어서 수정 ▶' : '열기 ▶'}
+                          {isDraftRec ? '이어서 집계 ▶' : '결과 보기 ▶'}
                         </button>
                         <button
                           type="button"

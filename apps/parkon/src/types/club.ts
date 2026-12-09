@@ -151,6 +151,7 @@ export interface ClubMember {
   duesPaidAt?: string; // [NEW] 연회비 납부 일자 (예: 2026-09-19)
   duesAmount?: number; // [NEW] 납부 금액 (예: 50000)
   duesNotes?: string; // [NEW] 납부 방식 / 메모 (예: '계좌 입금', '현금 수납')
+  duesByPeriod?: Record<string, { paid: boolean; amount: number }>; // [NEW] 기간별('ANNUAL' 또는 '2026-12' 등 월별) 납부 여부 + 납부 금액
   memberCode?: string; // [NEW] 7자리 고유 회원번호 (e.g. 'PKY-7788')
   diamondTier?: string; // [NEW] 컬러 다이아몬드 티어 코드 (e.g. 'GOLDEN_HALL', 'BLUE_DIA')
   totalCompleted9Holes?: number; // [NEW] 누적 9홀 완주 횟수
@@ -214,6 +215,7 @@ export interface ClubChronicleTournament {
     scoringMethod?: 'STROKE' | 'NEW_PERIO' | 'FOURSOME';
     recordStatus?: 'DRAFT' | 'CONFIRMED';
     lastStep?: 'REVIEW' | 'RANKING';
+    lastActiveGroupIdx?: number;
     foursomeSubMode?: 'STROKE' | 'MATCH';
     foursomeSeniorTieBreak?: boolean;
     newPerioMode?: 'AUTO' | 'MANUAL';
@@ -285,6 +287,8 @@ export interface ParkGolfClub {
   recruitTargetDate?: string;        // [NEW] 모집 예정 시기 (예: '2026년 10월 모집 예정')
   recruitNotes?: string;             // [NEW] 모집 요강 안내
   annualDuesAmount?: number;         // [NEW] 클럽 기준 연회비 금액 (기본값: 50,000원)
+  defaultMonthlyDuesAmount?: number; // [NEW] 클럽 기준 월회비 금액 (기본값: 20,000원)
+  activeDuesPeriod?: string;         // [NEW] 현재 선택된 회비 수납 기준 ('ANNUAL' 또는 'YYYY-MM', 예: '2026-12')
   duesByRole?: { PRESIDENT: number; EXECUTIVE: number; MEMBER: number }; // [NEW] 직책별 차등 연회비
   accountingLedger?: ClubAccountingEntry[]; // [NEW] 클럽 회계 수입/지출 장부
   createdAt: string;
