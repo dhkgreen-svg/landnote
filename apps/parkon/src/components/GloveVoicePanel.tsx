@@ -132,6 +132,9 @@ export function GloveVoicePanel({
       rec.interimResults = true;
       rec.maxAlternatives = 1;
 
+      let lastInterim = '';
+      let handledInSession = false;
+
       rec.onstart = () => {
         setIsListening(true);
       };
@@ -147,10 +150,31 @@ export function GloveVoicePanel({
             interimStr += piece + ' ';
           }
         }
-        if (interimStr.trim()) {
-          setHeardText(interimStr.trim());
+        const trimmedInterim = interimStr.trim();
+        if (trimmedInterim) {
+          lastInterim = trimmedInterim;
+          setHeardText(trimmedInterim);
+          // 안드로이드 크롬에서 isFinal 지연 없이 '입력' / '확인' 즉시 반응
+          if (!handledInSession) {
+            const p = propsRef.current;
+            const isEcho = /몇\s*타입니까|몇\s*타\??$|입력하실\s*때|이동하겠습니다|말씀해\s*주세요|입력하겠습니다/.test(trimmedInterim);
+            if (!isEcho) {
+              if (!p.isScoringStarted && /(?:타수|다수|다소|타스|타소|파수|가수|하수|스코어)?\s*(?:입력|임력)/.test(trimmedInterim)) {
+                handledInSession = true;
+                handleTranscript(trimmedInterim);
+                return;
+              }
+              if (p.awaitingNextHole && /^(?:확인|다음\s*홀|맞아|맞아요)$/.test(trimmedInterim)) {
+                handledInSession = true;
+                handleTranscript(trimmedInterim);
+                return;
+              }
+            }
+          }
         }
-        if (finalStr.trim()) {
+        if (finalStr.trim() && !handledInSession) {
+          handledInSession = true;
+          lastInterim = '';
           const cleaned = finalStr.trim();
           setHeardText(cleaned);
           handleTranscript(cleaned);
@@ -167,10 +191,16 @@ export function GloveVoicePanel({
 
       rec.onend = () => {
         setIsListening(false);
+        if (!handledInSession && lastInterim) {
+          const fallback = lastInterim;
+          lastInterim = '';
+          handledInSession = true;
+          handleTranscript(fallback);
+        }
         if (enabledRef.current && !isSpeakingRef.current) {
           restartTimerRef.current = setTimeout(() => {
             startRecognitionNow();
-          }, 250);
+          }, 300);
         }
       };
 
@@ -178,6 +208,11 @@ export function GloveVoicePanel({
       rec.start();
     } catch {
       setIsListening(false);
+      if (enabledRef.current && !isSpeakingRef.current) {
+        restartTimerRef.current = setTimeout(() => {
+          startRecognitionNow();
+        }, 600);
+      }
     }
   };
 
