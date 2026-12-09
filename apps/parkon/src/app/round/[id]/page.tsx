@@ -2839,7 +2839,7 @@ export default function RoundPlayPage() {
           onToggle={setGloveVoiceEnabled}
           holeStep={holeStep}
           actualHoleNumber={actualHoleNumber}
-          holeLabel={`${courseLetter}-${holeInCourse}번 홀`}
+          holeLabel={`${courseLetter} ${holeInCourse}번 홀`}
           currentPar={currentPar}
           isLeader={isFirstHole || isCurrentUserLeader}
           activePlayers={session.players

@@ -182,7 +182,8 @@ export function GloveVoicePanel({
   };
 
   const speakAndResume = (message: string) => {
-    setStatusPrompt(message);
+    const cleanMsg = message.replace(/([A-Z])-/g, '$1 ');
+    setStatusPrompt(cleanMsg);
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       if (enabledRef.current) startRecognitionNow();
       return;
@@ -193,7 +194,7 @@ export function GloveVoicePanel({
 
     try {
       window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(message);
+      const utter = new SpeechSynthesisUtterance(cleanMsg);
       utter.lang = 'ko-KR';
       utter.rate = 1.05;
 
