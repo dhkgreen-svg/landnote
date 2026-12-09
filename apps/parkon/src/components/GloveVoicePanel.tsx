@@ -285,7 +285,7 @@ export function GloveVoicePanel({
       utter.onerror = resume;
       window.speechSynthesis.speak(utter);
       // Safety fallback in case Android WebView TTS onend does not fire
-      setTimeout(resume, Math.min(4500, Math.max(1800, message.length * 110)));
+      setTimeout(resume, Math.min(12000, Math.max(2200, spokenMsg.length * 160)));
     } catch {
       isSpeakingRef.current = false;
       if (enabledRef.current) startRecognitionNow();
@@ -295,7 +295,7 @@ export function GloveVoicePanel({
   const handleTranscriptAlternatives = (alternatives: string[]) => {
     const primary = alternatives[0] || '';
     // 자체 TTS 에코(스피커 되울림) 무시
-    if (/몇\s*타입니까|몇\s*타\??$|홀입니다|이동하겠습니다|말씀해\s*주세요|입력하겠습니다/.test(primary)) {
+    if (/몇\s*타입니까|몇\s*타\??$|홀입니다|맞습니까|저장했습니다|이동하겠습니다|말씀해\s*주세요|입력하겠습니다/.test(primary)) {
       return;
     }
 
@@ -349,7 +349,7 @@ export function GloveVoicePanel({
 
     if (cmd.type === 'CONFIRM_START') {
       if (p.awaitingNextHole) {
-        speakAndResume('확인했습니다. 다음 홀로 이동하겠습니다.');
+        speakAndResume('저장했습니다.');
         p.onNextHole();
       } else if (p.holeStep === 'TEE_SHOT') {
         p.onConfirmTeeShot();
@@ -366,7 +366,7 @@ export function GloveVoicePanel({
     }
 
     if (cmd.type === 'NEXT_HOLE') {
-      speakAndResume('확인했습니다. 다음 홀로 이동하겠습니다.');
+      speakAndResume('저장했습니다.');
       p.onNextHole();
       return;
     }
@@ -393,7 +393,7 @@ export function GloveVoicePanel({
         const readback = p.activePlayers
           .map((pl) => `${pl.name} ${enteredScoresRef.current[pl.id] ?? ''}타`)
           .join(', ');
-        speakAndResume(`${readback}입니다. 맞으면 '확인'이라고 말씀해 주세요.`);
+        speakAndResume(`${readback}입니다. 맞습니까?`);
       } else {
         const summary = cmd.entries.map((e) => `${e.playerName} ${e.strokes}타`).join(', ');
         const nextIdx = Math.min(p.activePlayers.length - 1, p.promptIndex + cmd.entries.length);
@@ -430,7 +430,7 @@ export function GloveVoicePanel({
         const readback = p.activePlayers
           .map((pl) => `${pl.name} ${enteredScoresRef.current[pl.id] ?? ''}타`)
           .join(', ');
-        speakAndResume(`${readback}입니다. 맞으면 '확인'이라고 말씀해 주세요.`);
+        speakAndResume(`${readback}입니다. 맞습니까?`);
       }
       return;
     }
@@ -529,9 +529,11 @@ export function GloveVoicePanel({
           <div className="min-w-0">
             <p className="text-xs font-black text-amber-300 truncate">
               {isListening
-                ? isScoringStarted
+                ? awaitingNextHole
+                  ? '🎙️ 맞으면 "확인"이라고 말씀하세요'
+                  : isScoringStarted
                   ? '🎙️ 듣는 중... 숫자(타수)로 말씀하세요'
-                  : '🎙️ 대기 중... "입력" 또는 "타수 입력"이라고 말씀하세요'
+                  : '🎙️ 대기 중... "입력"이라고 말씀하세요'
                 : '🔊 음성 안내 중...'}
             </p>
             <p className="text-[11px] font-bold text-white truncate">
