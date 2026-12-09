@@ -3,7 +3,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, RotateCcw, Volume2 } from 'lucide-react';
 import {
-  parseKoreanVoiceScoreCommand,
+  pickBestVoiceCommand,
+  VoiceCommandResult,
   VoicePlayerRef,
 } from '@/lib/voiceScoringParser';
 import { requestWakeLock } from '@/lib/storage';
@@ -52,6 +53,7 @@ export function GloveVoicePanel({
   const enabledRef = useRef(enabled);
   const recognitionRef = useRef<any>(null);
   const isSpeakingRef = useRef(false);
+  const suppressRestartRef = useRef(false);
   const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAnnouncedHoleRef = useRef<string>('');
 
@@ -99,6 +101,7 @@ export function GloveVoicePanel({
   }, []);
 
   const stopRecognitionNow = () => {
+    suppressRestartRef.current = true;
     if (restartTimerRef.current) {
       clearTimeout(restartTimerRef.current);
       restartTimerRef.current = null;
@@ -108,6 +111,7 @@ export function GloveVoicePanel({
     } catch {
       // ignore
     }
+    recognitionRef.current = null;
     setIsListening(false);
   };
 
@@ -119,20 +123,17 @@ export function GloveVoicePanel({
       return;
     }
 
-    try {
-      recognitionRef.current?.abort?.();
-    } catch {
-      // ignore
-    }
+    stopRecognitionNow();
+    suppressRestartRef.current = false;
 
     try {
       const rec = new SR();
       rec.lang = 'ko-KR';
       rec.continuous = false; // Android Chrome works most reliably with single-utterance restart
       rec.interimResults = true;
-      rec.maxAlternatives = 1;
+      rec.maxAlternatives = 5;
 
-      let lastInterim = '';
+      let lastInterimAlts: string[] = [];
       let handledInSession = false;
 
       rec.onstart = () => {
@@ -140,50 +141,60 @@ export function GloveVoicePanel({
       };
 
       rec.onresult = (event: any) => {
-        let finalStr = '';
-        let interimStr = '';
+        const finalAlts: string[] = [];
+        const interimAlts: string[] = [];
         for (let i = event.resultIndex; i < event.results.length; i++) {
-          const piece = event.results[i][0]?.transcript || '';
-          if (event.results[i].isFinal) {
-            finalStr += piece + ' ';
-          } else {
-            interimStr += piece + ' ';
+          const res = event.results[i];
+          const altCount = Math.min(5, res.length || 1);
+          for (let k = 0; k < altCount; k++) {
+            const piece = (res[k]?.transcript || '').trim();
+            if (!piece) continue;
+            if (res.isFinal) {
+              finalAlts[k] = finalAlts[k] ? `${finalAlts[k]} ${piece}` : piece;
+            } else {
+              interimAlts[k] = interimAlts[k] ? `${interimAlts[k]} ${piece}` : piece;
+            }
           }
         }
-        const trimmedInterim = interimStr.trim();
-        if (trimmedInterim) {
-          lastInterim = trimmedInterim;
-          setHeardText(trimmedInterim);
+        const cleanInterims = interimAlts.filter(Boolean);
+        if (cleanInterims.length > 0) {
+          lastInterimAlts = cleanInterims;
+          setHeardText(cleanInterims[0]);
           // 안드로이드 크롬에서 isFinal 지연 없이 '입력' / '확인' 즉시 반응
           if (!handledInSession) {
             const p = propsRef.current;
-            const isEcho = /몇\s*타입니까|몇\s*타\??$|입력하실\s*때|이동하겠습니다|말씀해\s*주세요|입력하겠습니다/.test(trimmedInterim);
+            const isEcho = /몇\s*타입니까|몇\s*타\??$|홀입니다|이동하겠습니다|말씀해\s*주세요|입력하겠습니다/.test(cleanInterims[0]);
             if (!isEcho) {
-              if (!p.isScoringStarted && /(?:타수|다수|다소|타스|타소|파수|가수|하수|스코어)?\s*(?:입력|임력)/.test(trimmedInterim)) {
+              const picked = pickBestVoiceCommand(
+                cleanInterims,
+                p.activePlayers,
+                p.currentPar,
+                p.isScoringStarted && !p.awaitingNextHole
+              );
+              if (
+                (!p.isScoringStarted && picked.command.type === 'START_SCORE_ENTRY') ||
+                (p.awaitingNextHole && (picked.command.type === 'CONFIRM_START' || picked.command.type === 'NEXT_HOLE'))
+              ) {
                 handledInSession = true;
-                handleTranscript(trimmedInterim);
-                return;
-              }
-              if (p.awaitingNextHole && /^(?:확인|다음\s*홀|맞아|맞아요)$/.test(trimmedInterim)) {
-                handledInSession = true;
-                handleTranscript(trimmedInterim);
+                setHeardText(picked.transcript);
+                executeCommand(picked.command);
                 return;
               }
             }
           }
         }
-        if (finalStr.trim() && !handledInSession) {
+        const cleanFinals = finalAlts.filter(Boolean);
+        if (cleanFinals.length > 0 && !handledInSession) {
           handledInSession = true;
-          lastInterim = '';
-          const cleaned = finalStr.trim();
-          setHeardText(cleaned);
-          handleTranscript(cleaned);
+          lastInterimAlts = [];
+          handleTranscriptAlternatives(cleanFinals);
         }
       };
 
       rec.onerror = (e: any) => {
         setIsListening(false);
         if (e?.error === 'not-allowed' || e?.error === 'service-not-allowed') {
+          suppressRestartRef.current = true;
           setStatusPrompt('마이크 권한을 허용해 주세요.');
           onToggle(false);
         }
@@ -191,13 +202,14 @@ export function GloveVoicePanel({
 
       rec.onend = () => {
         setIsListening(false);
-        if (!handledInSession && lastInterim) {
-          const fallback = lastInterim;
-          lastInterim = '';
+        if (suppressRestartRef.current) return;
+        if (!handledInSession && lastInterimAlts.length > 0) {
+          const fallback = lastInterimAlts;
+          lastInterimAlts = [];
           handledInSession = true;
-          handleTranscript(fallback);
+          handleTranscriptAlternatives(fallback);
         }
-        if (enabledRef.current && !isSpeakingRef.current) {
+        if (enabledRef.current && !isSpeakingRef.current && !suppressRestartRef.current) {
           restartTimerRef.current = setTimeout(() => {
             startRecognitionNow();
           }, 300);
@@ -208,7 +220,7 @@ export function GloveVoicePanel({
       rec.start();
     } catch {
       setIsListening(false);
-      if (enabledRef.current && !isSpeakingRef.current) {
+      if (enabledRef.current && !isSpeakingRef.current && !suppressRestartRef.current) {
         restartTimerRef.current = setTimeout(() => {
           startRecognitionNow();
         }, 600);
@@ -265,7 +277,7 @@ export function GloveVoicePanel({
         resumed = true;
         isSpeakingRef.current = false;
         if (enabledRef.current) {
-          restartTimerRef.current = setTimeout(() => startRecognitionNow(), 350);
+          restartTimerRef.current = setTimeout(() => startRecognitionNow(), 800);
         }
       };
 
@@ -280,14 +292,26 @@ export function GloveVoicePanel({
     }
   };
 
-  const handleTranscript = (text: string) => {
+  const handleTranscriptAlternatives = (alternatives: string[]) => {
+    const primary = alternatives[0] || '';
     // 자체 TTS 에코(스피커 되울림) 무시
-    if (/몇\s*타입니까|몇\s*타\??$|입력하실\s*때|이동하겠습니다|말씀해\s*주세요|입력하겠습니다/.test(text)) {
+    if (/몇\s*타입니까|몇\s*타\??$|홀입니다|이동하겠습니다|말씀해\s*주세요|입력하겠습니다/.test(primary)) {
       return;
     }
 
     const p = propsRef.current;
-    const cmd = parseKoreanVoiceScoreCommand(text, p.activePlayers, p.currentPar);
+    const picked = pickBestVoiceCommand(
+      alternatives,
+      p.activePlayers,
+      p.currentPar,
+      p.isScoringStarted && !p.awaitingNextHole
+    );
+    setHeardText(picked.transcript);
+    executeCommand(picked.command);
+  };
+
+  const executeCommand = (cmd: VoiceCommandResult) => {
+    const p = propsRef.current;
 
     if (cmd.type === 'STOP_VOICE') {
       speakAndResume('장갑 모드를 종료합니다.');
@@ -313,7 +337,7 @@ export function GloveVoicePanel({
     if (cmd.type === 'SET_PAR') {
       p.onUpdatePar(cmd.par);
       if (!p.isScoringStarted) {
-        speakAndResume(`파${cmd.par}로 변경했습니다. 입력하실 때 '입력' 또는 '타수 입력'이라고 말씀해 주세요.`);
+        speakAndResume(`파${cmd.par}로 변경했습니다.`);
       } else {
         const curPlayer = p.activePlayers[p.promptIndex];
         speakAndResume(
@@ -329,7 +353,7 @@ export function GloveVoicePanel({
         p.onNextHole();
       } else if (p.holeStep === 'TEE_SHOT') {
         p.onConfirmTeeShot();
-        speakAndResume(`${p.holeLabel}입니다. 입력하실 때 '입력' 또는 '타수 입력'이라고 말씀해 주세요.`);
+        speakAndResume(`${p.holeLabel}입니다.`);
       }
       return;
     }
@@ -447,7 +471,7 @@ export function GloveVoicePanel({
       setAwaitingNextHole(false);
       enteredScoresRef.current = {};
       setHeardText('');
-      speakAndResume(`${holeLabel}입니다. 입력하실 때 '입력' 또는 '타수 입력'이라고 말씀해 주세요.`);
+      speakAndResume(`${holeLabel}입니다.`);
     }
 
     return () => {
@@ -520,7 +544,7 @@ export function GloveVoicePanel({
           {!isScoringStarted && (
             <button
               type="button"
-              onClick={() => handleTranscript('입력')}
+              onClick={() => executeCommand({ type: 'START_SCORE_ENTRY' })}
               className="px-2 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-stone-950 text-[10px] font-black cursor-pointer"
             >
               입력 시작

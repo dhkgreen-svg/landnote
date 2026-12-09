@@ -26,11 +26,11 @@ const KOREAN_WORD_NUMBERS: Array<[RegExp, number]> = [
   [/일곱\s*(?:타|점|개)?/g, 7],
   [/여섯\s*(?:타|점|개)?/g, 6],
   [/다섯\s*(?:타|점|개)?/g, 5],
-  [/(?:네\s*타|넷|너이|넉)/g, 4],
-  [/(?:세\s*타|셋|서이|석)/g, 3],
-  [/(?:두\s*타|둘|두이)/g, 2],
-  [/(?:한\s*타|하나)/g, 1],
-  [/십\s*(?:타|점)/g, 10],
+  [/(?:네\s*타|네타|내\s*타|내타|네다|내다|넷|너이|넉)/g, 4],
+  [/(?:세\s*타|세타|새\s*타|새타|서\s*타|서타|셋|서이|석)/g, 3],
+  [/(?:두\s*타|두타|둘|두이)/g, 2],
+  [/(?:한\s*타|한타|안타|하나)/g, 1],
+  [/십\s*(?:타|점)?/g, 10],
   [/구\s*(?:타|점)/g, 9],
   [/팔\s*(?:타|점)/g, 8],
   [/칠\s*(?:타|점)/g, 7],
@@ -42,11 +42,28 @@ const KOREAN_WORD_NUMBERS: Array<[RegExp, number]> = [
   [/일\s*(?:타|점)/g, 1],
 ];
 
+const STANDALONE_SINO_NUMBERS: Record<string, number> = {
+  일: 1,
+  이: 2,
+  삼: 3,
+  사: 4,
+  오: 5,
+  육: 6,
+  칠: 7,
+  팔: 8,
+  구: 9,
+  십: 10,
+};
+
 /**
  * 문장 조각에서 실제 타수(1~15)를 숫자 우선으로 추출한다.
  * 파크골프 현장 기준: 버디·보기 등은 참고사항이며 실제 타수 숫자가 최우선.
  */
-export function extractStrokeNumber(fragment: string, currentPar: number): number | null {
+export function extractStrokeNumber(
+  fragment: string,
+  currentPar: number,
+  allowStandaloneSino = false
+): number | null {
   const clean = fragment.trim();
   if (!clean) return null;
 
@@ -71,6 +88,11 @@ export function extractStrokeNumber(fragment: string, currentPar: number): numbe
     }
   }
 
+  // 2-2. 타수 입력 대기 중 한 글자 숫자 ("삼", "사", "오" 등)
+  if (allowStandaloneSino && STANDALONE_SINO_NUMBERS[clean] !== undefined) {
+    return STANDALONE_SINO_NUMBERS[clean];
+  }
+
   // 3. 골프 용어 보조 매핑 (숫자 없이 용어만 말한 경우)
   if (/홀인원/.test(clean)) return 1;
   if (/알바트로스/.test(clean)) return Math.max(1, currentPar - 3);
@@ -91,7 +113,8 @@ export function extractStrokeNumber(fragment: string, currentPar: number): numbe
 export function parseKoreanVoiceScoreCommand(
   rawTranscript: string,
   players: VoicePlayerRef[],
-  currentPar: number
+  currentPar: number,
+  expectingStroke = false
 ): VoiceCommandResult {
   const text = rawTranscript.replace(/\s+/g, ' ').trim();
   if (!text) return { type: 'UNKNOWN', raw: rawTranscript };
@@ -101,9 +124,9 @@ export function parseKoreanVoiceScoreCommand(
     return { type: 'STOP_VOICE' };
   }
 
-  // 1-2. 타수 입력 시작 ("입력", "타수 입력", "다수 입력", "다소 입력", "타스 입력", "기록")
+  // 1-2. 타수 입력 시작 ("입력", "타수 입력", "다수 입력", "인력", "임력", "일력", "기록")
   if (
-    /(?:타수|다수|다소|타스|타소|파수|가수|하수|스코어)?\s*(?:입력|임력)/.test(text) ||
+    /(?:타수|다수|다소|타스|타소|파수|가수|하수|스코어)?\s*(?:입력|입역|임력|인력|일력|이력)/.test(text) ||
     /^(?:기록|시작|타수|다수)$/.test(text)
   ) {
     return { type: 'START_SCORE_ENTRY' };
@@ -135,10 +158,10 @@ export function parseKoreanVoiceScoreCommand(
     return { type: 'RETRY_PLAYER' };
   }
 
-  // 6. 티샷 시작 / Par 확인 ("맞아", "응", "네", "확인", "티샷 시작", "시작")
+  // 6. 티샷 시작 / 확인 ("맞아", "응", "네", "확인", "화긴", "오케이")
   if (
     /티샷\s*시작|출발|넘어가/.test(text) ||
-    /^(?:응|어|네|예|맞아|맞아요|맞습니다|확인|좋아|오케이|OK)$/i.test(text)
+    /^(?:응|어|네|예|확인|화긴|화인|확연|맞아|맞아요|맞습니다|좋아|오케이|OK)$/i.test(text)
   ) {
     return { type: 'CONFIRM_START' };
   }
@@ -191,8 +214,8 @@ export function parseKoreanVoiceScoreCommand(
     }
   }
 
-  // 8. 단일 타수 ("네 타", "3타", "오비 포함 5타")
-  const singleStrokes = extractStrokeNumber(text, currentPar);
+  // 8. 단일 타수 ("네 타", "3타", "오비 포함 5타", 타수 대기 중 "사")
+  const singleStrokes = extractStrokeNumber(text, currentPar, expectingStroke);
   if (singleStrokes !== null) {
     return { type: 'SINGLE_SCORE', strokes: singleStrokes, hasOb };
   }
@@ -202,4 +225,25 @@ export function parseKoreanVoiceScoreCommand(
   }
 
   return { type: 'UNKNOWN', raw: rawTranscript };
+}
+
+/**
+ * SpeechRecognition 상위 N개 후보(maxAlternatives) 중 가장 정확히 해석되는 명령을 선택한다.
+ */
+export function pickBestVoiceCommand(
+  alternatives: string[],
+  players: VoicePlayerRef[],
+  currentPar: number,
+  expectingStroke = false
+): { transcript: string; command: VoiceCommandResult } {
+  for (const alt of alternatives) {
+    const clean = alt.trim();
+    if (!clean) continue;
+    const cmd = parseKoreanVoiceScoreCommand(clean, players, currentPar, expectingStroke);
+    if (cmd.type !== 'UNKNOWN') {
+      return { transcript: clean, command: cmd };
+    }
+  }
+  const first = alternatives[0]?.trim() || '';
+  return { transcript: first, command: { type: 'UNKNOWN', raw: first } };
 }
