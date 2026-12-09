@@ -291,7 +291,8 @@ export function GloveVoicePanel({
         }
         isSpeakingRef.current = false;
         if (enabledRef.current) {
-          restartTimerRef.current = setTimeout(() => startRecognitionNow(), 800);
+          const resumeDelay = spokenMsg.length <= 16 ? 250 : 550;
+          restartTimerRef.current = setTimeout(() => startRecognitionNow(), resumeDelay);
         }
       };
 
@@ -312,7 +313,11 @@ export function GloveVoicePanel({
   const handleTranscriptAlternatives = (alternatives: string[]) => {
     const primary = alternatives[0] || '';
     // 자체 TTS 에코(스피커 되울림) 무시
-    if (/몇\s*타입니까|몇\s*타\??$|홀입니다|맞습니까|저장했습니다|이동하겠습니다|말씀해\s*주세요|입력하겠습니다/.test(primary)) {
+    if (
+      /님\??$|몇\s*타입니까|몇\s*타\??$|홀입니다|맞습니까|저장했습니다|이동하겠습니다|말씀해\s*주세요|입력하겠습니다/.test(
+        primary
+      )
+    ) {
       return;
     }
 
@@ -345,9 +350,7 @@ export function GloveVoicePanel({
       setAwaitingNextHole(false);
       enteredScoresRef.current = {};
       const first = p.activePlayers[0];
-      speakAndResume(
-        first ? `네, 타수 입력하겠습니다. ${first.name}님 몇 타입니까?` : '네, 타수 입력하겠습니다.'
-      );
+      speakAndResume(first ? `${first.name}님?` : '몇 타?');
       return;
     }
 
@@ -414,13 +417,13 @@ export function GloveVoicePanel({
         const readback = p.activePlayers
           .map((pl) => `${pl.name} ${enteredScoresRef.current[pl.id] ?? ''}타`)
           .join(', ');
-        speakAndResume(`${readback}입니다. 맞습니까?`);
+        speakAndResume(`${readback}, 맞습니까?`);
       } else {
         const summary = cmd.entries.map((e) => `${e.playerName} ${e.strokes}타`).join(', ');
         const nextIdx = Math.min(p.activePlayers.length - 1, p.promptIndex + cmd.entries.length);
         setPromptIndex(nextIdx);
         const nextP = p.activePlayers[nextIdx];
-        speakAndResume(`${summary}.${nextP ? ` ${nextP.name}님 몇 타입니까?` : ''}`);
+        speakAndResume(`${summary}${nextP ? `, ${nextP.name}님?` : ''}`);
       }
       return;
     }
@@ -445,13 +448,13 @@ export function GloveVoicePanel({
         setPromptIndex(nextIdx);
         setAwaitingNextHole(false);
         const nextP = p.activePlayers[nextIdx];
-        speakAndResume(`${curPlayer.name} ${cmd.strokes}타${obNote}. ${nextP.name}님 몇 타입니까?`);
+        speakAndResume(`${cmd.strokes}타${obNote}, ${nextP.name}님?`);
       } else {
         setAwaitingNextHole(true);
         const readback = p.activePlayers
           .map((pl) => `${pl.name} ${enteredScoresRef.current[pl.id] ?? ''}타`)
           .join(', ');
-        speakAndResume(`${readback}입니다. 맞습니까?`);
+        speakAndResume(`${readback}, 맞습니까?`);
       }
       return;
     }
