@@ -4,10 +4,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Sparkles,
-  LogOut,
   Smartphone,
   MessageSquare,
-  Trash2,
   Plus,
   CheckCircle2,
   RefreshCw,
@@ -21,7 +19,6 @@ import {
   signInParkOnWithGoogle,
   signInParkOnWithKakao,
   signInParkOnWithLine,
-  signOutParkOnSocial,
 } from '@/lib/supabaseAuth';
 import { syncSelfPlayerNameToActiveRound } from '@/lib/playerUtils';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
@@ -117,6 +114,8 @@ export function KakaoLoginModal({
   const [isSavingPhone, setIsSavingPhone] = useState(false);
   const [showAddNickname, setShowAddNickname] = useState(false);
   const [newNicknameInput, setNewNicknameInput] = useState('');
+  const [editingNickname, setEditingNickname] = useState<string | null>(null);
+  const [editingNicknameInput, setEditingNicknameInput] = useState('');
   const [statusNotice, setStatusNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   // 원스톱 통합 시작(SMART_AUTH) 상태
@@ -647,12 +646,45 @@ export function KakaoLoginModal({
     flashNotice(true, `✓ 친선 라운드용 별명 '${clean}'이(가) 추가되었습니다.`);
   };
 
-  const handleRemoveNickname = (nick: string, e: React.MouseEvent) => {
+  const handleStartEditNickname = (nick: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (nicknames.length <= 1) return;
-    const updated = ParkOnStorage.removeNickname(nick);
+    setEditingNickname(nick);
+    setEditingNicknameInput(nick);
+    setShowAddNickname(false);
+  };
+
+  const handleSaveEditedNickname = () => {
+    if (!editingNickname) return;
+    const clean = editingNicknameInput.trim();
+    if (!clean) return;
+    if (clean === editingNickname) {
+      setEditingNickname(null);
+      setEditingNicknameInput('');
+      return;
+    }
+    const wasActive = activeNickname === editingNickname;
+    if (nicknames.includes(editingNickname)) {
+      ParkOnStorage.removeNickname(editingNickname);
+    }
+    const updated = ParkOnStorage.addNickname(clean);
     setNicknames(updated);
-    setActiveNicknameState(ParkOnStorage.getUserDisplayName());
+    if (wasActive) {
+      ParkOnStorage.setActiveNickname(clean);
+      setActiveNicknameState(clean);
+      const kakao = ParkOnStorage.getKakaoUser();
+      if (kakao) {
+        ParkOnStorage.setKakaoUser({ ...kakao, aliasName: clean, preferredDisplay: 'ALIAS' });
+      }
+      window.dispatchEvent(new CustomEvent('parkon_profile_updated', { detail: { newName: clean } }));
+    } else {
+      const kakao = ParkOnStorage.getKakaoUser();
+      if (kakao && kakao.aliasName === editingNickname) {
+        ParkOnStorage.setKakaoUser({ ...kakao, aliasName: clean });
+      }
+    }
+    setEditingNickname(null);
+    setEditingNicknameInput('');
+    flashNotice(true, `✓ 별명이 '${clean}'(으)로 수정되었습니다.`);
   };
 
   const rawPhoneVal = (phoneNumber || prof?.phoneNumber || '').trim();
@@ -825,6 +857,47 @@ export function KakaoLoginModal({
                     .filter((nick) => nick && nick !== realName && !isPlaceholderName(nick))
                     .map((nick) => {
                       const isSelected = activeNickname === nick;
+                      if (editingNickname === nick) {
+                        return (
+                          <div
+                            key={nick}
+                            className="flex items-center gap-1.5 bg-white p-1.5 rounded-xl border border-emerald-500 animate-fadeIn"
+                          >
+                            <input
+                              type="text"
+                              value={editingNicknameInput}
+                              onChange={(e) => setEditingNicknameInput(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleSaveEditedNickname();
+                                if (e.key === 'Escape') {
+                                  setEditingNickname(null);
+                                  setEditingNicknameInput('');
+                                }
+                              }}
+                              placeholder="별명 입력"
+                              className="flex-1 px-2 py-1.5 bg-stone-50 border border-stone-300 rounded-lg text-xs font-bold outline-none focus:border-emerald-600"
+                              autoFocus
+                            />
+                            <button
+                              type="button"
+                              onClick={handleSaveEditedNickname}
+                              className="px-2.5 py-1.5 bg-emerald-700 text-white font-black text-xs rounded-lg cursor-pointer shrink-0"
+                            >
+                              저장
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingNickname(null);
+                                setEditingNicknameInput('');
+                              }}
+                              className="px-1.5 py-1.5 text-stone-400 hover:text-stone-700 text-xs font-bold cursor-pointer shrink-0"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        );
+                      }
                       return (
                         <div
                           key={nick}
@@ -841,13 +914,14 @@ export function KakaoLoginModal({
                           </div>
                           <button
                             type="button"
-                            onClick={(e) => handleRemoveNickname(nick, e)}
-                            className={`p-1 rounded-md transition cursor-pointer shrink-0 ${
-                              isSelected ? 'text-emerald-200 hover:text-rose-200' : 'text-stone-400 hover:text-rose-600'
+                            onClick={(e) => handleStartEditNickname(nick, e)}
+                            className={`text-[11px] font-black px-2 py-1 rounded-lg transition cursor-pointer shrink-0 ${
+                              isSelected
+                                ? 'bg-white/20 text-white hover:bg-white/30'
+                                : 'bg-stone-100 text-stone-700 hover:bg-stone-200 border border-stone-200'
                             }`}
-                            title="별명 삭제"
                           >
-                            <Trash2 className="w-3 h-3" />
+                            ✏️ 수정
                           </button>
                         </div>
                       );
@@ -1012,30 +1086,17 @@ export function KakaoLoginModal({
                   )}
                 </div>
 
-                {/* 소셜 계정 연결 상태 또는 원터치 추가 연결 */}
+                {/* 소셜 계정 연결 상태 또는 원터치 추가 연결 (해제 버튼 제거) */}
                 {socialProvider ? (
-                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2.5 flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <p className="text-[11px] font-black text-emerald-950 truncate">
-                        ✅ {socialProvider === 'kakao' ? '카카오톡' : 'Google'} 1터치 로그인 연결됨
+                        ✅ {socialProvider === 'kakao' ? '카카오톡' : socialProvider === 'line' ? 'LINE' : 'Google'} 1터치 로그인 연결됨
                       </p>
                       {socialEmail && (
                         <p className="text-[10px] text-emerald-700 font-semibold truncate">{socialEmail}</p>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await signOutParkOnSocial();
-                        setSocialProvider('');
-                        setSocialEmail('');
-                        flashNotice(true, '소셜 계정 연결이 해제되었습니다.');
-                      }}
-                      className="shrink-0 px-2 py-1 rounded-lg bg-white border border-stone-200 text-[10px] font-extrabold text-stone-600 hover:bg-stone-100 cursor-pointer inline-flex items-center gap-1"
-                    >
-                      <LogOut className="w-3 h-3" />
-                      해제
-                    </button>
                   </div>
                 ) : (
                   renderSocialLoginBlock(true)
