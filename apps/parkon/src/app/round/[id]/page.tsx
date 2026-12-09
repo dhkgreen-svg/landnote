@@ -2832,6 +2832,28 @@ export default function RoundPlayPage() {
       )}
 
 
+      {/* 🎙️ 안드로이드 장갑 모드 (말로 타수 입력 - TEE_SHOT/SCORING 전환 시에도 언마운트 없이 유지) */}
+      {!isJapanese && (
+        <GloveVoicePanel
+          enabled={gloveVoiceEnabled}
+          onToggle={setGloveVoiceEnabled}
+          holeStep={holeStep}
+          actualHoleNumber={actualHoleNumber}
+          holeLabel={`${courseLetter}-${holeInCourse}번 홀`}
+          currentPar={currentPar}
+          isLeader={isFirstHole || isCurrentUserLeader}
+          activePlayers={session.players
+            .filter((p) => !p.isOut && !restingPlayerIds.includes(p.id))
+            .map((p) => ({ id: p.id, name: p.name }))}
+          countingMode={countingMode}
+          onUpdatePar={(pVal) => handleSaveHoleSpec(pVal, Number(holeMetadata.distanceMeter) || 0, true)}
+          onConfirmTeeShot={handleVoiceConfirmTeeShot}
+          onSetPlayerScore={handleVoiceSetPlayerScore}
+          onNextHole={handleNextHole}
+          onFinishRound={handleFinishRound}
+        />
+      )}
+
       {/* ========================================================================= */}
       {/* ⛳ [5대 마스터 아키텍처 1단계]: 티샷 전 [코스 안내 대형 전광판 & 제원 확인] */}
       {/* ========================================================================= */}
@@ -3027,28 +3049,6 @@ export default function RoundPlayPage() {
             </div>
           </div>
 
-          {/* 🎙️ 안드로이드 장갑 모드 (말로 타수 입력) */}
-          {!isJapanese && (
-            <GloveVoicePanel
-              enabled={gloveVoiceEnabled}
-              onToggle={setGloveVoiceEnabled}
-              holeStep={holeStep}
-              actualHoleNumber={actualHoleNumber}
-              holeLabel={`${courseLetter}코스 ${holeInCourse}번 홀`}
-              currentPar={currentPar}
-              isLeader={isFirstHole || isCurrentUserLeader}
-              activePlayers={session.players
-                .filter((p) => !p.isOut && !restingPlayerIds.includes(p.id))
-                .map((p) => ({ id: p.id, name: p.name }))}
-              countingMode={countingMode}
-              onUpdatePar={(pVal) => handleSaveHoleSpec(pVal, Number(holeMetadata.distanceMeter) || 0, true)}
-              onConfirmTeeShot={handleVoiceConfirmTeeShot}
-              onSetPlayerScore={handleVoiceSetPlayerScore}
-              onNextHole={handleNextHole}
-              onFinishRound={handleFinishRound}
-            />
-          )}
-
           {/* 2. 상단 로컬룰 주의 띠 (로컬룰 등록 시만 표시) */}
           <LocalRuleBanner hole={actualHoleNumber} localRule={holeMetadata.localRule} />
 
@@ -3191,28 +3191,6 @@ export default function RoundPlayPage() {
               })}
             </div>
           </div>
-          {/* 🎙️ 안드로이드 장갑 모드 (말로 타수 입력) */}
-          {!isJapanese && (
-            <GloveVoicePanel
-              enabled={gloveVoiceEnabled}
-              onToggle={setGloveVoiceEnabled}
-              holeStep={holeStep}
-              actualHoleNumber={actualHoleNumber}
-              holeLabel={`${courseLetter}코스 ${holeInCourse}번 홀`}
-              currentPar={currentPar}
-              isLeader={isCurrentUserLeader}
-              activePlayers={session.players
-                .filter((p) => !p.isOut && !restingPlayerIds.includes(p.id))
-                .map((p) => ({ id: p.id, name: p.name }))}
-              countingMode={countingMode}
-              onUpdatePar={(pVal) => handleSaveHoleSpec(pVal, Number(holeMetadata.distanceMeter) || 0, true)}
-              onConfirmTeeShot={handleVoiceConfirmTeeShot}
-              onSetPlayerScore={handleVoiceSetPlayerScore}
-              onNextHole={handleNextHole}
-              onFinishRound={handleFinishRound}
-            />
-          )}
-
           {/* 4인 스코어 기입 그리드 */}
           <div className="space-y-1.5 pt-0">
             {/* 플레이어 목록 안내 및 조장/동반자 설정 버튼 */}

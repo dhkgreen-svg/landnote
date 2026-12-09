@@ -45,7 +45,9 @@ export function GloveVoicePanel({
   const [heardText, setHeardText] = useState('');
   const [statusPrompt, setStatusPrompt] = useState('');
   const [promptIndex, setPromptIndex] = useState<number>(0);
+  const [isScoringStarted, setIsScoringStarted] = useState(false);
   const [awaitingNextHole, setAwaitingNextHole] = useState(false);
+  const enteredScoresRef = useRef<Record<string, number>>({});
 
   const enabledRef = useRef(enabled);
   const recognitionRef = useRef<any>(null);
@@ -61,6 +63,7 @@ export function GloveVoicePanel({
     currentPar,
     activePlayers,
     promptIndex,
+    isScoringStarted,
     awaitingNextHole,
     onUpdatePar,
     onConfirmTeeShot,
@@ -75,6 +78,7 @@ export function GloveVoicePanel({
     currentPar,
     activePlayers,
     promptIndex,
+    isScoringStarted,
     awaitingNextHole,
     onUpdatePar,
     onConfirmTeeShot,
@@ -199,7 +203,7 @@ export function GloveVoicePanel({
         resumed = true;
         isSpeakingRef.current = false;
         if (enabledRef.current) {
-          restartTimerRef.current = setTimeout(() => startRecognitionNow(), 200);
+          restartTimerRef.current = setTimeout(() => startRecognitionNow(), 550);
         }
       };
 
@@ -215,6 +219,11 @@ export function GloveVoicePanel({
   };
 
   const handleTranscript = (text: string) => {
+    // 자체 TTS 에코(스피커 되울림) 무시
+    if (/몇\s*타입니까|몇\s*타\??$|타수\s*입력하실\s*때|이동하겠습니다|말씀해\s*주세요|입력하겠습니다/.test(text)) {
+      return;
+    }
+
     const p = propsRef.current;
     const cmd = parseKoreanVoiceScoreCommand(text, p.activePlayers, p.currentPar);
 
@@ -224,28 +233,41 @@ export function GloveVoicePanel({
       return;
     }
 
-    if (cmd.type === 'SET_PAR') {
+    if (cmd.type === 'START_SCORE_ENTRY') {
       if (p.holeStep === 'TEE_SHOT') {
-        p.onUpdatePar(cmd.par);
-        speakAndResume(`파${cmd.par}로 변경했습니다. 티샷 시작할까요?`);
+        p.onConfirmTeeShot();
+      }
+      setIsScoringStarted(true);
+      setPromptIndex(0);
+      setAwaitingNextHole(false);
+      enteredScoresRef.current = {};
+      const first = p.activePlayers[0];
+      speakAndResume(
+        first ? `네, 타수 입력하겠습니다. ${first.name}님 몇 타입니까?` : '네, 타수 입력하겠습니다.'
+      );
+      return;
+    }
+
+    if (cmd.type === 'SET_PAR') {
+      p.onUpdatePar(cmd.par);
+      if (!p.isScoringStarted) {
+        speakAndResume(`파${cmd.par}로 변경했습니다. 나중에 타수 입력하실 때 '타수 입력'이라고 말씀해 주세요.`);
       } else {
-        p.onUpdatePar(cmd.par);
         const curPlayer = p.activePlayers[p.promptIndex];
         speakAndResume(
-          `파${cmd.par}로 변경했습니다.${curPlayer ? ` ${curPlayer.name}님 몇 타?` : ''}`
+          `파${cmd.par}로 변경했습니다.${curPlayer ? ` ${curPlayer.name}님 몇 타입니까?` : ''}`
         );
       }
       return;
     }
 
     if (cmd.type === 'CONFIRM_START') {
-      if (p.holeStep === 'TEE_SHOT') {
-        p.onConfirmTeeShot();
-        const first = p.activePlayers[0];
-        speakAndResume(first ? `시작합니다. ${first.name}님 몇 타?` : '티샷 시작합니다.');
-      } else if (p.awaitingNextHole) {
-        speakAndResume('다음 홀로 이동합니다.');
+      if (p.awaitingNextHole) {
+        speakAndResume('확인했습니다. 다음 홀로 이동하겠습니다.');
         p.onNextHole();
+      } else if (p.holeStep === 'TEE_SHOT') {
+        p.onConfirmTeeShot();
+        speakAndResume(`${p.holeLabel}입니다. 나중에 타수 입력하실 때 '타수 입력'이라고 말씀해 주세요.`);
       }
       return;
     }
@@ -258,40 +280,50 @@ export function GloveVoicePanel({
     }
 
     if (cmd.type === 'NEXT_HOLE') {
-      speakAndResume('저장하고 다음 홀로 이동합니다.');
+      speakAndResume('확인했습니다. 다음 홀로 이동하겠습니다.');
       p.onNextHole();
       return;
     }
 
     if (cmd.type === 'RETRY_PLAYER') {
       const prevIdx = Math.max(0, p.awaitingNextHole ? p.activePlayers.length - 1 : p.promptIndex - 1);
+      setIsScoringStarted(true);
       setAwaitingNextHole(false);
       setPromptIndex(prevIdx);
       const target = p.activePlayers[prevIdx];
-      speakAndResume(target ? `${target.name}님 몇 타인가요?` : '다시 말씀해 주세요.');
+      speakAndResume(target ? `다시 말씀해 주세요. ${target.name}님 몇 타입니까?` : '다시 말씀해 주세요.');
       return;
     }
 
     if (cmd.type === 'NAMED_SCORES') {
+      if (p.holeStep === 'TEE_SHOT') p.onConfirmTeeShot();
+      setIsScoringStarted(true);
       for (const entry of cmd.entries) {
         p.onSetPlayerScore(entry.playerId, entry.strokes, entry.hasOb);
+        enteredScoresRef.current[entry.playerId] = entry.strokes;
       }
-      const summary = cmd.entries.map((e) => `${e.playerName} ${e.strokes}타`).join(', ');
       if (cmd.entries.length >= p.activePlayers.length) {
         setAwaitingNextHole(true);
-        speakAndResume(`${summary}. 다음 홀로 갈까요?`);
+        const readback = p.activePlayers
+          .map((pl) => `${pl.name} ${enteredScoresRef.current[pl.id] ?? ''}타`)
+          .join(', ');
+        speakAndResume(`${readback}입니다. 맞으면 '확인'이라고 말씀해 주세요.`);
       } else {
+        const summary = cmd.entries.map((e) => `${e.playerName} ${e.strokes}타`).join(', ');
         const nextIdx = Math.min(p.activePlayers.length - 1, p.promptIndex + cmd.entries.length);
         setPromptIndex(nextIdx);
         const nextP = p.activePlayers[nextIdx];
-        speakAndResume(`${summary}.${nextP ? ` ${nextP.name}님 몇 타?` : ''}`);
+        speakAndResume(`${summary}.${nextP ? ` ${nextP.name}님 몇 타입니까?` : ''}`);
       }
       return;
     }
 
     if (cmd.type === 'SINGLE_SCORE') {
+      // 아직 "타수 입력" 전이라면 실수 숫자 오인식을 막기 위해 안내만 재확인
+      if (!p.isScoringStarted) {
+        return;
+      }
       if (p.holeStep === 'TEE_SHOT') {
-        // TEE_SHOT에서 바로 타수를 말하면 자동으로 SCORING으로 넘겨서 기록
         p.onConfirmTeeShot();
       }
       const curIdx = Math.min(p.promptIndex, Math.max(0, p.activePlayers.length - 1));
@@ -299,18 +331,20 @@ export function GloveVoicePanel({
       if (!curPlayer) return;
 
       p.onSetPlayerScore(curPlayer.id, cmd.strokes, cmd.hasOb);
+      enteredScoresRef.current[curPlayer.id] = cmd.strokes;
       const obNote = cmd.hasOb ? ' 오비 포함' : '';
       if (curIdx + 1 < p.activePlayers.length) {
         const nextIdx = curIdx + 1;
         setPromptIndex(nextIdx);
         setAwaitingNextHole(false);
         const nextP = p.activePlayers[nextIdx];
-        speakAndResume(`${curPlayer.name} ${cmd.strokes}타${obNote}. ${nextP.name}님 몇 타?`);
+        speakAndResume(`${curPlayer.name} ${cmd.strokes}타${obNote}. ${nextP.name}님 몇 타입니까?`);
       } else {
         setAwaitingNextHole(true);
-        speakAndResume(
-          `${curPlayer.name} ${cmd.strokes}타${obNote}. 전원 입력 완료. 다음 홀이라고 말씀하세요.`
-        );
+        const readback = p.activePlayers
+          .map((pl) => `${pl.name} ${enteredScoresRef.current[pl.id] ?? ''}타`)
+          .join(', ');
+        speakAndResume(`${readback}입니다. 맞으면 '확인'이라고 말씀해 주세요.`);
       }
       return;
     }
@@ -343,30 +377,22 @@ export function GloveVoicePanel({
 
     requestWakeLock();
 
-    const holeKey = `${actualHoleNumber}-${holeStep}`;
+    const holeKey = `${actualHoleNumber}`;
     if (lastAnnouncedHoleRef.current !== holeKey) {
       lastAnnouncedHoleRef.current = holeKey;
       setPromptIndex(0);
+      setIsScoringStarted(false);
       setAwaitingNextHole(false);
+      enteredScoresRef.current = {};
       setHeardText('');
-      const firstPlayer = activePlayers[0];
-
-      if (holeStep === 'TEE_SHOT') {
-        speakAndResume(`${holeLabel}, 파${currentPar} 맞습니까?`);
-      } else {
-        speakAndResume(
-          `${holeLabel}, 파${currentPar}입니다.${
-            firstPlayer ? ` ${firstPlayer.name}님 몇 타?` : ''
-          }`
-        );
-      }
+      speakAndResume(`${holeLabel}입니다. 나중에 타수 입력하실 때 '타수 입력'이라고 말씀해 주세요.`);
     }
 
     return () => {
       stopRecognitionNow();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, actualHoleNumber, holeStep]);
+  }, [enabled, actualHoleNumber]);
 
   if (!isLeader || !supported) return null;
 
@@ -416,7 +442,11 @@ export function GloveVoicePanel({
           </span>
           <div className="min-w-0">
             <p className="text-xs font-black text-amber-300 truncate">
-              {isListening ? '🎙️ 듣는 중... 숫자(타수)로 말씀하세요' : '🔊 음성 안내 중...'}
+              {isListening
+                ? isScoringStarted
+                  ? '🎙️ 듣는 중... 숫자(타수)로 말씀하세요'
+                  : '🎙️ 대기 중... "타수 입력"이라고 말씀하세요'
+                : '🔊 음성 안내 중...'}
             </p>
             <p className="text-[11px] font-bold text-white truncate">
               {statusPrompt || '대기 중'}

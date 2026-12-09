@@ -4,6 +4,7 @@ export interface VoicePlayerRef {
 }
 
 export type VoiceCommandResult =
+  | { type: 'START_SCORE_ENTRY' }
   | { type: 'SET_PAR'; par: 3 | 4 | 5 }
   | { type: 'CONFIRM_START' }
   | { type: 'NEXT_HOLE' }
@@ -98,6 +99,11 @@ export function parseKoreanVoiceScoreCommand(
   // 1. 음성 모드 종료
   if (/음성\s*끄기|마이크\s*끄기|장갑\s*모드\s*끄/.test(text)) {
     return { type: 'STOP_VOICE' };
+  }
+
+  // 1-2. 타수 입력 시작 ("타수 입력", "다수 입력", "스코어 입력")
+  if (/(?:타수|다수|파수|스코어)\s*입력/.test(text)) {
+    return { type: 'START_SCORE_ENTRY' };
   }
 
   // 2. Par 변경 ("파5야", "파 4로", "파쓰리", "파포", "파파이브")
