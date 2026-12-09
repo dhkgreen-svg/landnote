@@ -470,7 +470,21 @@ export function GloveVoicePanel({
     }
   };
 
-  // 홀 전환 또는 장갑 모드 ON 시 자동 안내 + 안드로이드 WakeLock 유지
+  const startScoringByTap = () => {
+    const p = propsRef.current;
+    if (p.holeStep === 'TEE_SHOT') {
+      p.onConfirmTeeShot();
+    }
+    setIsScoringStarted(true);
+    setPromptIndex(0);
+    setAwaitingNextHole(false);
+    enteredScoresRef.current = {};
+    setHeardText('');
+    const first = p.activePlayers[0];
+    speakAndResume(first ? `${first.name}님?` : '몇 타?');
+  };
+
+  // 홀 전환 또는 장갑 모드 ON 시 자동 안내 + 안드로이드 WakeLock 유지 (평소 마이크 OFF)
   useEffect(() => {
     if (!enabled) {
       speechSessionIdRef.current++;
@@ -500,7 +514,21 @@ export function GloveVoicePanel({
       setAwaitingNextHole(false);
       enteredScoresRef.current = {};
       setHeardText('');
-      speakAndResume(`${holeLabel}입니다.`);
+      stopRecognitionNow();
+      // 홀 이동 시에는 마이크를 켜지 않고 안내만 1회 송출 (점보 버튼 터치 시 마이크 ON)
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+          const cleanMsg = `${holeLabel}입니다.`.replace(/([A-Z])-/g, '$1 ');
+          setStatusPrompt(cleanMsg);
+          const utter = new SpeechSynthesisUtterance(toTtsSpokenHole(cleanMsg));
+          utter.lang = 'ko-KR';
+          utter.rate = 1.05;
+          window.speechSynthesis.speak(utter);
+        } catch {
+          // ignore
+        }
+      }
     }
 
     return () => {
@@ -586,6 +614,42 @@ export function GloveVoicePanel({
     );
   }
 
+  if (!isScoringStarted) {
+    return (
+      <div data-testid="glove-voice-jumbo-idle" className="w-full space-y-1.5">
+        <button
+          type="button"
+          data-testid="btn-glove-jumbo-speak"
+          onClick={startScoringByTap}
+          className="w-full min-h-[124px] sm:min-h-[136px] rounded-3xl bg-gradient-to-br from-emerald-800 via-teal-800 to-emerald-950 hover:from-emerald-700 hover:to-teal-800 text-white border-4 border-amber-400 shadow-xl p-4 flex flex-col items-center justify-center gap-2 transition active:scale-[0.98] cursor-pointer"
+        >
+          <div className="flex items-center gap-2.5">
+            <span className="w-11 h-11 rounded-2xl bg-amber-400 text-stone-950 flex items-center justify-center shadow-md shrink-0">
+              <Mic className="w-6 h-6 stroke-[2.75]" />
+            </span>
+            <span className="text-lg sm:text-xl font-black tracking-tight text-amber-300">
+              여기를 툭 누르고 타수 말하기
+            </span>
+          </div>
+          <p className="text-xs font-bold text-emerald-100">
+            두꺼운 장갑 낀 채 아무 곳이나 터치 ➔ 말로 4명 입력 후 자동 대기
+          </p>
+        </button>
+        <div className="flex items-center justify-between px-2 text-[11px] font-bold text-stone-500">
+          <span>💤 이동 중 마이크 꺼짐 (배터리·오작동 0%)</span>
+          <button
+            type="button"
+            data-testid="btn-glove-voice-stop"
+            onClick={() => onToggle(false)}
+            className="text-rose-600 hover:text-rose-800 font-black underline cursor-pointer"
+          >
+            장갑 모드 끄기
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       data-testid="glove-voice-active-bar"
@@ -607,9 +671,7 @@ export function GloveVoicePanel({
               {isListening
                 ? awaitingNextHole
                   ? '🎙️ 맞으면 "확인"이라고 말씀하세요'
-                  : isScoringStarted
-                  ? '🎙️ 듣는 중... 숫자(타수)로 말씀하세요'
-                  : '🎙️ 대기 중... "입력"이라고 말씀하세요'
+                  : '🎙️ 듣는 중... 숫자(타수)로 말씀하세요'
                 : '🔊 음성 안내 중...'}
             </p>
             <p className="text-[11px] font-bold text-white truncate">
@@ -619,15 +681,6 @@ export function GloveVoicePanel({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {!isScoringStarted && (
-            <button
-              type="button"
-              onClick={() => executeCommand({ type: 'START_SCORE_ENTRY' })}
-              className="px-2 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-stone-950 text-[10px] font-black cursor-pointer"
-            >
-              입력 시작
-            </button>
-          )}
           <button
             type="button"
             onClick={() => {
@@ -638,7 +691,7 @@ export function GloveVoicePanel({
               setAwaitingNextHole(false);
               setPromptIndex(prevIdx);
               const target = activePlayers[prevIdx];
-              if (target) speakAndResume(`${target.name}님 몇 타?`);
+              if (target) speakAndResume(`${target.name}님?`);
             }}
             className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[10px] font-black flex items-center gap-1 cursor-pointer"
             title="이전 선수 다시 입력"
@@ -648,12 +701,17 @@ export function GloveVoicePanel({
           </button>
           <button
             type="button"
-            data-testid="btn-glove-voice-stop"
-            onClick={() => onToggle(false)}
-            className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-black flex items-center gap-1 cursor-pointer"
+            data-testid="btn-glove-voice-pause"
+            onClick={() => {
+              speechSessionIdRef.current++;
+              stopRecognitionNow();
+              setIsScoringStarted(false);
+              setAwaitingNextHole(false);
+            }}
+            className="px-2.5 py-1 rounded-lg bg-stone-700 hover:bg-stone-600 text-white text-[10px] font-black flex items-center gap-1 cursor-pointer"
           >
             <MicOff className="w-3 h-3" />
-            <span>끄기</span>
+            <span>대기</span>
           </button>
         </div>
       </div>
