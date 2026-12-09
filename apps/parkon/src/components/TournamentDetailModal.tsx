@@ -20,7 +20,6 @@ import {
 } from 'lucide-react';
 import { TournamentNotice } from '@/types/board';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
-import { resolveNoticeDisplay } from '@/lib/bilingualBoardHelper';
 
 interface TournamentDetailModalProps {
   notice: TournamentNotice | null;
@@ -34,34 +33,20 @@ export function TournamentDetailModal({
   onClose,
 }: TournamentDetailModalProps) {
   const { isJapanese } = useTranslation();
-  const [isTranslated, setIsTranslated] = useState(false);
-
-  // notice 변경 시 기본 번역 상태 초기화
-  React.useEffect(() => {
-    if (!notice) return;
-    const isJpNotice = notice.country === 'JP';
-    const isKrNotice = !notice.country || notice.country === 'KR';
-    const needsTranslation =
-      (!isJapanese && isJpNotice) ||
-      (isJapanese && isKrNotice);
-    setIsTranslated(needsTranslation);
-  }, [notice, isJapanese]);
 
   useBackHandler(Boolean(notice), onClose);
   if (!notice) return null;
 
-  const resolved = resolveNoticeDisplay(notice, isJapanese);
-
-  // 다국어 텍스트 해석
-  const title = isTranslated ? resolved.title : notice.title;
-  const host = isTranslated ? resolved.host : notice.host;
-  const courseName = isTranslated ? resolved.courseName : notice.courseName;
-  const qualification = isTranslated ? resolved.qualification : (notice.qualification || '');
-  const region = isTranslated ? resolved.region : notice.region;
-  const periodStr = isTranslated ? resolved.periodStr : notice.periodStr;
-  const eventDateStr = isTranslated ? resolved.eventDateStr : notice.eventDateStr;
-  const entryFee = isTranslated ? resolved.entryFee : (notice.entryFee || '');
-  const targetCount = isTranslated ? resolved.targetCount : (notice.targetCount || '');
+  // 자국 언어 원문 그대로 표출 (교차 번역 미사용)
+  const title = isJapanese ? (notice.titleJa || notice.title) : (notice.titleKo || notice.title);
+  const host = isJapanese ? (notice.hostJa || notice.host) : (notice.hostKo || notice.host);
+  const courseName = isJapanese ? (notice.courseNameJa || notice.courseName) : (notice.courseNameKo || notice.courseName);
+  const qualification = isJapanese ? (notice.qualificationJa || notice.qualification || '') : (notice.qualificationKo || notice.qualification || '');
+  const region = isJapanese ? (notice.regionJa || notice.region) : (notice.regionKo || notice.region);
+  const periodStr = isJapanese ? (notice.periodStrJa || notice.periodStr) : (notice.periodStrKo || notice.periodStr);
+  const eventDateStr = isJapanese ? (notice.eventDateStrJa || notice.eventDateStr) : (notice.eventDateStrKo || notice.eventDateStr);
+  const entryFee = isJapanese ? (notice.entryFeeJa || notice.entryFee || '') : (notice.entryFeeKo || notice.entryFee || '');
+  const targetCount = isJapanese ? (notice.targetCountJa || notice.targetCount || '') : (notice.targetCountKo || notice.targetCount || '');
 
   const handleShare = async () => {
     const shareText = `📢 [${isJapanese ? 'パークゴルフ オールインワン 大会公示' : '파키 앱 (PARKY APP) 시합 공고'}]\n${title}\n- ${isJapanese ? '日程' : '일시'}: ${eventDateStr}\n- ${isJapanese ? '場所' : '장소'}: ${courseName}\n- ${isJapanese ? '受付' : '접수'}: ${periodStr}\n\n👉 ${isJapanese ? '公式公示' : '공식 공고'}: ${notice.linkUrl}`;
@@ -145,35 +130,6 @@ export function TournamentDetailModal({
                 : '🇰🇷 한국 KPGA 공인 전국대회'}
             </span>
           </div>
-
-          <button
-            type="button"
-            onClick={() => setIsTranslated(!isTranslated)}
-            className={`px-3 py-1 rounded-xl text-xs font-black flex items-center gap-1.5 transition shadow-xs ${
-              isTranslated
-                ? 'bg-purple-700 text-white ring-2 ring-purple-300'
-                : 'bg-white text-purple-900 border border-purple-300 hover:bg-purple-100'
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-            <span>
-              {isTranslated
-                ? notice.country === 'JP'
-                  ? isJapanese
-                    ? '🇯🇵 原文表示'
-                    : '🇯🇵 일본어 원문보기'
-                  : isJapanese
-                  ? '🇰🇷 原文表示'
-                  : '🇰🇷 한국어 원문보기'
-                : notice.country === 'JP'
-                ? isJapanese
-                  ? '🇯🇵 原文のまま'
-                  : '🌐 한국어로 번역'
-                : isJapanese
-                ? '🌐 日本語に翻訳'
-                : '🌐 번역 보기'}
-            </span>
-          </button>
         </div>
 
         {/* Modal Scrollable Body */}

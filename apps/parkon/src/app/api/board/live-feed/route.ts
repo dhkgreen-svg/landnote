@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { ParkGolfNewsItem, TournamentNotice } from '@/types/board';
+import { formatBilingualRegion } from '@/lib/bilingualBoardHelper';
 
 export const runtime = 'nodejs';
 export const revalidate = 3600; // 1시간마다 자동 갱신
@@ -130,10 +131,11 @@ async function fetchRss(url: string): Promise<RawRssItem[]> {
 }
 
 export async function GET() {
-  const [krNewsRaw, krTournamentRaw, jpNewsRaw] = await Promise.all([
+  const [krNewsRaw, krTournamentRaw, jpNewsRaw, jpTournamentRaw] = await Promise.all([
     fetchRss('https://news.google.com/rss/search?q=%ED%8C%8C%ED%81%AC%EA%B3%A8%ED%94%84+when:30d&hl=ko&gl=KR&ceid=KR:ko'),
     fetchRss('https://news.google.com/rss/search?q=%ED%8C%8C%ED%81%AC%EA%B3%A8%ED%94%84+(%EB%8C%80%ED%9A%8C+OR+%EC%84%A0%EC%88%98%EA%B6%8C+OR+%EC%B0%B8%EA%B0%80%EC%9E%90+%EB%AA%A8%EC%A7%91)+when:45d&hl=ko&gl=KR&ceid=KR:ko'),
     fetchRss('https://news.google.com/rss/search?q=%E3%83%91%E3%83%BC%E3%82%AF%E3%82%B4%E3%83%AB%E3%83%95+when:45d&hl=ja&gl=JP&ceid=JP:ja'),
+    fetchRss('https://news.google.com/rss/search?q=%E3%83%91%E3%83%BC%E3%82%AF%E3%82%B4%E3%83%AB%E3%83%95+(%E5%A4%A7%E4%BC%9A+OR+%E9%81%B8%E6%89%8B%E6%A8%A9+OR+%E6%9D%AF+OR+%E3%82%AB%E3%83%83%E3%83%97)+when:60d&hl=ja&gl=JP&ceid=JP:ja'),
   ]);
 
   // 1. Build live ParkGolfNewsItem[] (KR + JP, deduplicated, sorted newest first)
@@ -227,12 +229,13 @@ export async function GET() {
   for (const item of sortByDateDesc(krTournamentRaw)) {
     if (!item.title.includes('파크골프')) continue;
     if (!/대회|선수권|배|컵|예선|결선|축전|한마당|챔피언십|오픈/.test(item.title)) continue;
-    if (/신·편입생|편입생|신입생|학과\s*신설|스크린장|완공|조성|개장|투어|패키지|여행|회원\s*모집|지도자\s*자격|심판\s*자격|출시/.test(item.title)) continue;
+    if (/신·편입생|편입생|신입생|학과\s*신설|스크린장|완공|조성|개장|투어|패키지|여행|회원\s*모집|지도자\s*자격|심판\s*자격|출시|태국|파타야|베트남|라오스|필리핀|무제한\s*라운딩/.test(item.title)) continue;
     const normTitle = item.title.replace(/\s+/g, '').slice(0, 28);
     if (seenNoticeTitles.has(normTitle)) continue;
     seenNoticeTitles.add(normTitle);
 
     const reg = detectRegion(item.title);
+    const jpReg = formatBilingualRegion(reg.region, true);
     const cleanSource = item.source.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/.*$/, '') || '언론 보도';
     const dateStr = formatDateDot(item.pubDate);
     const isClosed = /성료|폐막|성황리|마쳐|마무리|우승|석권/.test(item.title);
@@ -253,9 +256,10 @@ export async function GET() {
       hostJa: cleanSource,
       region: reg.region,
       regionKo: reg.region,
+      regionJa: jpReg,
       courseName: `${reg.region} 파크골프장 (원문 공고 확인)`,
       courseNameKo: `${reg.region} 파크골프장 (원문 공고 확인)`,
-      courseNameJa: `${reg.region} パークゴルフ場 (原文公告確認)`,
+      courseNameJa: `${jpReg} パークゴルフ場 (原文公告確認)`,
       status,
       periodStr: `${dateStr} 공고·보도`,
       periodStrKo: `${dateStr} 공고·보도`,
@@ -279,7 +283,68 @@ export async function GET() {
       lat: reg.lat,
       lng: reg.lng,
     });
-    if (liveNotices.length >= 15) break;
+    if (liveNotices.length >= 12) break;
+  }
+
+  // 3. Build live JP TournamentNotice[] (NPGA & Japan competitions)
+  let jpNoticeCount = 0;
+  for (const item of sortByDateDesc(jpTournamentRaw)) {
+    if (!item.title.includes('パークゴルフ')) continue;
+    if (!/大会|選手権|杯|カップ|オープン|開催|親善|交流/.test(item.title)) continue;
+    const normTitle = item.title.replace(/\s+/g, '').slice(0, 28);
+    if (seenNoticeTitles.has(normTitle)) continue;
+    seenNoticeTitles.add(normTitle);
+
+    const cleanSource = item.source.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/.*$/, '') || '日本NPGA報道';
+    const dateStr = formatDateDot(item.pubDate);
+    const isClosed = /優勝|閉幕|終了|制す|結果/.test(item.title);
+    const isRecruiting = !isClosed && /募集|申込|受付|開催|予定/.test(item.title);
+    const status: TournamentNotice['status'] = isClosed
+      ? 'CLOSED'
+      : isRecruiting
+        ? 'RECRUITING'
+        : 'UPCOMING';
+
+    liveNotices.push({
+      id: stableId('live-notice-jp', item.title),
+      country: 'JP',
+      title: item.title,
+      titleJa: item.title,
+      titleKo: item.title,
+      host: cleanSource,
+      hostJa: cleanSource,
+      hostKo: cleanSource,
+      region: '日本全国',
+      regionJa: '日本全国',
+      regionKo: '일본 전국',
+      courseName: '日本公認コース (原文公告確認)',
+      courseNameJa: '日本公認コース (原文公告確認)',
+      courseNameKo: '일본 공인 구장 (원문 공고 확인)',
+      status,
+      periodStr: `${dateStr} 公告・報道`,
+      periodStrJa: `${dateStr} 公告・報道`,
+      periodStrKo: `${dateStr} 공고·보도`,
+      eventDateStr: `${dateStr} 基準 最新情報（詳細日程は原文確認）`,
+      eventDateStrJa: `${dateStr} 基準 最新情報（詳細日程は原文確認）`,
+      eventDateStrKo: `${dateStr} 기준 최신 소식 (상세 일정 원문 확인)`,
+      entryFee: '原文公告参照',
+      entryFeeJa: '原文公告参照',
+      entryFeeKo: '원문 공고 참조',
+      targetCount: '大会要綱参照',
+      targetCountJa: '大会要綱参照',
+      targetCountKo: '대회 요강 참조',
+      qualification: '(公社)日本パークゴルフ協会(NPGA)・主催者要綱基準',
+      qualificationJa: '(公社)日本パークゴルフ協会(NPGA)・主催者要綱基準',
+      qualificationKo: '(공사)일본파크골프협회(NPGA) 및 주최측 요강 기준',
+      linkUrl: item.link,
+      directNoticeUrl: item.link,
+      isAiCurated: true,
+      createdAt: item.pubDate ? new Date(item.pubDate).toISOString() : new Date().toISOString(),
+      lat: 35.6762,
+      lng: 139.6503,
+    });
+    jpNoticeCount++;
+    if (jpNoticeCount >= 8) break;
   }
 
   return NextResponse.json(

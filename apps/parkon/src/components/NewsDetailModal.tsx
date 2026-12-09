@@ -16,7 +16,6 @@ import {
 } from 'lucide-react';
 import { ParkGolfNewsItem } from '@/types/board';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
-import { resolveNewsDisplay } from '@/lib/bilingualBoardHelper';
 
 interface NewsDetailModalProps {
   news: ParkGolfNewsItem | null;
@@ -30,32 +29,23 @@ export function NewsDetailModal({
   onClose,
 }: NewsDetailModalProps) {
   const { isJapanese } = useTranslation();
-  const [isTranslated, setIsTranslated] = useState(false);
   const [liked, setLiked] = useState(false);
   const [currentLikes, setCurrentLikes] = useState(0);
 
   React.useEffect(() => {
     if (!news) return;
-    const isJpNews = news.country === 'JP';
-    const isKrNews = !news.country || news.country === 'KR';
-    const needsTranslation =
-      (!isJapanese && isJpNews) ||
-      (isJapanese && isKrNews);
-    setIsTranslated(needsTranslation);
     setCurrentLikes(news.likeCount);
     setLiked(false);
-  }, [news, isJapanese]);
+  }, [news]);
 
   useBackHandler(Boolean(news), onClose);
   if (!news) return null;
 
-  const resolved = resolveNewsDisplay(news, isJapanese);
-
-  const title = isTranslated ? resolved.title : news.title;
-  const summary = isTranslated ? resolved.summary : news.summary;
-  const region = isTranslated ? resolved.region : news.region;
-  const source = isTranslated ? resolved.source : news.source;
-  const dateStr = isTranslated ? resolved.dateStr : news.dateStr;
+  const title = isJapanese ? (news.titleJa || news.title) : (news.titleKo || news.title);
+  const summary = isJapanese ? (news.summaryJa || news.summary) : (news.summaryKo || news.summary);
+  const region = isJapanese ? (news.regionJa || news.region) : (news.regionKo || news.region);
+  const source = isJapanese ? (news.sourceJa || news.source) : (news.sourceKo || news.source);
+  const dateStr = isJapanese ? (news.dateStrJa || news.dateStr) : (news.dateStrKo || news.dateStr);
 
   const handleLike = () => {
     if (!liked) {
@@ -147,35 +137,6 @@ export function NewsDetailModal({
                 : '🇰🇷 한국 전국 파크골프 뉴스'}
             </span>
           </div>
-
-          <button
-            type="button"
-            onClick={() => setIsTranslated(!isTranslated)}
-            className={`px-3 py-1 rounded-xl text-xs font-black flex items-center gap-1.5 transition shadow-xs ${
-              isTranslated
-                ? 'bg-emerald-700 text-white ring-2 ring-emerald-300'
-                : 'bg-white text-emerald-900 border border-emerald-300 hover:bg-emerald-100'
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-            <span>
-              {isTranslated
-                ? news.country === 'JP'
-                  ? isJapanese
-                    ? '🇯🇵 原文表示'
-                    : '🇯🇵 일본어 원문보기'
-                  : isJapanese
-                  ? '🇰🇷 原文表示'
-                  : '🇰🇷 한국어 원문보기'
-                : news.country === 'JP'
-                ? isJapanese
-                  ? '🇯🇵 原文のまま'
-                  : '🌐 한국어로 번역'
-                : isJapanese
-                ? '🌐 日本語に翻訳'
-                : '🌐 번역 보기'}
-            </span>
-          </button>
         </div>
 
         {/* Modal Scrollable Body */}

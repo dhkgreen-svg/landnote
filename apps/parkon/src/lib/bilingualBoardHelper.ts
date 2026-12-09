@@ -164,6 +164,7 @@ export function formatBilingualCourse(course: string, isJa: boolean): string {
     return course
       .replace(/\(원문 공고 확인\)/g, '(原文公告確認)')
       .replace(/원문 공고 확인/g, '原文公告確認')
+      .replace(/전국/g, '全国')
       .replace(/파크골프장/g, 'パークゴルフ場')
       .replace(/파크골프 코스/g, 'パークゴルフコース')
       .replace(/파크골프/g, 'パークゴルフ')

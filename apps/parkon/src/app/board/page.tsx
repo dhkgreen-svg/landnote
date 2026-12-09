@@ -44,9 +44,6 @@ export default function CommunityBoardPage() {
   const [userName, setUserName] = useState<string>(() => (typeof window !== 'undefined' ? ParkOnStorage.getUserDisplayName() || '' : ''));
   const [toastMsg, setToastMsg] = useState<string>('');
 
-  // 1. 국가 필터 (전체 / 한국 / 일본)
-  const [countryFilter, setCountryFilter] = useState<'ALL' | 'KR' | 'JP'>('ALL');
-
   // 2. 팝업 상세 모달 상태
   const [selectedNotice, setSelectedNotice] = useState<TournamentNotice | null>(null);
   const [selectedNews, setSelectedNews] = useState<ParkGolfNewsItem | null>(null);
@@ -97,7 +94,11 @@ export default function CommunityBoardPage() {
           setNews([...userReports, ...data.news]);
         }
         if (Array.isArray(data.notices) && data.notices.length > 0) {
-          setNotices(data.notices);
+          const hasLiveJp = data.notices.some((n: TournamentNotice) => n.country === 'JP');
+          const fallbackJp = hasLiveJp
+            ? []
+            : BoardStorage.getNotices().filter((n) => n.country === 'JP');
+          setNotices([...data.notices, ...fallbackJp]);
         }
         if (data.updatedAt) {
           const d = new Date(data.updatedAt);
@@ -133,8 +134,12 @@ export default function CommunityBoardPage() {
     if (savedLoc) {
       setGpsLocation(savedLoc);
     } else {
-      // 기본 구미/대구 중심 세팅
-      setGpsLocation({ lat: 36.10398, lng: 128.3756, regionName: '경북 구미시' });
+      // 기본 중심 세팅 (언어별 자국 기본값)
+      setGpsLocation(
+        isJapanese
+          ? { lat: 35.6762, lng: 139.6503, regionName: '東京都' }
+          : { lat: 36.10398, lng: 128.3756, regionName: '경북 구미시' }
+      );
     }
 
     // 최신 실시간 뉴스·시합 공고 자동 수신
@@ -250,9 +255,10 @@ export default function CommunityBoardPage() {
     return { ...n, distKm };
   });
 
-  // 필터링된 대회 공고 (국가 필터 + 한일 양국어 검색 연동)
+  // 필터링된 대회 공고 (언어별 자국 공고만 원문 그대로 노출)
   const filteredNotices = noticesWithDistance.filter((n) => {
-    if (countryFilter !== 'ALL' && (n.country || 'KR') !== countryFilter) {
+    const targetCountry = isJapanese ? 'JP' : 'KR';
+    if ((n.country || 'KR') !== targetCountry) {
       return false;
     }
     if (!noticeSearchTerm.trim()) return true;
@@ -269,17 +275,7 @@ export default function CommunityBoardPage() {
     );
   });
 
-  // 필터링 및 한·일 언어별 최적 정렬 (일본어 모드 시 일본 대회 우선 상단 배치)
-  const sortedNotices = [...filteredNotices].sort((a, b) => {
-    if (isJapanese) {
-      if (a.country === 'JP' && b.country !== 'JP') return -1;
-      if (a.country !== 'JP' && b.country === 'JP') return 1;
-    } else {
-      if ((a.country || 'KR') === 'KR' && b.country === 'JP') return -1;
-      if (a.country === 'JP' && (b.country || 'KR') === 'KR') return 1;
-    }
-    return 0;
-  });
+  const sortedNotices = filteredNotices;
 
   return (
     <div className="min-h-screen bg-stone-100 text-stone-900 pb-20">
@@ -331,7 +327,13 @@ export default function CommunityBoardPage() {
               {isJapanese ? '現在位置基準: ' : '현재 내 위치 기준: '}
               <strong className="text-amber-300 font-black">
                 {gpsLocation
-                  ? (isJapanese ? formatBilingualRegion(gpsLocation.regionName, true) : gpsLocation.regionName)
+                  ? isJapanese
+                    ? gpsLocation.regionName === '경북 구미시'
+                      ? '東京都'
+                      : formatBilingualRegion(gpsLocation.regionName, true)
+                    : gpsLocation.regionName === '東京都'
+                      ? '경북 구미시'
+                      : gpsLocation.regionName
                   : (isJapanese ? '位置検出中...' : '위치 감지 중...')}
               </strong>
             </span>
@@ -452,48 +454,6 @@ export default function CommunityBoardPage() {
           </button>
         </div>
 
-        {/* 한·일 국가 교차 필터 탭 (시합 공고 및 파크 뉴스 탭에서 즉시 상호 전환) */}
-        {(activeTab === 'NOTICES' || activeTab === 'NEWS') && (
-          <div className="grid grid-cols-3 gap-1.5 p-1 bg-white rounded-2xl border-2 border-stone-200 shadow-2xs text-xs font-black">
-            <button
-              type="button"
-              onClick={() => setCountryFilter('ALL')}
-              className={`py-2 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                countryFilter === 'ALL'
-                  ? 'bg-purple-900 text-white shadow-xs'
-                  : 'text-stone-600 hover:bg-stone-100'
-              }`}
-            >
-              <span>🌏</span>
-              <span>{isJapanese ? '韓日全体' : '한·일 전체'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setCountryFilter('KR')}
-              className={`py-2 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                countryFilter === 'KR'
-                  ? 'bg-blue-800 text-white shadow-xs'
-                  : 'text-stone-600 hover:bg-stone-100'
-              }`}
-            >
-              <span className={`px-1 py-0.2 rounded text-[9px] font-black ${countryFilter === 'KR' ? 'bg-blue-900 text-blue-100 border border-blue-400' : 'bg-blue-100 text-blue-900 border border-blue-300'}`}>KR</span>
-              <span>{isJapanese ? '韓国' : '대한민국'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setCountryFilter('JP')}
-              className={`py-2 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                countryFilter === 'JP'
-                  ? 'bg-rose-700 text-white shadow-xs'
-                  : 'text-stone-600 hover:bg-stone-100'
-              }`}
-            >
-              <span className={`px-1 py-0.2 rounded text-[9px] font-black ${countryFilter === 'JP' ? 'bg-rose-900 text-rose-100 border border-rose-400' : 'bg-rose-100 text-rose-900 border border-rose-300'}`}>JP</span>
-              <span>{isJapanese ? '日本 (NPGA)' : '일본 (NPGA)'}</span>
-            </button>
-          </div>
-        )}
-
         {/* 실시간 자동 업데이트 상태 바 */}
         {(activeTab === 'NOTICES' || activeTab === 'NEWS') && (
           <div
@@ -548,17 +508,16 @@ export default function CommunityBoardPage() {
               <span className="text-purple-800 font-black">{isJapanese ? 'AI自動収集 ＆ 毎日更新' : 'AI 자동 수집 & 매일 업데이트'}</span>
             </div>
 
-            {/* 대회 목록: 대표님 요청 콤팩트 제목/제원 리스트 (클릭 시 풀스크린 상세 팝업 오픈) */}
+            {/* 대회 목록: 자국 언어 원문 그대로 표출 */}
             <div className="space-y-2">
               {sortedNotices.map((item) => {
-                const display = resolveNoticeDisplay(item, isJapanese);
-                const displayTitle = display.title;
-                const displayCourse = display.courseName;
-                const displayHost = display.host;
-                const displayRegion = display.region;
-                const displayDate = display.eventDateStr;
-                const displayFee = display.entryFee;
-                const isJp = display.isJp;
+                const isJp = item.country === 'JP';
+                const displayTitle = isJapanese ? (item.titleJa || item.title) : (item.titleKo || item.title);
+                const displayCourse = isJapanese ? (item.courseNameJa || item.courseName) : (item.courseNameKo || item.courseName);
+                const displayHost = isJapanese ? (item.hostJa || item.host) : (item.hostKo || item.host);
+                const displayRegion = isJapanese ? (item.regionJa || item.region) : (item.regionKo || item.region);
+                const displayDate = isJapanese ? (item.eventDateStrJa || item.eventDateStr) : (item.eventDateStrKo || item.eventDateStr);
+                const displayFee = isJapanese ? (item.entryFeeJa || item.entryFee) : (item.entryFeeKo || item.entryFee);
 
                 return (
                   <div
@@ -651,7 +610,6 @@ export default function CommunityBoardPage() {
                       <button
                         type="button"
                         onClick={() => {
-                          setCountryFilter('ALL');
                           setNoticeSearchTerm('');
                         }}
                         className="text-xs text-purple-700 font-black underline cursor-pointer"
@@ -688,14 +646,19 @@ export default function CommunityBoardPage() {
               <div className="space-y-2">
                 {news
                   .filter((n) => {
-                    if (countryFilter !== 'ALL' && (n.country || 'KR') !== countryFilter) return false;
+                    const targetCountry = isJapanese ? 'JP' : 'KR';
+                    if ((n.country || 'KR') !== targetCountry) return false;
                     return n.category === 'MAJOR';
                   })
                   .map((item) => {
-                    const display = resolveNewsDisplay(item, isJapanese);
-                    const displayTitle = display.title;
-                    const displaySummary = display.summary;
-                    const isJp = display.isJp;
+                    const isJp = item.country === 'JP';
+                    const displayTitle = isJapanese ? (item.titleJa || item.title) : (item.titleKo || item.title);
+                    const displaySummary = isJapanese ? (item.summaryJa || item.summary) : (item.summaryKo || item.summary);
+                    const display = {
+                      region: isJapanese ? (item.regionJa || item.region) : (item.regionKo || item.region),
+                      source: isJapanese ? (item.sourceJa || item.source) : (item.sourceKo || item.source),
+                      dateStr: isJapanese ? (item.dateStrJa || item.dateStr) : (item.dateStrKo || item.dateStr),
+                    };
 
                     return (
                       <div
@@ -745,13 +708,11 @@ export default function CommunityBoardPage() {
                 </button>
               </div>
 
-              {/* 지역 필터 칩 (한국 / 일본에 맞춰 지역 필터 노출) */}
+              {/* 지역 필터 칩 (자국 지역만 노출) */}
               <div className="flex flex-wrap gap-1">
-                {(countryFilter === 'JP'
-                  ? (isJapanese ? ['全体', '北海道', '東北', '関東', '関西', '九州'] : ['전체', '홋카이도', '도호쿠', '간토', '간사이', '규슈'])
-                  : (isJapanese
-                    ? ['全体', 'ソウル', '京畿', '大邱', '慶北', '釜山', '慶南', '江原', '全羅', '忠清', '済州']
-                    : ['전체', '서울', '경기', '대구', '경북', '부산', '경남', '강원', '전북', '전남', '충북', '충남', '제주'])
+                {(isJapanese
+                  ? ['全体', '北海道', '東北', '関東', '関西', '九州']
+                  : ['전체', '서울', '경기', '대구', '경북', '부산', '경남', '강원', '전북', '전남', '충북', '충남', '제주']
                 ).map((reg) => (
                   <button
                     key={reg}
@@ -772,15 +733,20 @@ export default function CommunityBoardPage() {
               <div className="space-y-2">
                 {news
                   .filter((n) => {
-                    if (countryFilter !== 'ALL' && (n.country || 'KR') !== countryFilter) return false;
+                    const targetCountry = isJapanese ? 'JP' : 'KR';
+                    if ((n.country || 'KR') !== targetCountry) return false;
                     if (newsRegionFilter === '전체' || newsRegionFilter === '全体') return true;
                     return n.region.includes(newsRegionFilter);
                   })
                   .map((item) => {
-                    const display = resolveNewsDisplay(item, isJapanese);
-                    const displayTitle = display.title;
-                    const displaySummary = display.summary;
-                    const isJp = display.isJp;
+                    const isJp = item.country === 'JP';
+                    const displayTitle = isJapanese ? (item.titleJa || item.title) : (item.titleKo || item.title);
+                    const displaySummary = isJapanese ? (item.summaryJa || item.summary) : (item.summaryKo || item.summary);
+                    const display = {
+                      region: isJapanese ? (item.regionJa || item.region) : (item.regionKo || item.region),
+                      source: isJapanese ? (item.sourceJa || item.source) : (item.sourceKo || item.source),
+                      dateStr: isJapanese ? (item.dateStrJa || item.dateStr) : (item.dateStrKo || item.dateStr),
+                    };
 
                     return (
                       <div
