@@ -101,9 +101,9 @@ export function formatBilingualDate(str: string, isJa: boolean): string {
   if (!str) return '';
   if (isJa) {
     return str
-      .replace(/년/g, '年')
-      .replace(/월/g, '月')
-      .replace(/일/g, '日')
+      .replace(/(\d+)\s*년/g, '$1年')
+      .replace(/(\d+)\s*월/g, '$1月')
+      .replace(/(\d+)\s*일/g, '$1日')
       .replace(/\(월\)/g, '(月)')
       .replace(/\(화\)/g, '(火)')
       .replace(/\(수\)/g, '(水)')
@@ -112,7 +112,11 @@ export function formatBilingualDate(str: string, isJa: boolean): string {
       .replace(/\(토\)/g, '(土)')
       .replace(/\(일\)/g, '(日)')
       .replace(/오전/g, '午前')
-      .replace(/오후/g, '午後');
+      .replace(/오후/g, '午後')
+      .replace(/공고·보도/g, '公告・報道')
+      .replace(/기준 최신 소식 \(상세 일정 원문 확인\)/g, '基準 最新情報（詳細日程は原文確認）')
+      .replace(/상세 일정 원문 확인/g, '詳細日程は原文確認')
+      .replace(/원문 공고 확인/g, '原文公告確認');
   } else {
     return str
       .replace(/年/g, '년 ')
@@ -135,7 +139,9 @@ export function formatBilingualFee(fee: string, isJa: boolean): string {
   if (isJa) {
     return fee
       .replace(/1인/g, '1人')
-      .replace(/원/g, 'ウォン')
+      .replace(/(\d[\d,]*)\s*만\s*원/g, '$1万ウォン')
+      .replace(/(\d[\d,]*)\s*원/g, '$1ウォン')
+      .replace(/원문 공고 참조/g, '原文公告参照')
       .replace(/무료/g, '無料')
       .replace(/점심/g, '昼食')
       .replace(/포함/g, '付')
@@ -156,6 +162,8 @@ export function formatBilingualCourse(course: string, isJa: boolean): string {
   if (!course) return '';
   if (isJa) {
     return course
+      .replace(/\(원문 공고 확인\)/g, '(原文公告確認)')
+      .replace(/원문 공고 확인/g, '原文公告確認')
       .replace(/파크골프장/g, 'パークゴルフ場')
       .replace(/파크골프 코스/g, 'パークゴルフコース')
       .replace(/파크골프/g, 'パークゴルフ')
@@ -228,6 +236,8 @@ export function formatBilingualTitle(title: string, isJa: boolean): string {
       .replace(/전국파크골프대회/g, '全国パークゴルフ大会')
       .replace(/전국 파크골프 챔피언십/g, '全国パークゴルフ選手権')
       .replace(/전국 파크골프/g, '全国パークゴルフ')
+      .replace(/대회 요강 참조/g, '大会要綱参照')
+      .replace(/요강 참조/g, '要綱参照')
       .replace(/전국/g, '全国')
       .replace(/파크골프/g, 'パークゴルフ')
       .replace(/물맑은 양평/g, '水清き楊平')
@@ -275,6 +285,7 @@ export function formatBilingualHost(host: string, isJa: boolean): string {
   if (!host) return '';
   if (isJa) {
     return host
+      .replace(/대한파크골프협회 및 주최측 요강 기준/g, '大韓パークゴルフ協会・主催者要綱基準')
       .replace(/사단법인 대한파크골프협회/g, '(社)大韓パークゴルフ協会')
       .replace(/대한파크골프협회/g, '大韓パークゴルフ協会')
       .replace(/문화체육관광부/g, '文化体育観光部')
@@ -350,6 +361,8 @@ export function resolveNoticeDisplay(item: TournamentNotice, isJapanese: boolean
   let targetCount = isJapanese ? (item.targetCountJa || item.targetCount) : (item.targetCountKo || item.targetCount);
   if (isJapanese && targetCount) {
     targetCount = targetCount
+      .replace(/대회 요강 참조/g, '大会要綱参照')
+      .replace(/요강 참조/g, '要綱参照')
       .replace(/전국/g, '全国')
       .replace(/명/g, '名')
       .replace(/선착순/g, '先着順')
@@ -380,6 +393,7 @@ export function resolveNoticeDisplay(item: TournamentNotice, isJapanese: boolean
   let qualification = isJapanese ? (item.qualificationJa || item.qualification) : (item.qualificationKo || item.qualification);
   if (isJapanese && qualification) {
     qualification = qualification
+      .replace(/대한파크골프협회 및 주최측 요강 기준/g, '大韓パークゴルフ協会・主催者要綱基準')
       .replace(/사단법인 대한파크골프협회/g, '(社)大韓パークゴルフ協会')
       .replace(/사단법인/g, '(社)')
       .replace(/대한파크골프협회/g, '大韓パークゴルフ協会')
@@ -394,6 +408,8 @@ export function resolveNoticeDisplay(item: TournamentNotice, isJapanese: boolean
       .replace(/회원/g, '会員')
       .replace(/선발/g, '選抜')
       .replace(/선수/g, '選手')
+      .replace(/대회 요강 참조/g, '大会要綱参照')
+      .replace(/요강 참조/g, '要綱参照')
       .replace(/전국/g, '全国')
       .replace(/동호인/g, '愛好者')
       .replace(/애호가/g, '愛好者')

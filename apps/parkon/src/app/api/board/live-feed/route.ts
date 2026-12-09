@@ -226,12 +226,14 @@ export async function GET() {
 
   for (const item of sortByDateDesc(krTournamentRaw)) {
     if (!item.title.includes('파크골프')) continue;
-    if (!/대회|선수권|배|컵|모집|개최|예선|결선|축전|한마당/.test(item.title)) continue;
+    if (!/대회|선수권|배|컵|예선|결선|축전|한마당|챔피언십|오픈/.test(item.title)) continue;
+    if (/신·편입생|편입생|신입생|학과\s*신설|스크린장|완공|조성|개장|투어|패키지|여행|회원\s*모집|지도자\s*자격|심판\s*자격|출시/.test(item.title)) continue;
     const normTitle = item.title.replace(/\s+/g, '').slice(0, 28);
     if (seenNoticeTitles.has(normTitle)) continue;
     seenNoticeTitles.add(normTitle);
 
     const reg = detectRegion(item.title);
+    const cleanSource = item.source.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/.*$/, '') || '언론 보도';
     const dateStr = formatDateDot(item.pubDate);
     const isClosed = /성료|폐막|성황리|마쳐|마무리|우승|석권/.test(item.title);
     const isRecruiting = !isClosed && /모집|접수|신청|개최|예정|열려|열린다|출전/.test(item.title);
@@ -246,23 +248,30 @@ export async function GET() {
       country: 'KR',
       title: item.title,
       titleKo: item.title,
-      host: item.source,
-      hostKo: item.source,
+      host: cleanSource,
+      hostKo: cleanSource,
+      hostJa: cleanSource,
       region: reg.region,
       regionKo: reg.region,
       courseName: `${reg.region} 파크골프장 (원문 공고 확인)`,
       courseNameKo: `${reg.region} 파크골프장 (원문 공고 확인)`,
+      courseNameJa: `${reg.region} パークゴルフ場 (原文公告確認)`,
       status,
       periodStr: `${dateStr} 공고·보도`,
       periodStrKo: `${dateStr} 공고·보도`,
+      periodStrJa: `${dateStr} 公告・報道`,
       eventDateStr: `${dateStr} 기준 최신 소식 (상세 일정 원문 확인)`,
       eventDateStrKo: `${dateStr} 기준 최신 소식 (상세 일정 원문 확인)`,
+      eventDateStrJa: `${dateStr} 基準 最新情報（詳細日程は原文確認）`,
       entryFee: '원문 공고 참조',
       entryFeeKo: '원문 공고 참조',
+      entryFeeJa: '原文公告参照',
       targetCount: '대회 요강 참조',
       targetCountKo: '대회 요강 참조',
+      targetCountJa: '大会要綱参照',
       qualification: '대한파크골프협회 및 주최측 요강 기준',
       qualificationKo: '대한파크골프협회 및 주최측 요강 기준',
+      qualificationJa: '大韓パークゴルフ協会・主催者要綱基準',
       linkUrl: item.link,
       directNoticeUrl: item.link,
       isAiCurated: true,
