@@ -32,9 +32,23 @@ export default function OfficialRulebookPage() {
       : 'text-xs leading-relaxed';
 
   const classifyLine = (line: string) => {
-    if (/^(제\d+장|부\s*록|附\s*則)/.test(line)) return 'chapter';
+    if (/^(제\d+장|부칙\s*1\.|부\s*록|附\s*則)/.test(line)) return 'chapter';
+    if (line.includes(' → ')) return 'tableRow';
     if (/^(제\d+조|第\d+条|\d+\.\s)/.test(line)) return 'article';
     return 'body';
+  };
+
+  const getPenaltyBadgeClass = (verdict: string) => {
+    if (verdict.includes('무벌타') || verdict.includes('가산안함') || verdict.includes('추가 벌타없음') || verdict.includes('구제가능') || verdict === '가능') {
+      return 'bg-emerald-50 text-emerald-800 border-emerald-300';
+    }
+    if (verdict.includes('실격')) {
+      return 'bg-rose-100 text-rose-900 border-rose-400';
+    }
+    if (verdict.includes('벌타') || verdict.includes('위반') || verdict.includes('가산') || verdict.includes('불가')) {
+      return 'bg-amber-50 text-amber-900 border-amber-300';
+    }
+    return 'bg-stone-100 text-stone-800 border-stone-300';
   };
 
   return (
@@ -188,6 +202,26 @@ export default function OfficialRulebookPage() {
                   >
                     {line}
                   </h2>
+                );
+              }
+              if (kind === 'tableRow') {
+                const [situation, verdict] = line.split(' → ');
+                return (
+                  <div
+                    key={idx}
+                    className="flex items-start justify-between gap-2.5 py-1.5 px-2.5 rounded-xl bg-stone-50/80 border border-stone-200/70"
+                  >
+                    <span className={`text-stone-800 font-medium break-keep ${textSizeClass}`}>
+                      {situation}
+                    </span>
+                    <span
+                      className={`shrink-0 px-2 py-0.5 rounded-lg border text-[11px] font-black whitespace-nowrap ${getPenaltyBadgeClass(
+                        verdict
+                      )}`}
+                    >
+                      {verdict}
+                    </span>
+                  </div>
                 );
               }
               if (kind === 'article') {
