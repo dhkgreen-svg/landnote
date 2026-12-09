@@ -109,7 +109,7 @@ export function GuideHubClient() {
 
         {/* 한 줄짜리 공식 협회 경기 규칙 바로가기 탭 */}
         <Link
-          href="/rules?view=articles"
+          href="/rules/official"
           className="flex items-center justify-between gap-2 bg-gradient-to-r from-emerald-800 via-teal-800 to-emerald-900 hover:from-emerald-700 hover:to-emerald-800 text-white px-4 py-3.5 rounded-2xl shadow-md border border-emerald-600/60 transition active:scale-[0.99] group"
         >
           <div className="flex items-center gap-2 min-w-0">
