@@ -181,6 +181,31 @@ export function GloveVoicePanel({
     }
   };
 
+  const toTtsSpokenHole = (text: string) => {
+    const courseNames: Record<string, string> = {
+      A: '에이',
+      B: '비',
+      C: '씨',
+      D: '디',
+    };
+    const sinoNums: Record<string, string> = {
+      '1': '일',
+      '2': '이',
+      '3': '삼',
+      '4': '사',
+      '5': '오',
+      '6': '육',
+      '7': '칠',
+      '8': '팔',
+      '9': '구',
+    };
+    return text.replace(/([A-D])\s*-?\s*([1-9])번/g, (_, c, n) => {
+      const cSpoken = courseNames[c] || c;
+      const nSpoken = sinoNums[n] || n;
+      return `${cSpoken} ${nSpoken}번`;
+    });
+  };
+
   const speakAndResume = (message: string) => {
     const cleanMsg = message.replace(/([A-Z])-/g, '$1 ');
     setStatusPrompt(cleanMsg);
@@ -194,7 +219,8 @@ export function GloveVoicePanel({
 
     try {
       window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(cleanMsg);
+      const spokenMsg = toTtsSpokenHole(cleanMsg);
+      const utter = new SpeechSynthesisUtterance(spokenMsg);
       utter.lang = 'ko-KR';
       utter.rate = 1.05;
 
