@@ -101,8 +101,11 @@ export function parseKoreanVoiceScoreCommand(
     return { type: 'STOP_VOICE' };
   }
 
-  // 1-2. 타수 입력 시작 ("타수 입력", "다수 입력", "스코어 입력")
-  if (/(?:타수|다수|파수|스코어)\s*입력/.test(text)) {
+  // 1-2. 타수 입력 시작 ("입력", "타수 입력", "다수 입력", "다소 입력", "타스 입력", "기록")
+  if (
+    /(?:타수|다수|다소|타스|타소|파수|가수|하수|스코어)?\s*(?:입력|임력)/.test(text) ||
+    /^(?:기록|시작|타수|다수)$/.test(text)
+  ) {
     return { type: 'START_SCORE_ENTRY' };
   }
 

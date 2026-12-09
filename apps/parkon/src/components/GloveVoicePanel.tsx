@@ -203,7 +203,7 @@ export function GloveVoicePanel({
         resumed = true;
         isSpeakingRef.current = false;
         if (enabledRef.current) {
-          restartTimerRef.current = setTimeout(() => startRecognitionNow(), 550);
+          restartTimerRef.current = setTimeout(() => startRecognitionNow(), 350);
         }
       };
 
@@ -220,7 +220,7 @@ export function GloveVoicePanel({
 
   const handleTranscript = (text: string) => {
     // 자체 TTS 에코(스피커 되울림) 무시
-    if (/몇\s*타입니까|몇\s*타\??$|타수\s*입력하실\s*때|이동하겠습니다|말씀해\s*주세요|입력하겠습니다/.test(text)) {
+    if (/몇\s*타입니까|몇\s*타\??$|입력하실\s*때|이동하겠습니다|말씀해\s*주세요|입력하겠습니다/.test(text)) {
       return;
     }
 
@@ -251,7 +251,7 @@ export function GloveVoicePanel({
     if (cmd.type === 'SET_PAR') {
       p.onUpdatePar(cmd.par);
       if (!p.isScoringStarted) {
-        speakAndResume(`파${cmd.par}로 변경했습니다. 나중에 타수 입력하실 때 '타수 입력'이라고 말씀해 주세요.`);
+        speakAndResume(`파${cmd.par}로 변경했습니다. 입력하실 때 '입력' 또는 '타수 입력'이라고 말씀해 주세요.`);
       } else {
         const curPlayer = p.activePlayers[p.promptIndex];
         speakAndResume(
@@ -267,7 +267,7 @@ export function GloveVoicePanel({
         p.onNextHole();
       } else if (p.holeStep === 'TEE_SHOT') {
         p.onConfirmTeeShot();
-        speakAndResume(`${p.holeLabel}입니다. 나중에 타수 입력하실 때 '타수 입력'이라고 말씀해 주세요.`);
+        speakAndResume(`${p.holeLabel}입니다. 입력하실 때 '입력' 또는 '타수 입력'이라고 말씀해 주세요.`);
       }
       return;
     }
@@ -385,7 +385,7 @@ export function GloveVoicePanel({
       setAwaitingNextHole(false);
       enteredScoresRef.current = {};
       setHeardText('');
-      speakAndResume(`${holeLabel}입니다. 나중에 타수 입력하실 때 '타수 입력'이라고 말씀해 주세요.`);
+      speakAndResume(`${holeLabel}입니다. 입력하실 때 '입력' 또는 '타수 입력'이라고 말씀해 주세요.`);
     }
 
     return () => {
@@ -445,7 +445,7 @@ export function GloveVoicePanel({
               {isListening
                 ? isScoringStarted
                   ? '🎙️ 듣는 중... 숫자(타수)로 말씀하세요'
-                  : '🎙️ 대기 중... "타수 입력"이라고 말씀하세요'
+                  : '🎙️ 대기 중... "입력" 또는 "타수 입력"이라고 말씀하세요'
                 : '🔊 음성 안내 중...'}
             </p>
             <p className="text-[11px] font-bold text-white truncate">
@@ -455,6 +455,15 @@ export function GloveVoicePanel({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {!isScoringStarted && (
+            <button
+              type="button"
+              onClick={() => handleTranscript('입력')}
+              className="px-2 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-stone-950 text-[10px] font-black cursor-pointer"
+            >
+              입력 시작
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
