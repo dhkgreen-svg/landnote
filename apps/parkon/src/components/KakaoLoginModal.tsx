@@ -20,6 +20,7 @@ import {
   isLikelyKoreanRealName,
   signInParkOnWithGoogle,
   signInParkOnWithKakao,
+  signInParkOnWithLine,
   signOutParkOnSocial,
 } from '@/lib/supabaseAuth';
 import { syncSelfPlayerNameToActiveRound } from '@/lib/playerUtils';
@@ -31,11 +32,28 @@ import {
   getOrGenerateMemberCode,
   getSavedMemberCode,
   getSavedUserPhone,
+  getSavedUserRegion,
   isPlaceholderName,
   maskPhoneNumber,
   saveUserPhoneEverywhere,
+  saveUserRegionEverywhere,
   syncMemberDataToCloud,
 } from '@/lib/memberCodeUtils';
+
+const KOREA_REGION_OPTIONS = [
+  '서울', '경기', '인천', '부산', '대구', '광주', '대전', '울산', '세종',
+  '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주',
+];
+
+const JAPAN_REGION_OPTIONS = [
+  { value: '일본 홋카이도', label: '北海道 (홋카이도)' },
+  { value: '일본 간토', label: '関東・東京 (도쿄/관동)' },
+  { value: '일본 도호쿠', label: '東北 (도호쿠)' },
+  { value: '일본 주부', label: '中部・名古屋 (나고야/시즈오카)' },
+  { value: '일본 간사이', label: '関西・大阪 (오사카/교토)' },
+  { value: '일본 주고쿠', label: '中国・四国 (히로시마/시코쿠)' },
+  { value: '일본 규슈', label: '九州・沖縄 (후쿠오카/오키나와)' },
+];
 import { useBackHandler } from '@/lib/backNavigation';
 
 interface KakaoLoginModalProps {
@@ -104,6 +122,8 @@ export function KakaoLoginModal({
   // 원스톱 통합 시작(SMART_AUTH) 상태
   const [authPhone, setAuthPhone] = useState('');
   const [authName, setAuthName] = useState('');
+  const [authRegion, setAuthRegion] = useState('');
+  const [userRegion, setUserRegion] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
   const [authHint, setAuthHint] = useState<{ type: 'error' | 'new_guide'; text: string } | null>(null);
   const [candidates, setCandidates] = useState<MatchedMemberCandidate[]>([]);
@@ -129,6 +149,7 @@ export function KakaoLoginModal({
     const u = ParkOnStorage.getKakaoUser();
     const p = ParkOnStorage.getUserProfile();
     const savedPhone = getSavedUserPhone();
+    const savedRegion = getSavedUserRegion();
     const savedCodeNow = getSavedMemberCode();
 
     setCurrentUser(u);
@@ -158,6 +179,8 @@ export function KakaoLoginModal({
     setRealName(detectedRealName);
     setEditRealNameInput(detectedRealName);
     setPhoneNumber(savedPhone);
+    setUserRegion(savedRegion);
+    setAuthRegion(savedRegion);
     setEditPhoneInput(savedPhone);
     setShowEditRealName(!detectedRealName && Boolean(u?.id));
     setShowEditPhone(!savedPhone && Boolean(u?.id));
@@ -195,14 +218,16 @@ export function KakaoLoginModal({
     }, ms);
   };
 
-  // 소셜 원터치 로그인 / 연동
-  const handleSocialLogin = async (provider: 'google' | 'kakao') => {
+  // 소셜 원터치 로그인 / 연동 (한국: 카카오 + Google / 일본: LINE + Google)
+  const handleSocialLogin = async (provider: 'google' | 'kakao' | 'line') => {
     setSocialError('');
     setSocialLoading(true);
     try {
       const res =
         provider === 'google'
           ? await signInParkOnWithGoogle()
+          : provider === 'line'
+          ? await signInParkOnWithLine()
           : await signInParkOnWithKakao();
       if (!res.ok && res.error) {
         setSocialError(res.error);
@@ -221,25 +246,37 @@ export function KakaoLoginModal({
       <div className="flex items-center justify-between">
         <span className="text-[11px] font-black text-stone-800">
           {isJapanese
-            ? 'ワンタッチ簡単ログイン (自動連動)'
+            ? 'ワンタッチ簡単ログイン (LINE · Google)'
             : compact
             ? '소셜 계정 추가 연결 (폰·PC 1터치 연동)'
             : '간편 1초 로그인 (카카오 · Google)'}
         </span>
         <span className="text-[9.5px] font-extrabold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
-          비밀번호 없음
+          {isJapanese ? 'パスワード不要' : '비밀번호 없음'}
         </span>
       </div>
       <div className="grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          disabled={socialLoading}
-          onClick={() => handleSocialLogin('kakao')}
-          className="py-2.5 px-2.5 rounded-xl bg-[#FEE500] hover:bg-[#f5dc00] text-[#191919] text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs active:scale-[0.98] transition disabled:opacity-50 cursor-pointer"
-        >
-          <MessageSquare className="w-3.5 h-3.5 fill-[#191919] text-[#191919] shrink-0" />
-          <span className="truncate">카카오 1초 시작</span>
-        </button>
+        {isJapanese ? (
+          <button
+            type="button"
+            disabled={socialLoading}
+            onClick={() => handleSocialLogin('line')}
+            className="py-2.5 px-2.5 rounded-xl bg-[#06C755] hover:bg-[#05b34c] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs active:scale-[0.98] transition disabled:opacity-50 cursor-pointer"
+          >
+            <MessageSquare className="w-3.5 h-3.5 fill-white text-white shrink-0" />
+            <span className="truncate">LINE ログイン</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={socialLoading}
+            onClick={() => handleSocialLogin('kakao')}
+            className="py-2.5 px-2.5 rounded-xl bg-[#FEE500] hover:bg-[#f5dc00] text-[#191919] text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs active:scale-[0.98] transition disabled:opacity-50 cursor-pointer"
+          >
+            <MessageSquare className="w-3.5 h-3.5 fill-[#191919] text-[#191919] shrink-0" />
+            <span className="truncate">카카오 1초 시작</span>
+          </button>
+        )}
         <button
           type="button"
           disabled={socialLoading}
@@ -249,7 +286,7 @@ export function KakaoLoginModal({
           <span className="w-4 h-4 rounded-full bg-white text-stone-900 text-[10px] font-black flex items-center justify-center shrink-0">
             G
           </span>
-          <span className="truncate">Google 시작</span>
+          <span className="truncate">{isJapanese ? 'Google ログイン' : 'Google 시작'}</span>
         </button>
       </div>
       {socialError && (
@@ -311,6 +348,7 @@ export function KakaoLoginModal({
     setAuthBusy(true);
     setAuthHint(null);
     const formattedPhone = saveUserPhoneEverywhere(fullDigits);
+    const savedReg = authRegion ? saveUserRegionEverywhere(authRegion) : '';
 
     try {
       const profile = ParkOnStorage.getUserProfile() || {};
@@ -322,6 +360,7 @@ export function KakaoLoginModal({
         userName: cleanName,
         realName: cleanName,
         phoneNumber: formattedPhone,
+        ...(savedReg ? { region: savedReg } : {}),
         nationalGrade:
           profile.nationalGrade && profile.nationalGrade !== '기록 준비중'
             ? profile.nationalGrade
@@ -407,6 +446,9 @@ export function KakaoLoginModal({
 
     try {
       // 1) 새로 만들기 강제 모드가 아니면 클라우드에서 기존 가입 기록 먼저 조회
+      if (authRegion) {
+        saveUserRegionEverywhere(authRegion);
+      }
       if (!forceNewForSameLast4) {
         // 먼저 번호만으로 조회해 일치 계정을 확인 (성함 오타나 별명 차이에도 놓치지 않도록)
         const lookupRes = await findMemberCodeByNameAndPhone(undefined, digits);
@@ -855,6 +897,50 @@ export function KakaoLoginModal({
                 </div>
               </div>
 
+              {/* 1.5. 활동 지역 선택 (모바일 통신사 서울 IP 오분류 방지) */}
+              <div className="bg-stone-50 border border-stone-200 rounded-2xl p-2.5 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-black text-stone-900 text-xs">
+                    {isJapanese ? '📍 主な活動エリア' : '📍 주 활동 지역 (시·도)'}
+                  </span>
+                  <span className="text-[9.5px] font-bold text-stone-500">
+                    {isJapanese ? '地域別統計に反映' : '통신사 서울 오표기 방지'}
+                  </span>
+                </div>
+                <select
+                  value={userRegion}
+                  onChange={async (e) => {
+                    const val = e.target.value;
+                    setUserRegion(val);
+                    saveUserRegionEverywhere(val);
+                    await syncMemberDataToCloud(true);
+                    window.dispatchEvent(new CustomEvent('parkon_profile_updated'));
+                    flashNotice(
+                      true,
+                      isJapanese
+                        ? `✓ 活動エリアを「${val || '未設定'}」に更新しました。`
+                        : `✓ 활동 지역이 '${val || '미지정'}'(으)로 저장되었습니다.`
+                    );
+                  }}
+                  className="w-full px-3 py-2 bg-white border border-stone-300 rounded-xl text-xs font-black text-stone-900 outline-none focus:border-emerald-600"
+                >
+                  <option value="">
+                    {isJapanese ? 'エリアを選択（任意）' : '활동 지역 선택 (예: 경북, 대구, 경기...)'}
+                  </option>
+                  {isJapanese
+                    ? JAPAN_REGION_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))
+                    : KOREA_REGION_OPTIONS.map((prov) => (
+                        <option key={prov} value={prov}>
+                          {prov}
+                        </option>
+                      ))}
+                </select>
+              </div>
+
               {/* 2. 연결된 로그인 수단 (휴대폰 번호 + 소셜 로그인 상호 보완 연동) */}
               <div className="bg-stone-50 border border-stone-200 rounded-2xl p-2.5 space-y-2">
                 <div className="flex items-center justify-between">
@@ -996,7 +1082,11 @@ export function KakaoLoginModal({
               {/* 구분선 */}
               <div className="flex items-center gap-2 text-[10.5px] text-stone-400 font-bold">
                 <div className="h-px bg-stone-200 flex-1" />
-                <span>또는 휴대폰 번호로 1초 시작</span>
+                <span>
+                  {isJapanese
+                    ? 'または携帯番号で1秒スタート'
+                    : '또는 휴대폰 번호로 1초 시작'}
+                </span>
                 <div className="h-px bg-stone-200 flex-1" />
               </div>
 
@@ -1006,10 +1096,14 @@ export function KakaoLoginModal({
                   <label className="font-black text-stone-800 text-[11px] flex items-center justify-between">
                     <span className="flex items-center gap-1">
                       <Smartphone className="w-3.5 h-3.5 text-emerald-700" />
-                      <span>휴대폰 번호 (전체 또는 뒷자리 4자리)</span>
+                      <span>
+                        {isJapanese
+                          ? '携帯番号 (全桁または下4桁)'
+                          : '휴대폰 번호 (전체 또는 뒷자리 4자리)'}
+                      </span>
                     </span>
                     <span className="text-[9.5px] text-emerald-800 font-extrabold bg-emerald-100 px-1.5 py-0.2 rounded">
-                      기존회원 4자리 OK
+                      {isJapanese ? '会員は下4桁OK' : '기존회원 4자리 OK'}
                     </span>
                   </label>
                   <div className="relative">
@@ -1026,7 +1120,11 @@ export function KakaoLoginModal({
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') handleSmartStart();
                       }}
-                      placeholder="뒷자리 4자리 (예: 3399) 또는 010-0000-0000"
+                      placeholder={
+                        isJapanese
+                          ? '下4桁 (例: 3399) または 090-0000-0000'
+                          : '뒷자리 4자리 (예: 3399) 또는 010-0000-0000'
+                      }
                       maxLength={13}
                       className="w-full px-3 py-2.5 bg-stone-50 border-2 border-stone-200 rounded-xl font-black text-sm sm:text-base tracking-wider font-mono outline-none text-stone-900 focus:border-emerald-600 focus:bg-white transition placeholder:text-stone-400 placeholder:text-[11px] placeholder:font-sans placeholder:tracking-normal"
                       autoFocus
@@ -1048,36 +1146,56 @@ export function KakaoLoginModal({
                   </div>
                 </div>
 
-                <div className="space-y-1">
-                  <label className="font-black text-stone-800 text-[11px] flex items-center justify-between">
-                    <span className="flex items-center gap-1">
-                      <span>🏌️</span>
-                      <span>성함</span>
-                    </span>
-                    <span className="text-[9.5px] text-stone-500 font-bold">
-                      {authHint?.type === 'new_guide' || forceNewForSameLast4
-                        ? '신규 등록 필수'
-                        : '기존 회원은 생략 가능'}
-                    </span>
-                  </label>
-                  <input
-                    ref={authNameRef}
-                    type="text"
-                    value={authName}
-                    onChange={(e) => {
-                      setAuthName(e.target.value);
-                      if (authHint) setAuthHint(null);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleSmartStart();
-                    }}
-                    placeholder="처음 오신 분은 성함 입력 (예: 고희상)"
-                    className={`w-full px-3 py-2 bg-stone-50 border-2 rounded-xl font-black text-xs sm:text-sm text-stone-900 focus:border-emerald-600 focus:bg-white outline-none transition ${
-                      authHint?.type === 'new_guide' && !authName.trim()
-                        ? 'border-amber-400 bg-amber-50/40'
-                        : 'border-stone-200'
-                    }`}
-                  />
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <label className="font-black text-stone-800 text-[11px] flex items-center justify-between">
+                      <span className="flex items-center gap-1">
+                        <span>🏌️</span>
+                        <span>{isJapanese ? 'お名前' : '성함'}</span>
+                      </span>
+                    </label>
+                    <input
+                      ref={authNameRef}
+                      type="text"
+                      value={authName}
+                      onChange={(e) => {
+                        setAuthName(e.target.value);
+                        if (authHint) setAuthHint(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleSmartStart();
+                      }}
+                      placeholder={isJapanese ? 'お名前 (新規の方)' : '신규 시 성함 입력'}
+                      className={`w-full px-3 py-2 bg-stone-50 border-2 rounded-xl font-black text-xs sm:text-sm text-stone-900 focus:border-emerald-600 focus:bg-white outline-none transition ${
+                        authHint?.type === 'new_guide' && !authName.trim()
+                          ? 'border-amber-400 bg-amber-50/40'
+                          : 'border-stone-200'
+                      }`}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="font-black text-stone-800 text-[11px] flex items-center justify-between">
+                      <span>{isJapanese ? '📍 地域' : '📍 활동 지역'}</span>
+                    </label>
+                    <select
+                      value={authRegion}
+                      onChange={(e) => setAuthRegion(e.target.value)}
+                      className="w-full px-2.5 py-2 bg-stone-50 border-2 border-stone-200 rounded-xl font-black text-xs text-stone-900 focus:border-emerald-600 focus:bg-white outline-none"
+                    >
+                      <option value="">{isJapanese ? 'エリア選択' : '시·도 선택'}</option>
+                      {isJapanese
+                        ? JAPAN_REGION_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))
+                        : KOREA_REGION_OPTIONS.map((prov) => (
+                            <option key={prov} value={prov}>
+                              {prov}
+                            </option>
+                          ))}
+                    </select>
+                  </div>
                 </div>
 
                 {authHint && (
@@ -1153,9 +1271,15 @@ export function KakaoLoginModal({
                   <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
                   <span>
                     {authBusy
-                      ? '확인 및 연동 중...'
+                      ? isJapanese
+                        ? '確認・連携中...'
+                        : '확인 및 연동 중...'
                       : forceNewForSameLast4
-                      ? '⛳ 신규 회원으로 바로 시작하기'
+                      ? isJapanese
+                        ? '⛳ 新規会員としてスタート'
+                        : '⛳ 신규 회원으로 바로 시작하기'
+                      : isJapanese
+                      ? '⛳ 1秒スタート (記録・クラブ自動連携)'
                       : '⛳ 1초 시작하기 (기존 기록 · 클럽 자동연동)'}
                   </span>
                 </button>

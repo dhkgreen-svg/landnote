@@ -31,6 +31,7 @@ import {
 } from '@/lib/memberCodeUtils';
 import { bindMemberCodeToSocialAccount } from '@/lib/supabaseAuth';
 import { useBackHandler } from '@/lib/backNavigation';
+import { useTranslation } from '@/lib/i18n/LanguageContext';
 
 function cleanBaseName(raw?: string | null): string {
   return String(raw || '')
@@ -79,6 +80,7 @@ function saveClubToLocalStore(targetClub: ParkGolfClub, addToMyClubs: boolean) {
 
 function ClubJoinContent() {
   const searchParams = useSearchParams();
+  const { isJapanese } = useTranslation();
   const clubId = searchParams?.get('clubId') || searchParams?.get('id') || '';
 
   const [club, setClub] = useState<ParkGolfClub | null>(null);
@@ -458,7 +460,7 @@ function ClubJoinContent() {
           </div>
 
           <span className="inline-flex items-center gap-1 text-[10.5px] font-black bg-amber-400 text-amber-950 px-3 py-0.5 rounded-full mb-1.5 shadow-xs">
-            👑 파키 앱 (PARKY APP) 공식 클럽 초청장
+            {isJapanese ? '👑 PARKY APP 公式クラブ招待状' : '👑 파키 앱 (PARKY APP) 공식 클럽 초청장'}
           </span>
 
           <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white">{club.name}</h1>
@@ -532,10 +534,16 @@ function ClubJoinContent() {
                 <div className="text-center space-y-0.5">
                   <div className="inline-flex items-center gap-1 text-xs sm:text-sm font-black text-emerald-950">
                     <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
-                    <span>기존 회원은 [내 이름]만 터치하세요!</span>
+                    <span>
+                      {isJapanese
+                        ? '既存会員は【ご自身のお名前】をタップしてください！'
+                        : '기존 회원은 [내 이름]만 터치하세요!'}
+                    </span>
                   </div>
                   <p className="text-[11px] text-stone-600 font-bold">
-                    글자 입력이나 승인 대기 없이 3초 만에 정회원 연동·로그인이 끝납니다.
+                    {isJapanese
+                      ? '入力や承認待ちなしで、3秒で正会員連携・ログインが完了します。'
+                      : '글자 입력이나 승인 대기 없이 3초 만에 정회원 연동·로그인이 끝납니다.'}
                   </p>
                 </div>
 
@@ -617,7 +625,11 @@ function ClubJoinContent() {
                   className="w-full py-3.5 px-4 bg-stone-900 hover:bg-stone-800 text-white font-black text-xs sm:text-sm rounded-2xl shadow-md flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer"
                 >
                   <UserPlus className="w-4 h-4 text-amber-300 shrink-0" />
-                  <span>위 명단에 제 이름이 없어요 (신규 가입 신청)</span>
+                  <span>
+                    {isJapanese
+                      ? '名簿に名前がありません（新規加入申請）'
+                      : '위 명단에 제 이름이 없어요 (신규 가입 신청)'}
+                  </span>
                   <ArrowRight className="w-4 h-4 text-amber-300 shrink-0" />
                 </button>
               </div>

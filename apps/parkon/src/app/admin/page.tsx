@@ -346,6 +346,9 @@ export default function AdminDashboardPage() {
       setMetrics(rawMetrics);
       setIsAuthenticated(true);
       sessionStorage.setItem('parkon_admin_pin', authPin);
+      try {
+        localStorage.setItem('parkon_admin_unlocked_v1', '1');
+      } catch {}
       setLastRefreshed(new Date().toLocaleTimeString());
     } catch (err: any) {
       setErrorMsg(err.message || '인증 실패');
@@ -397,6 +400,9 @@ export default function AdminDashboardPage() {
 
   const handleLogout = () => {
     sessionStorage.removeItem('parkon_admin_pin');
+    try {
+      localStorage.removeItem('parkon_admin_unlocked_v1');
+    } catch {}
     setIsAuthenticated(false);
     setPin('');
     setMetrics(null);

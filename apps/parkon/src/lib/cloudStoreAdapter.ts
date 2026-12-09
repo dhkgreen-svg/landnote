@@ -827,11 +827,31 @@ function mergeMemberRecords(older: any, newer: any): any {
 }
 
 export async function upsertCloudMemberSyncRecord(cleanCode: string, record: any): Promise<void> {
-  if (!cleanCode || !record || !CAN_WRITE_CLOUD) return;
+  if (!cleanCode || !record) return;
   if (isSimulatedOrDummyMemberRecord(record)) return;
+  const normCode = canonicalizeMemberSyncKey(cleanCode);
+  if (!normCode) return;
+
+  // 1) 로컬 프로세스 메모리(__parkonMemberSyncV4) 및 /tmp 캐시에 즉시 반영 (단일 인스턴스 & 로컬 테스트 정합성 보장)
+  try {
+    const g = globalThis as any;
+    if (g.__parkonMemberSyncV4 && typeof g.__parkonMemberSyncV4.set === 'function') {
+      const merged = mergeMemberRecords(g.__parkonMemberSyncV4.get(normCode), record);
+      g.__parkonMemberSyncV4.set(normCode, merged);
+    }
+    let diskObj: Record<string, any> = {};
+    if (fs.existsSync(MEMBER_SYNC_CACHE_FILE)) {
+      try {
+        diskObj = JSON.parse(fs.readFileSync(MEMBER_SYNC_CACHE_FILE, 'utf-8')) || {};
+      } catch {}
+    }
+    diskObj[normCode] = mergeMemberRecords(diskObj[normCode], record);
+    fs.writeFileSync(MEMBER_SYNC_CACHE_FILE, JSON.stringify(diskObj), 'utf-8');
+  } catch {}
+
+  if (!CAN_WRITE_CLOUD) return;
   const sb = getSharedSupabase();
   if (!sb) return;
-  const normCode = canonicalizeMemberSyncKey(cleanCode);
   const rowId = `${PREFIX_MEMBER}${toSafeAlphaKey(normCode, 40)}`;
   const now = Date.now();
   const d = new Date(now + 9 * 3600 * 1000);

@@ -5,9 +5,9 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { HelpCircle, MapPin, AlertTriangle, Trophy, Newspaper, Globe, Sparkles, Check, Settings } from 'lucide-react';
 import { ParkOnStorage, KakaoAuthUser } from '@/lib/storage';
-import { getSavedMemberCode, isPlaceholderName } from '@/lib/memberCodeUtils';
+import { getOrGenerateMemberCode, getSavedMemberCode, isPlaceholderName, syncMemberDataToCloud } from '@/lib/memberCodeUtils';
 import { supabase } from '@/lib/supabase';
-import { hydrateParkOnFromSupabaseUser } from '@/lib/supabaseAuth';
+import { hydrateParkOnFromSupabaseUser, isLikelyKoreanRealName } from '@/lib/supabaseAuth';
 import { KakaoLoginModal } from './KakaoLoginModal';
 import { HelpRulesHubModal } from './HelpRulesHubModal';
 import { RoundSettingsModal } from './RoundSettingsModal';
@@ -97,6 +97,43 @@ export function Header() {
     window.addEventListener('parkon_profile_updated', checkUser);
     window.addEventListener('parkon_round_player_sync', checkUser);
     window.addEventListener('parkon_member_synced', checkUser);
+
+    // LINE Login v2.1 OAuth 콜백 자동 처리 (?line_auth_profile=...)
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search);
+      const lineProfRaw = sp.get('line_auth_profile');
+      if (lineProfRaw) {
+        try {
+          const lp = JSON.parse(decodeURIComponent(lineProfRaw));
+          if (lp && lp.userId) {
+            const disp = String(lp.displayName || 'プレーヤー').trim();
+            const isReal = isLikelyKoreanRealName(disp);
+            const curProf = ParkOnStorage.getUserProfile() || {};
+            ParkOnStorage.saveUserProfile({
+              ...curProf,
+              userName: curProf.userName && !isPlaceholderName(curProf.userName) ? curProf.userName : disp,
+              ...(isReal ? { realName: disp } : {}),
+            });
+            ParkOnStorage.setKakaoUser({
+              id: `line_${lp.userId}`,
+              nickname: disp,
+              realName: isReal ? disp : curProf.realName || '',
+              aliasName: !isReal ? disp : '',
+              preferredDisplay: isReal ? 'REAL' : 'ALIAS',
+              profileImageUrl: lp.pictureUrl || '',
+              provider: 'line',
+              connectedAt: new Date().toISOString(),
+            });
+            getOrGenerateMemberCode(true);
+            syncMemberDataToCloud(true).catch(() => {});
+            checkUser();
+          }
+        } catch {}
+        sp.delete('line_auth_profile');
+        const nextUrl = window.location.pathname + (sp.toString() ? `?${sp.toString()}` : '');
+        window.history.replaceState({}, '', nextUrl);
+      }
+    }
 
     // Google · 카카오톡 Supabase OAuth 세션 자동 연동 및 PC↔휴대폰 기록 복원
     supabase.auth.getSession().then(({ data }) => {

@@ -12,10 +12,41 @@ export const DEVICE_ID_STORAGE_KEY = 'parkon_device_id_v1';
 export const DEVICE_VERIFIED_CODE_KEY = 'parkon_device_verified_code_v2';
 export const USER_PHONE_STORAGE_KEY = 'parkon_user_phone_v1';
 export const LEGACY_USER_PHONE_KEY = 'parkon_user_phone';
+export const USER_REGION_STORAGE_KEY = 'parkon_user_region_v1';
+
+export function getSavedUserRegion(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const prof = ParkOnStorage.getUserProfile();
+    const candidates = [
+      (prof as any)?.region,
+      localStorage.getItem(USER_REGION_STORAGE_KEY),
+    ];
+    for (const c of candidates) {
+      const clean = String(c || '').trim();
+      if (clean) return clean;
+    }
+  } catch {}
+  return '';
+}
+
+export function saveUserRegionEverywhere(rawRegion?: string | null): string {
+  if (typeof window === 'undefined') return '';
+  const clean = String(rawRegion || '').trim();
+  try {
+    if (clean) {
+      localStorage.setItem(USER_REGION_STORAGE_KEY, clean);
+      const prof = ParkOnStorage.getUserProfile() || {};
+      ParkOnStorage.saveUserProfile({ ...prof, region: clean } as any, true);
+    }
+  } catch {}
+  return clean;
+}
 
 export function formatKoreanPhoneHyphen(val?: string | null): string {
   const digits = String(val || '').replace(/\D/g, '').slice(0, 11);
   if (digits.length <= 3) return digits;
+  // 일본 휴대폰(090/080/070-XXXX-XXXX) 및 한국 휴대폰(010/011/016/017/018/019) 모두 3-4-4 하이픈 통일 지원
   if (digits.length <= 7) return `${digits.slice(0, 3)}-${digits.slice(3)}`;
   if (digits.length === 10) return `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6)}`;
   return `${digits.slice(0, 3)}-${digits.slice(3, 7)}-${digits.slice(7)}`;
@@ -420,6 +451,7 @@ export async function syncMemberDataToCloud(forceImmediate = false): Promise<{ s
       deletedOpenTournamentIds = otMod.getDeletedOpenTournamentIds();
     } catch {}
 
+    const userRegion = getSavedUserRegion() || (profile as any)?.region || '';
     const payload = {
       memberCode,
       userName,
@@ -427,6 +459,7 @@ export async function syncMemberDataToCloud(forceImmediate = false): Promise<{ s
       profile: {
         ...profile,
         phoneNumber: userPhone,
+        ...(userRegion ? { region: userRegion } : {}),
       },
       kakaoUser,
       completedRounds,
@@ -607,8 +640,12 @@ export async function fetchAndRestoreMemberData(
 
     // 2. 프로필 복원 (skipSync=true로 클라우드 재귀 트리거 차단)
     const restoredPhone = result.data.phoneNumber || profile?.phoneNumber || '';
+    const restoredRegion = (profile as any)?.region || '';
     if (restoredPhone) {
       saveUserPhoneEverywhere(restoredPhone);
+    }
+    if (restoredRegion) {
+      saveUserRegionEverywhere(restoredRegion);
     }
     if (profile) {
       ParkOnStorage.saveUserProfile(

@@ -81,6 +81,30 @@ export async function signInParkOnWithKakao(): Promise<{ ok: boolean; error?: st
   }
 }
 
+export async function signInParkOnWithLine(): Promise<{ ok: boolean; error?: string; notConfigured?: boolean }> {
+  try {
+    const statusRes = await fetch('/api/auth/line?action=status', { cache: 'no-store' });
+    const statusJson = await statusRes.json().catch(() => ({ configured: false }));
+    if (!statusJson?.configured) {
+      return {
+        ok: false,
+        notConfigured: true,
+        error:
+          'LINE公式ログイン連携は準備中です。Googleログインまたは携帯番号・お名前で今すぐご利用いただけます。',
+      };
+    }
+    if (typeof window !== 'undefined') {
+      window.location.href = '/api/auth/line';
+    }
+    return { ok: true };
+  } catch (e) {
+    return {
+      ok: false,
+      error: e instanceof Error ? e.message : 'LINEログインの接続中にエラーが発生しました。',
+    };
+  }
+}
+
 export async function signOutParkOnSocial(): Promise<void> {
   try {
     await supabase.auth.signOut();

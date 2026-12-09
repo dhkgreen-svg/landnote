@@ -94,12 +94,21 @@ function getUserContext() {
         ''
       ).trim();
 
-      // 1. GPS 위치 우선 확인
+      // 1. 사용자가 직접 선택한 활동 지역 (최우선) 및 GPS 위치 확인
+      const explicitRegion = (
+        localStorage.getItem('parkon_user_region_v1') ||
+        (profile as any)?.region ||
+        ''
+      ).trim();
+      if (explicitRegion) {
+        userRegion = explicitRegion;
+      }
+
       const gpsRaw = localStorage.getItem('parkon_user_gps_v1');
       if (gpsRaw) {
         const gps = JSON.parse(gpsRaw);
         if (gps.regionName) {
-          userRegion = gps.regionName;
+          if (!userRegion) userRegion = gps.regionName;
           homeCourse = `${gps.regionName} 인근 구장`;
         }
       }
@@ -119,9 +128,9 @@ function getUserContext() {
         '';
       maskedPhone = maskRealPhoneLocal(rawPhone);
 
-      if ((profile as any)?.region) {
+      if (!userRegion && (profile as any)?.region) {
         userRegion = (profile as any).region;
-      } else if (profile?.clubName) {
+      } else if (!userRegion && profile?.clubName) {
         ['서울', '경기', '인천', '부산', '대구', '광주', '대전', '울산', '세종', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주'].forEach((r) => {
           if (profile.clubName.includes(r)) userRegion = r;
         });

@@ -2335,13 +2335,12 @@ export async function POST(req: NextRequest) {
     let homeCourse = body.homeCourse?.trim() || '';
 
     if (!userRegion) {
-      if (vercelCountry === 'JP') {
+      if (vercelCountry === 'JP' || body.country === 'JP') {
         userRegion = `일본${vercelCity ? ` ${vercelCity}` : ''}`;
-      } else if (vercelRegion && VERCEL_REGION_MAP[vercelRegion]) {
-        userRegion = VERCEL_REGION_MAP[vercelRegion] + (vercelCity ? ` ${vercelCity}` : '');
       } else {
-        const detectedProv = resolveKoreanProvinceFromIp(maskedIp);
-        userRegion = detectedProv === '위치 미확인' ? '' : detectedProv;
+        // 한국(KR) 모바일 통신사 중앙망(서울 게이트웨이) IP는 지방 회원을 서울로 왜곡시키므로
+        // GPS · 홈구장 · 활동지역 · 클럽이 확인되기 전에는 섣불리 '서울'로 확정하지 않고 미특정 상태로 유지
+        userRegion = '';
       }
     }
 
