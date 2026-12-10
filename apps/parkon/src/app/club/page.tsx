@@ -168,8 +168,11 @@ export default function ClubGatheringHomePage() {
   // ========================================================
   const [clubs, setClubs] = useState<ParkGolfClub[]>([]);
   const [sportMode] = useSportMode();
-  const [clubSportFilter, setClubSportFilter] = useState<'ALL' | 'PARK' | 'GOLF'>('ALL');
   const [newClubSportType, setNewClubSportType] = useState<'PARK' | 'GOLF'>('PARK');
+
+  useEffect(() => {
+    setNewClubSportType(sportMode);
+  }, [sportMode]);
   const [myClubIds, setMyClubIds] = useState<string[]>([]);
   const [showCreateClubModal, setShowCreateClubModal] = useState(false);
   const [showClubBrowseModal, setShowClubBrowseModal] = useState(false);
@@ -1969,11 +1972,9 @@ ${shareUrl}`;
     showToast(`'${delTitle}' 모임 방이 삭제되었습니다.`);
   };
 
-  // 내 가입 클럽 목록 필터링 (종목 태그 PARK / GOLF 분리)
+  // 내 가입 클럽 목록 필터링 (현재 앱 모드 PARK / GOLF에 따라 100% 자동 분리)
   const visibleClubs =
-    clubSportFilter === 'ALL'
-      ? clubs
-      : clubSportFilter === 'GOLF'
+    sportMode === 'GOLF'
       ? clubs.filter((c) => c.sportType === 'GOLF')
       : clubs.filter((c) => c.sportType !== 'GOLF');
   const myClubs = visibleClubs.filter((c) => myClubIds.includes(c.id));
@@ -2145,35 +2146,23 @@ ${shareUrl}`;
       {/* ========================================================================= */}
       {activeHubTab === 'CLUBS' && (
         <div className="space-y-3 animate-fadeIn">
-          {/* 종목 태그 필터 ([전체] [파크골프] [일반골프]) */}
-          <div className="grid grid-cols-3 gap-1.5 bg-white p-1.5 rounded-2xl border border-stone-200 shadow-2xs text-xs font-black" data-testid="club-sport-filter">
-            <button
-              type="button"
-              onClick={() => setClubSportFilter('ALL')}
-              className={`py-1.5 px-2 rounded-xl transition cursor-pointer ${
-                clubSportFilter === 'ALL' ? 'bg-stone-900 text-white shadow-xs' : 'text-stone-600 hover:bg-stone-100'
-              }`}
-            >
-              전체 클럽
-            </button>
-            <button
-              type="button"
-              onClick={() => setClubSportFilter('PARK')}
-              className={`py-1.5 px-2 rounded-xl transition cursor-pointer ${
-                clubSportFilter === 'PARK' ? 'bg-emerald-700 text-white shadow-xs' : 'text-stone-600 hover:bg-stone-100'
-              }`}
-            >
-              ⛳ 파크골프 (PARK)
-            </button>
-            <button
-              type="button"
-              onClick={() => setClubSportFilter('GOLF')}
-              className={`py-1.5 px-2 rounded-xl transition cursor-pointer ${
-                clubSportFilter === 'GOLF' ? 'bg-slate-900 text-teal-300 shadow-xs' : 'text-stone-600 hover:bg-stone-100'
-              }`}
-            >
-              🏌️ 일반골프 (GOLF)
-            </button>
+          {/* 현재 앱 모드에 따른 100% 자동 분리 안내 배지 */}
+          <div
+            data-testid="club-sport-filter"
+            className={`px-3.5 py-2 rounded-2xl border text-xs font-black flex items-center justify-between ${
+              sportMode === 'GOLF'
+                ? 'bg-slate-900 text-teal-200 border-teal-500/40'
+                : 'bg-emerald-900 text-emerald-100 border-emerald-500/40'
+            }`}
+          >
+            <span>
+              {sportMode === 'GOLF'
+                ? '🏌️ 일반골프 동호회 전용 공간 (파크골프 클럽 자동 분리)'
+                : '⛳ 파크골프 동호회 전용 공간 (일반골프 클럽 자동 분리)'}
+            </span>
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/15">
+              {sportMode === 'GOLF' ? 'GOLF' : 'PARK'}
+            </span>
           </div>
           {/* 대표님 요청: 클럽 3대 서브 탭 (클럽 바로가기 / 새 클럽 창단하기 / 클럽 찾아보기 가입) */}
           <div className="bg-white p-1.5 rounded-2xl border-2 border-stone-200 shadow-xs grid grid-cols-3 gap-1.5">
@@ -4114,7 +4103,13 @@ ${shareUrl}`;
             <div className="bg-gradient-to-r from-emerald-800 to-emerald-950 text-white p-4 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Building2 className="w-5 h-5 text-amber-300" />
-                <h3 className="font-extrabold text-base">{isJapanese ? '新規パークゴルフクラブ創設' : '새 파크골프 클럽 창단'}</h3>
+                <h3 className="font-extrabold text-base">
+                  {newClubSportType === 'GOLF'
+                    ? '새 일반골프 클럽 창단'
+                    : isJapanese
+                    ? '新規パークゴルフクラブ創設'
+                    : '새 파크골프 클럽 창단'}
+                </h3>
               </div>
               <button
                 type="button"

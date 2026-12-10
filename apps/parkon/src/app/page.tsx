@@ -63,7 +63,11 @@ export default function HomePage() {
   const [userProfile, setUserProfile] = useState<UserGolfProfile>(DEFAULT_USER_PROFILE);
   const [showStatsModal, setShowStatsModal] = useState<boolean>(false);
   const [sportMode, setSportModeState] = useSportMode();
-  const [chronicleSportFilter, setChronicleSportFilter] = useState<'ALL' | 'PARK' | 'GOLF'>('ALL');
+  const [chronicleSportFilter, setChronicleSportFilter] = useState<'ALL' | 'PARK' | 'GOLF'>('PARK');
+
+  useEffect(() => {
+    setChronicleSportFilter(sportMode);
+  }, [sportMode]);
   const [statsSubTab, setStatsSubTab] = useState<'TIMELINE_RANK' | 'PHOTO_ALBUM' | 'MEDALS_COURSES' | 'YARDAGE_LIBRARY'>('TIMELINE_RANK');
   const [chronicleYardageNote, setChronicleYardageNote] = useState<YardageHoleNote | null>(null);
   const [chroniclePhotos, setChroniclePhotos] = useState<ChroniclePhotoItem[]>([]);
@@ -1894,7 +1898,9 @@ export default function HomePage() {
                 </span>
                 <div>
                   <h3 className="text-base font-black text-stone-900 leading-tight">
-                    {isJapanese ? 'マイ パークゴルフ年代記' : isEnglish ? 'My Golf Chronicle' : '나의 파크골프 연대기'}
+                    {sportMode === 'GOLF'
+                      ? '나의 일반골프 연대기'
+                      : isJapanese ? 'マイ パークゴルフ年代記' : isEnglish ? 'My Golf Chronicle' : '나의 파크골프 연대기'}
                   </h3>
                   <p className="text-[11px] text-stone-500 font-medium">
                     {isJapanese

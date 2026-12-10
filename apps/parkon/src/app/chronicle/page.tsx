@@ -60,6 +60,7 @@ import { ClubQuickScoringModal } from '@/components/ClubQuickScoringModal';
 import { RestaurantStorage } from '@/lib/restaurantStorage';
 import { ParShotAnalyticsWidget } from '@/components/ParShotAnalyticsWidget';
 import { computeGolfHandicapAndBadges } from '@/lib/golfAnalytics';
+import { useSportMode } from '@/lib/sportMode';
 import { useBackHandler } from '@/lib/backNavigation';
 
 function ChronicleContent() {
@@ -87,7 +88,12 @@ function ChronicleContent() {
   const [selectedRoundForPopup, setSelectedRoundForPopup] = useState<RoundSession | null>(null);
   const [showPaperScorecardModal, setShowPaperScorecardModal] = useState<boolean>(false);
   const [timelineFilter, setTimelineFilter] = useState<'OFFICIAL' | 'ALL'>('OFFICIAL');
-  const [sportFilter, setSportFilter] = useState<'ALL' | 'PARK' | 'GOLF'>('ALL');
+  const [sportMode] = useSportMode();
+  const [sportFilter, setSportFilter] = useState<'ALL' | 'PARK' | 'GOLF'>('PARK');
+
+  useEffect(() => {
+    setSportFilter(sportMode);
+  }, [sportMode]);
   const [gourmetBadgeCount, setGourmetBadgeCount] = useState<number>(0);
 
   // 연대기 페이지 인라인 모달 뒤로가기 1단계 복귀 연동
