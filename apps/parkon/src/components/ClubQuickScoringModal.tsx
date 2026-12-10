@@ -1340,16 +1340,21 @@ export function ClubQuickScoringModal({
           isIndividual
             ? `${m}월 사후 사진 라운드 기록`
             : isOpenTournament
-            ? `${m}월 파크골프 시합 성적표`
+            ? `${m}월 ${sportMode === 'GOLF' ? '골프' : '파크골프'} 시합 성적표`
             : `${club?.name || '클럽'} ${m}월 스트로크 채점`
         );
         const savedHomeId = ParkOnStorage.getHomeCourseId();
         const savedHomeCourse = savedHomeId ? loadedCourses.find((c) => c.id === savedHomeId) : null;
+        const formatSavedHome = (c: Course | null | undefined) => {
+          if (!c) return '';
+          if (c.sportType === 'GOLF' || sportMode === 'GOLF') return c.name;
+          return `${c.name.replace(/파크골프장$/, '')}파크골프장`;
+        };
         const defaultCourse =
           defaultCourseName ||
           club?.homeCourseName ||
-          (savedHomeCourse ? `${savedHomeCourse.name.replace(/파크골프장$/, '')}파크골프장` : '') ||
-          '구미 동락파크골프장';
+          formatSavedHome(savedHomeCourse) ||
+          (sportMode === 'GOLF' ? '남서울CC' : '구미 동락파크골프장');
         setCourseName(defaultCourse);
         const matchedInit = findBestMatchedCourse(
           defaultCourse,
@@ -1487,7 +1492,12 @@ export function ClubQuickScoringModal({
   }, [availableCourseLetters]);
 
   const handleSelectFacilityCourse = (course: Course) => {
-    const formattedName = course.name.includes('파크골프') ? course.name : `${course.name}파크골프장`;
+    const isGolfC = course.sportType === 'GOLF' || sportMode === 'GOLF';
+    const formattedName = isGolfC
+      ? course.name
+      : course.name.includes('파크골프')
+      ? course.name
+      : `${course.name}파크골프장`;
     setSelectedCourseId(course.id);
     setCourseName(formattedName);
     const nextFacilityLetters = getFacilityCourseLetters(course);
@@ -3632,11 +3642,13 @@ export function ClubQuickScoringModal({
                           data-testid="quick-scoring-matched-course-info"
                           className="text-emerald-800 flex items-center gap-1 truncate"
                         >
-                          <span>⛳</span>
+                          <span>{sportMode === 'GOLF' || matchedCourseObj.sportType === 'GOLF' ? '🏌️' : '⛳'}</span>
                           <span className="truncate">
                             {matchedCourseObj.region ? `${matchedCourseObj.region} · ` : ''}
                             {matchedCourseObj.name} ({(matchedCourseObj.totalCourses || availableCourseLetters.length) * 9}홀 ·{' '}
-                            {availableCourseLetters.length === 1
+                            {sportMode === 'GOLF' || matchedCourseObj.sportType === 'GOLF'
+                              ? 'OUT / IN'
+                              : availableCourseLetters.length === 1
                               ? 'A코스'
                               : `${availableCourseLetters[0]}~${availableCourseLetters[availableCourseLetters.length - 1]}코스`})
                           </span>
@@ -3653,7 +3665,13 @@ export function ClubQuickScoringModal({
                 <div className="flex items-center justify-between flex-wrap gap-2 pt-1 border-t border-stone-200/80">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="text-[11px] font-black text-stone-800">
-                      시합 적용 코스: <span className="text-emerald-800">{selectedCourses.join('·')}코스</span> ({totalHolesCount}홀 · 기준 Par {standardPar})
+                      시합 적용 코스:{' '}
+                      <span className="text-emerald-800">
+                        {sportMode === 'GOLF' || matchedCourseObj?.sportType === 'GOLF'
+                          ? selectedCourses.map((l) => (l === 'A' ? 'OUT' : l === 'B' ? 'IN' : `${l}코스`)).join('·')
+                          : `${selectedCourses.join('·')}코스`}
+                      </span>{' '}
+                      ({totalHolesCount}홀 · 기준 Par {standardPar})
                     </span>
                     {availableCourseLetters.length >= 3 && selectedCourses.length > 1 && (
                       <button
@@ -3699,7 +3717,14 @@ export function ClubQuickScoringModal({
                               : 'bg-white text-stone-600 border-stone-300 hover:border-emerald-400'
                           }`}
                         >
-                          {letter}코스{active ? (selectedCourses.length > 1 ? ` ${orderIdx + 1}` : ' ✓') : ''}
+                          {sportMode === 'GOLF' || matchedCourseObj?.sportType === 'GOLF'
+                            ? letter === 'A'
+                              ? 'OUT'
+                              : letter === 'B'
+                              ? 'IN'
+                              : `${letter}코스`
+                            : `${letter}코스`}
+                          {active ? (selectedCourses.length > 1 ? ` ${orderIdx + 1}` : ' ✓') : ''}
                         </button>
                       );
                     })}

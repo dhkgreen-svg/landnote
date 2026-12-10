@@ -4859,7 +4859,13 @@ export default function HomePage() {
       <ClubQuickScoringModal
         isOpen={showOpenTournamentScoringModal}
         mode="OPEN_TOURNAMENT"
-        defaultCourseName={homeCourse ? `${homeCourse.name.replace(/파크골프장$/, '')}파크골프장` : undefined}
+        defaultCourseName={
+          homeCourse
+            ? homeCourse.sportType === 'GOLF' || sportMode === 'GOLF'
+              ? homeCourse.name
+              : `${homeCourse.name.replace(/파크골프장$/, '')}파크골프장`
+            : undefined
+        }
         onClose={() => setShowOpenTournamentScoringModal(false)}
         onShowToast={(msg) => {
           setShareToastMessage(msg);

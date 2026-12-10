@@ -36,11 +36,6 @@ interface GolfSeed {
 }
 
 const REGULAR_GOLF_SEEDS: GolfSeed[] = [
-  // 스크린골프 플랫폼
-  { id: 'golf-screen-golfzon', name: '스크린골프 (골프존·투비전)', region: '전국 스크린 매장', address: '전국 골프존 가맹점', aliases: ['골프존', '스크린', '투비전'] },
-  { id: 'golf-screen-kakaovx', name: '스크린골프 (카카오VX·프렌즈)', region: '전국 스크린 매장', address: '전국 프렌즈 스크린 매장', aliases: ['카카오VX', '프렌즈스크린', '카카오스크린'] },
-  { id: 'golf-screen-sggolf', name: '스크린골프 (SG골프)', region: '전국 스크린 매장', address: '전국 SG골프 매장', aliases: ['SG골프', '에스지골프'] },
-
   // 서울 · 경기 (수도권)
   { id: 'golf-kr-namseoul', name: '남서울CC', region: '경기 성남시', address: '경기도 성남시 분당구 판교백현로 140', aliases: ['남서울컨트리클럽'] },
   { id: 'golf-kr-anyang', name: '안양CC', region: '경기 군포시', address: '경기도 군포시 군포로 364', aliases: ['안양컨트리클럽', '안양베네스트'] },
