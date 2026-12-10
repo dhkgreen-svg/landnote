@@ -40,9 +40,12 @@ import { ChapterCutDiagram, ChapterThumbnail } from '@/components/ChapterCutDiag
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { NPGA_RULEBOOK_CHAPTERS, CATEGORIZED_RULES_JA } from '@/lib/rulebookDataJa';
 import { RuleComparisonModal } from '@/components/RuleComparisonModal';
+import { useSportMode } from '@/lib/sportMode';
+import { GolfOfficialRulesView } from '@/components/GolfRulesModal';
 
 export default function RulesPage() {
   const router = useRouter();
+  const [sportMode] = useSportMode();
   const { isJapanese } = useTranslation();
   const [ruleSet, setRuleSet] = useState<'kpga' | 'npga'>(isJapanese ? 'npga' : 'kpga');
   const [showComparisonModal, setShowComparisonModal] = useState(false);
@@ -405,6 +408,20 @@ export default function RulesPage() {
           : rawCategoryMeta.badge,
       }
     : undefined;
+
+  if (sportMode === 'GOLF') {
+    return (
+      <GolfOfficialRulesView
+        onBack={() => {
+          if (typeof window !== 'undefined' && window.history.length > 1) {
+            router.back();
+          } else {
+            router.push('/');
+          }
+        }}
+      />
+    );
+  }
 
   return (
     <div className="p-4 max-w-md mx-auto space-y-4 pb-16">

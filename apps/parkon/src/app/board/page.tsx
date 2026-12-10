@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { useSportMode } from '@/lib/sportMode';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -41,6 +42,7 @@ export default function CommunityBoardPage() {
   const router = useRouter();
   const { isJapanese } = useTranslation();
   const [activeTab, setActiveTab] = useState<'NOTICES' | 'NEWS' | 'VOICE' | 'TALK'>('NOTICES');
+  const [sportMode] = useSportMode();
   const [userName, setUserName] = useState<string>(() => (typeof window !== 'undefined' ? ParkOnStorage.getUserDisplayName() || '' : ''));
   const [toastMsg, setToastMsg] = useState<string>('');
 
@@ -79,11 +81,12 @@ export default function CommunityBoardPage() {
 
   const [talkInput, setTalkInput] = useState('');
 
-  // 실시간 파크 뉴스 & 시합 공고 자동 동기화
-  const fetchLiveFeed = async (manual = false) => {
+  // 실시간 파크골프 / 일반골프 뉴스 & 시합 공고 자동 동기화
+  const fetchLiveFeed = async (manual = false, modeOverride?: 'PARK' | 'GOLF') => {
+    const activeSport = modeOverride || sportMode;
     setIsLoadingLive(true);
     try {
-      const res = await fetch('/api/board/live-feed', {
+      const res = await fetch(`/api/board/live-feed?sport=${activeSport}`, {
         cache: manual ? 'no-store' : 'default',
       });
       if (!res.ok) return;
@@ -111,7 +114,11 @@ export default function CommunityBoardPage() {
           }
         }
         if (manual) {
-          showToast('🔄 최신 파크골프 뉴스·시합 공고로 갱신되었습니다!');
+          showToast(
+            activeSport === 'GOLF'
+              ? '🔄 최신 일반골프 뉴스·대회 공고로 갱신되었습니다!'
+              : '🔄 최신 파크골프 뉴스·시합 공고로 갱신되었습니다!'
+          );
         }
       }
     } catch {
@@ -142,9 +149,9 @@ export default function CommunityBoardPage() {
       );
     }
 
-    // 최신 실시간 뉴스·시합 공고 자동 수신
-    fetchLiveFeed(false);
-  }, []);
+    // 최신 실시간 뉴스·시합 공고 자동 수신 (모드 변경 시 재동기화)
+    fetchLiveFeed(false, sportMode);
+  }, [sportMode]);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -288,7 +295,11 @@ export default function CommunityBoardPage() {
             </div>
             <div>
               <h1 className="text-lg sm:text-xl font-black tracking-tight text-white whitespace-nowrap">
-                {isJapanese ? '掲示板 ＆ ニュース' : '게시판 & 뉴스'}
+                {isJapanese
+                  ? '掲示板 ＆ ニュース'
+                  : sportMode === 'GOLF'
+                  ? '일반골프 게시판 & 뉴스'
+                  : '게시판 & 뉴스'}
               </h1>
             </div>
           </div>
@@ -424,7 +435,7 @@ export default function CommunityBoardPage() {
             }`}
           >
             <Newspaper className="w-4 h-4 text-amber-300" />
-            <span>{isJapanese ? 'ニュース' : '파크 뉴스'}</span>
+            <span>{isJapanese ? 'ニュース' : sportMode === 'GOLF' ? '골프 뉴스' : '파크 뉴스'}</span>
           </button>
 
           <button

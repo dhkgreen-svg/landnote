@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { Clock, ArrowRight, Tag, ArrowLeft, ChevronRight } from 'lucide-react';
 import { PARK_GOLF_GUIDES } from '@/data/parkGolfGuides';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
+import { useSportMode } from '@/lib/sportMode';
+import { GolfOfficialRulesView } from '@/components/GolfRulesModal';
 
 interface JaGuideMeta {
   category: string;
@@ -89,6 +91,11 @@ const JA_GUIDE_META: Record<string, JaGuideMeta> = {
 
 export function GuideHubClient() {
   const { isJapanese } = useTranslation();
+  const [sportMode] = useSportMode();
+
+  if (sportMode === 'GOLF') {
+    return <GolfOfficialRulesView />;
+  }
 
   return (
     <div className="min-h-screen bg-stone-100 text-stone-800 p-4 pb-20">

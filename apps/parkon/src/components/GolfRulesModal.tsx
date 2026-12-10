@@ -9,7 +9,7 @@ interface GolfRulesModalProps {
   onClose: () => void;
 }
 
-const GOLF_RULE_SECTIONS = [
+export const GOLF_RULE_SECTIONS = [
   {
     id: 'OB',
     badge: 'OB / 분실구 · 잠정구',
@@ -135,6 +135,82 @@ export function GolfRulesModal({ isOpen, onClose }: GolfRulesModalProps) {
           >
             확인 및 닫기
           </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function GolfOfficialRulesView({ onBack }: { onBack?: () => void }) {
+  const [activeTab, setActiveTab] = useState<string>('OB');
+  const current = GOLF_RULE_SECTIONS.find((s) => s.id === activeTab) || GOLF_RULE_SECTIONS[0];
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-white p-4 pb-20" data-testid="golf-official-rules-page">
+      <div className="max-w-md mx-auto space-y-4">
+        <div className="flex items-center justify-between pt-1">
+          {onBack ? (
+            <button
+              type="button"
+              onClick={onBack}
+              className="text-xs font-black text-teal-300 hover:text-white cursor-pointer"
+            >
+              ← 이전으로
+            </button>
+          ) : (
+            <a href="/" className="text-xs font-black text-teal-300 hover:text-white">
+              ← 홈으로
+            </a>
+          )}
+          <span className="text-[11px] font-black text-teal-200 bg-teal-500/20 px-2.5 py-0.5 rounded-full border border-teal-400/40">
+            R&amp;A · 대한골프협회(KGA) 공식 규칙
+          </span>
+        </div>
+
+        <div className="bg-gradient-to-br from-slate-900 via-teal-950 to-slate-900 rounded-2xl p-4 border border-teal-500/40 shadow-lg space-y-1">
+          <h1 className="text-lg font-black text-white flex items-center gap-2">
+            <BookOpen className="w-5 h-5 text-teal-300" />
+            <span>일반골프 협회 공식 경기 규칙</span>
+          </h1>
+          <p className="text-xs text-teal-200/80 font-bold">
+            R&amp;A · 대한골프협회(KGA) 기준 (일반골프 모드에서는 파크골프 규칙이 표시되지 않습니다)
+          </p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          {GOLF_RULE_SECTIONS.map((sec) => (
+            <button
+              key={sec.id}
+              type="button"
+              onClick={() => setActiveTab(sec.id)}
+              className={`py-2 px-2.5 rounded-xl text-[11px] font-black border text-left transition cursor-pointer truncate ${
+                activeTab === sec.id
+                  ? 'bg-teal-500 text-slate-950 border-teal-300 shadow-xs'
+                  : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+              }`}
+            >
+              {sec.badge}
+            </button>
+          ))}
+        </div>
+
+        <div className="bg-slate-900 rounded-2xl p-4 border border-teal-500/30 space-y-3">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-black text-teal-300 bg-teal-500/15 px-2.5 py-0.5 rounded-full border border-teal-400/30">
+            <Flag className="w-3 h-3" />
+            <span>{current.badge}</span>
+          </div>
+          <h2 className="text-base font-black text-white">{current.title}</h2>
+          <p className="text-xs font-bold text-amber-300 bg-amber-500/10 border border-amber-400/30 rounded-xl p-2.5">
+            💡 {current.summary}
+          </p>
+          <ul className="space-y-2.5 pt-1">
+            {current.bullets.map((b, i) => (
+              <li key={i} className="text-xs text-slate-200 leading-relaxed flex items-start gap-2">
+                <ShieldAlert className="w-3.5 h-3.5 text-teal-400 shrink-0 mt-0.5" />
+                <span>{b}</span>
+              </li>
+            ))}
+          </ul>
         </div>
       </div>
     </div>

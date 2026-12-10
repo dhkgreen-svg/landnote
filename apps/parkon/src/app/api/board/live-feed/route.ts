@@ -130,13 +130,24 @@ async function fetchRss(url: string): Promise<RawRssItem[]> {
   }
 }
 
-export async function GET() {
-  const [krNewsRaw, krTournamentRaw, jpNewsRaw, jpTournamentRaw] = await Promise.all([
-    fetchRss('https://news.google.com/rss/search?q=%ED%8C%8C%ED%81%AC%EA%B3%A8%ED%94%84+when:30d&hl=ko&gl=KR&ceid=KR:ko'),
-    fetchRss('https://news.google.com/rss/search?q=%ED%8C%8C%ED%81%AC%EA%B3%A8%ED%94%84+(%EB%8C%80%ED%9A%8C+OR+%EC%84%A0%EC%88%98%EA%B6%8C+OR+%EC%B0%B8%EA%B0%80%EC%9E%90+%EB%AA%A8%EC%A7%91)+when:45d&hl=ko&gl=KR&ceid=KR:ko'),
-    fetchRss('https://news.google.com/rss/search?q=%E3%83%91%E3%83%BC%E3%82%AF%E3%82%B4%E3%83%AB%E3%83%95+when:45d&hl=ja&gl=JP&ceid=JP:ja'),
-    fetchRss('https://news.google.com/rss/search?q=%E3%83%91%E3%83%BC%E3%82%AF%E3%82%B4%E3%83%AB%E3%83%95+(%E5%A4%A7%E4%BC%9A+OR+%E9%81%B8%E6%89%8B%E6%A8%A9+OR+%E6%9D%AF+OR+%E3%82%AB%E3%83%83%E3%83%97)+when:60d&hl=ja&gl=JP&ceid=JP:ja'),
-  ]);
+export async function GET(req: Request) {
+  const { searchParams } = new URL(req.url);
+  const sport = searchParams.get('sport') === 'GOLF' ? 'GOLF' : 'PARK';
+
+  const [krNewsRaw, krTournamentRaw, jpNewsRaw, jpTournamentRaw] =
+    sport === 'GOLF'
+      ? await Promise.all([
+          fetchRss('https://news.google.com/rss/search?q=%EA%B3%A8%ED%94%84+(KLPGA+OR+KPGA+OR+PGA+OR+%EA%B3%A8%ED%94%84%EC%9E%A5+OR+%EC%8A%A4%ED%81%AC%EB%A6%B0%EA%B3%A8%ED%94%84)+-%ED%8C%8C%ED%81%AC%EA%B3%A8%ED%94%84+when:14d&hl=ko&gl=KR&ceid=KR:ko'),
+          fetchRss('https://news.google.com/rss/search?q=%EA%B3%A8%ED%94%84+%EB%8C%80%ED%9A%8C+(KLPGA+OR+KPGA+OR+%EC%95%84%EB%A7%88%EC%B6%94%EC%96%B4+OR+%EC%98%A4%ED%94%88)+-%ED%8C%8C%ED%81%AC%EA%B3%A8%ED%94%84+when:30d&hl=ko&gl=KR&ceid=KR:ko'),
+          fetchRss('https://news.google.com/rss/search?q=%E3%82%B4%E3%83%AB%E3%83%95+(JLPGA+OR+JGTO+OR+%E3%83%84%E3%82%A2%E3%83%BC)+-%E3%83%91%E3%83%BC%E3%82%AF%E3%82%B4%E3%83%AB%E3%83%95+when:14d&hl=ja&gl=JP&ceid=JP:ja'),
+          fetchRss('https://news.google.com/rss/search?q=%E3%82%B4%E3%83%AB%E3%83%95+(%E5%A4%A7%E4%BC%9A+OR+%E9%81%B8%E6%89%8B%E6%A8%A9+OR+%E3%82%AA%E3%83%BC%E3%83%97%E3%83%B3)+-%E3%83%91%E3%83%BC%E3%82%AF%E3%82%B4%E3%83%AB%E3%83%95+when:30d&hl=ja&gl=JP&ceid=JP:ja'),
+        ])
+      : await Promise.all([
+          fetchRss('https://news.google.com/rss/search?q=%ED%8C%8C%ED%81%AC%EA%B3%A8%ED%94%84+when:30d&hl=ko&gl=KR&ceid=KR:ko'),
+          fetchRss('https://news.google.com/rss/search?q=%ED%8C%8C%ED%81%AC%EA%B3%A8%ED%94%84+(%EB%8C%80%ED%9A%8C+OR+%EC%84%A0%EC%88%98%EA%B6%8C+OR+%EC%B0%B8%EA%B0%80%EC%9E%90+%EB%AA%A8%EC%A7%91)+when:45d&hl=ko&gl=KR&ceid=KR:ko'),
+          fetchRss('https://news.google.com/rss/search?q=%E3%83%91%E3%83%BC%E3%82%AF%E3%82%B4%E3%83%AB%E3%83%95+when:45d&hl=ja&gl=JP&ceid=JP:ja'),
+          fetchRss('https://news.google.com/rss/search?q=%E3%83%91%E3%83%BC%E3%82%AF%E3%82%B4%E3%83%AB%E3%83%95+(%E5%A4%A7%E4%BC%9A+OR+%E9%81%B8%E6%89%8B%E6%A8%A9+OR+%E6%9D%AF+OR+%E3%82%AB%E3%83%83%E3%83%97)+when:60d&hl=ja&gl=JP&ceid=JP:ja'),
+        ]);
 
   // 1. Build live ParkGolfNewsItem[] (KR + JP, deduplicated, sorted newest first)
   const seenNewsTitles = new Set<string>();
@@ -146,6 +157,7 @@ export async function GET() {
     [...arr].sort((a, b) => (new Date(b.pubDate).getTime() || 0) - (new Date(a.pubDate).getTime() || 0));
 
   for (const item of sortByDateDesc(krNewsRaw)) {
+    if (sport === 'GOLF' && item.title.includes('파크골프')) continue;
     const normTitle = item.title.replace(/\s+/g, '').slice(0, 28);
     if (seenNewsTitles.has(normTitle)) continue;
     seenNewsTitles.add(normTitle);
@@ -153,12 +165,14 @@ export async function GET() {
     const reg = detectRegion(item.title);
     const isMajor =
       reg.region === '전국' ||
-      /대한파크골프협회|전국|대통령기|장관기|공인구|규정|개정|400만|500만|협회장/.test(item.title);
+      (sport === 'GOLF'
+        ? /KLPGA|KPGA|PGA|LPGA|대한골프협회|메이저|우승|골프장|스크린골프/.test(item.title)
+        : /대한파크골프협회|전국|대통령기|장관기|공인구|규정|개정|400만|500만|협회장/.test(item.title));
     const dateStr = formatDateDot(item.pubDate);
     const cleanSummary =
       item.description && item.description !== item.title && item.description.length > 15
         ? item.description.slice(0, 140)
-        : `${item.source}에서 보도된 최신 파크골프 소식입니다. 자세히 보기를 눌러 원문 기사를 확인하세요.`;
+        : `${item.source}에서 보도된 최신 ${sport === 'GOLF' ? '골프' : '파크골프'} 소식입니다. 자세히 보기를 눌러 원문 기사를 확인하세요.`;
 
     liveNews.push({
       id: stableId('live-news-kr', item.title),
@@ -227,7 +241,12 @@ export async function GET() {
   const liveNotices: TournamentNotice[] = [];
 
   for (const item of sortByDateDesc(krTournamentRaw)) {
-    if (!item.title.includes('파크골프')) continue;
+    if (sport === 'GOLF') {
+      if (item.title.includes('파크골프')) continue;
+      if (!/골프|KLPGA|KPGA|PGA|LPGA/.test(item.title)) continue;
+    } else {
+      if (!item.title.includes('파크골프')) continue;
+    }
     if (!/대회|선수권|배|컵|예선|결선|축전|한마당|챔피언십|오픈/.test(item.title)) continue;
     if (/신·편입생|편입생|신입생|학과\s*신설|스크린장|완공|조성|개장|투어|패키지|여행|회원\s*모집|지도자\s*자격|심판\s*자격|출시|태국|파타야|베트남|라오스|필리핀|무제한\s*라운딩/.test(item.title)) continue;
     const normTitle = item.title.replace(/\s+/g, '').slice(0, 28);
@@ -257,9 +276,9 @@ export async function GET() {
       region: reg.region,
       regionKo: reg.region,
       regionJa: jpReg,
-      courseName: `${reg.region} 파크골프장 (원문 공고 확인)`,
-      courseNameKo: `${reg.region} 파크골프장 (원문 공고 확인)`,
-      courseNameJa: `${jpReg} パークゴルフ場 (原文公告確認)`,
+      courseName: `${reg.region} ${sport === 'GOLF' ? '골프장' : '파크골프장'} (원문 공고 확인)`,
+      courseNameKo: `${reg.region} ${sport === 'GOLF' ? '골프장' : '파크골프장'} (원문 공고 확인)`,
+      courseNameJa: `${jpReg} ${sport === 'GOLF' ? 'ゴルフ場' : 'パークゴルフ場'} (原文公告確認)`,
       status,
       periodStr: `${dateStr} 공고·보도`,
       periodStrKo: `${dateStr} 공고·보도`,
@@ -273,8 +292,8 @@ export async function GET() {
       targetCount: '대회 요강 참조',
       targetCountKo: '대회 요강 참조',
       targetCountJa: '大会要綱参照',
-      qualification: '대한파크골프협회 및 주최측 요강 기준',
-      qualificationKo: '대한파크골프협회 및 주최측 요강 기준',
+      qualification: sport === 'GOLF' ? '대한골프협회(KGA)·KPGA·KLPGA 요강 기준' : '대한파크골프협회 및 주최측 요강 기준',
+      qualificationKo: sport === 'GOLF' ? '대한골프협회(KGA)·KPGA·KLPGA 요강 기준' : '대한파크골프협회 및 주최측 요강 기준',
       qualificationJa: '大韓パークゴルフ協会・主催者要綱基準',
       linkUrl: item.link,
       directNoticeUrl: item.link,
@@ -289,7 +308,12 @@ export async function GET() {
   // 3. Build live JP TournamentNotice[] (NPGA & Japan competitions)
   let jpNoticeCount = 0;
   for (const item of sortByDateDesc(jpTournamentRaw)) {
-    if (!item.title.includes('パークゴルフ')) continue;
+    if (sport === 'GOLF') {
+      if (item.title.includes('パークゴルフ')) continue;
+      if (!item.title.includes('ゴルフ')) continue;
+    } else {
+      if (!item.title.includes('パークゴルフ')) continue;
+    }
     if (!/大会|選手権|杯|カップ|オープン|開催|親善|交流/.test(item.title)) continue;
     const normTitle = item.title.replace(/\s+/g, '').slice(0, 28);
     if (seenNoticeTitles.has(normTitle)) continue;
