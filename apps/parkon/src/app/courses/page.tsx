@@ -35,6 +35,7 @@ import { Course, formatCourseHolesText } from '@/types/parkon';
 import { ParkOnStorage } from '@/lib/storage';
 import { GeoCountryService } from '@/lib/geoCountryService';
 import { DEFAULT_COURSES, generateStandardHoles } from '@/lib/defaultCourses';
+import { useSportMode } from '@/lib/sportMode';
 import { ContributeModal } from '@/components/ContributeModal';
 import { CourseDetailModal } from '@/components/CourseDetailModal';
 import { StoreRegisterModal } from '@/components/StoreRegisterModal';
@@ -282,6 +283,7 @@ export default function CoursesPage() {
   };
 
   const [courses, setCourses] = useState<Course[]>(() => ParkOnStorage.getAllCourses());
+  const [sportMode] = useSportMode();
   const [homeCourseId, setHomeCourseId] = useState<string>('');
   const [favoriteHomeCourseIds, setFavoriteHomeCourseIds] = useState<string[]>([]);
   const [userCoords, setUserCoords] = useState<{ lat: number; lng: number } | null>(() => GeoCountryService.getCurrentCoords());
@@ -1054,6 +1056,8 @@ export default function CoursesPage() {
   const isSearchActive = activeSearchTerm.length > 0 || countryFilter !== 'ALL';
 
   const filteredCourses = courses.filter((c) => {
+        if (sportMode === 'GOLF' && c.sportType !== 'GOLF') return false;
+        if (sportMode === 'PARK' && c.sportType === 'GOLF') return false;
         // Country filter check (explicit Japanese kana/kanji or JP region search bypasses KR-only filter)
         const explicitJpSearch = /[\u3040-\u30ff]|마쿠베츠|삿포로|홋카이도|일본/.test(activeSearchTerm);
         if (countryFilter === 'KR' && c.country === 'JP' && !explicitJpSearch) return false;
@@ -1615,7 +1619,7 @@ export default function CoursesPage() {
       {/* ========================================================================= */}
       {/* GOLF COURSE LIST (전국 구장 검색 & 공인 구장 목록 상시 노출) */}
       {/* ========================================================================= */}
-      {Boolean(isTextSearchActive && appliedQuery) && (
+      {Boolean((isTextSearchActive && appliedQuery) || sportMode === 'GOLF') && (
       <div className="space-y-3 animate-fadeIn">
         {/* Search Result Status & Clear Button */}
         <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 rounded-2xl p-3 text-xs">

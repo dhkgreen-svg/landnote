@@ -32,6 +32,21 @@ import { RestaurantSubmitModal } from '@/components/RestaurantSubmitModal';
 import { isRegularGolfSession, computeGolfSkins } from '@/lib/sportMode';
 import { computeGolfRoundStats, computeGolfBettingAndCostSettlement } from '@/lib/golfAnalytics';
 
+const GOLF_PRESCRIPTIONS = [
+  {
+    id: 'golf-rx-putting-wedge',
+    title: '100m 이내 웨지 거리감 & 3퍼트 방지 루틴',
+    summary: '그린 적중(GIR) 이후 첫 퍼트 거리감 확보와 쓰리퍼트 0회 전략',
+    content: '타수를 가장 빠르게 줄이는 지름길은 100m 이내 어프로치를 핀 반경 5m 이내로 붙이고, 롱퍼트 시 홀컵 1m 원 안으로 보내는 것입니다. 어드레스 전 반드시 그린 경사와 오르막/내리막을 먼저 확인하세요.',
+  },
+  {
+    id: 'golf-rx-ob-driver',
+    title: '티샷 OB·해저드 방어 & 페어웨이 안착 처방',
+    summary: '무리한 풀스윙 대신 80% 리듬으로 페어웨이 중앙 공략',
+    content: 'OB나 페널티 구역으로 타수를 잃은 홀에서는 3번 우드나 유틸리티로 티샷을 낮고 정확하게 보내는 것이 2타를 아끼는 전략입니다. 목표 방향의 페어웨이 한 지점을 에이밍 포인트로 고정하고 스윙하세요.',
+  },
+];
+
 const JA_PRESCRIPTIONS = [
   {
     id: 'rx-par3-short',
@@ -1406,7 +1421,11 @@ function ResultContent() {
         </div>
 
         {(() => {
-          const currentPrescriptions = isJapanese ? JA_PRESCRIPTIONS : PRESCRIPTIONS;
+          const currentPrescriptions = isJapanese
+            ? JA_PRESCRIPTIONS
+            : isRegularGolfSession(session, course)
+            ? GOLF_PRESCRIPTIONS
+            : PRESCRIPTIONS;
           return totalObs > 0 ? (
             <div className="bg-rose-50 border border-rose-200 rounded-xl p-3.5">
               <div className="text-xs font-bold text-rose-800 flex items-center gap-1">

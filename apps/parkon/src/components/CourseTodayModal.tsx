@@ -35,6 +35,29 @@ export function CourseTodayContent({ course, isActive = true }: CourseTodayConte
     rainText: '비 걱정 없음',
   });
 
+  const [golfStimp, setGolfStimp] = useState<'2.4m' | '2.7m' | '3.0m'>('2.7m');
+  const [golfFairway, setGolfFairway] = useState<'양호' | '디보트 많음' | '배수/젖음'>('양호');
+
+  useEffect(() => {
+    if (!isActive || !course || course.sportType !== 'GOLF') return;
+    try {
+      const saved = localStorage.getItem(`parkon_golf_cond_${course.id}`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.stimp) setGolfStimp(parsed.stimp);
+        if (parsed.fairway) setGolfFairway(parsed.fairway);
+      }
+    } catch {}
+  }, [isActive, course]);
+
+  const saveGolfCond = (stimp: '2.4m' | '2.7m' | '3.0m', fairway: '양호' | '디보트 많음' | '배수/젖음') => {
+    setGolfStimp(stimp);
+    setGolfFairway(fairway);
+    try {
+      localStorage.setItem(`parkon_golf_cond_${course.id}`, JSON.stringify({ stimp, fairway }));
+    } catch {}
+  };
+
   useEffect(() => {
     if (!isActive || !course) return;
 
@@ -187,10 +210,64 @@ export function CourseTodayContent({ course, isActive = true }: CourseTodayConte
         </div>
       </div>
 
-      {/* 2. 실시간 잔디 상태 리포트 (ConditionStatus) */}
-      <div className="space-y-1">
-        <ConditionStatus courseId={course.id} courseName={course.name} />
-      </div>
+      {/* 2. 실시간 잔디 상태 리포트 (일반골프: 그린 스피드 & 페어웨이 컨디션 / 파크골프: ConditionStatus) */}
+      {course.sportType === 'GOLF' ? (
+        <div className="bg-slate-900 text-white rounded-2xl p-4 border border-teal-500/40 space-y-3" data-testid="golf-today-condition-card">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-black text-teal-200 flex items-center gap-1.5">
+              <span>⛳</span>
+              <span>오늘의 필드 그린 스피드 &amp; 페어웨이 컨디션</span>
+            </span>
+            <span className="text-[10px] font-bold bg-teal-500/20 text-teal-200 px-2 py-0.5 rounded-full">
+              {golfStimp} · {golfFairway}
+            </span>
+          </div>
+          <div className="space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-300 font-bold shrink-0">그린 스피드</span>
+              <div className="grid grid-cols-3 gap-1.5 flex-1">
+                {(['2.4m', '2.7m', '3.0m'] as const).map((sp) => (
+                  <button
+                    key={sp}
+                    type="button"
+                    onClick={() => saveGolfCond(sp, golfFairway)}
+                    className={`py-1.5 rounded-xl font-black border cursor-pointer ${
+                      golfStimp === sp
+                        ? 'bg-teal-500 text-slate-950 border-teal-300'
+                        : 'bg-slate-800 text-slate-300 border-slate-700'
+                    }`}
+                  >
+                    {sp}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-300 font-bold shrink-0">페어웨이</span>
+              <div className="grid grid-cols-3 gap-1.5 flex-1">
+                {(['양호', '디보트 많음', '배수/젖음'] as const).map((fw) => (
+                  <button
+                    key={fw}
+                    type="button"
+                    onClick={() => saveGolfCond(golfStimp, fw)}
+                    className={`py-1.5 rounded-xl font-black border cursor-pointer truncate px-1 ${
+                      golfFairway === fw
+                        ? 'bg-amber-400 text-slate-950 border-amber-300'
+                        : 'bg-slate-800 text-slate-300 border-slate-700'
+                    }`}
+                  >
+                    {fw}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-1">
+          <ConditionStatus courseId={course.id} courseName={course.name} />
+        </div>
+      )}
 
       {/* 3. 실시간 구장 특이사항 & 현장 제보 카드 */}
       <CourseSpecialNoticeCard courseId={course.id} courseName={course.name} />
