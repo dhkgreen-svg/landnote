@@ -411,9 +411,6 @@ function ChronicleContent() {
                   {skillStarTitle}
                 </span>
               </div>
-              <p className="text-xs text-emerald-200 mt-0.5 font-medium">
-                {clubNameDisplay} · {careerStartDateText}
-              </p>
             </div>
           </div>
 
