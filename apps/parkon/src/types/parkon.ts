@@ -1,4 +1,9 @@
 export type UserRole = 'SUPER_ADMIN' | 'COURSE_MANAGER' | 'COACH' | 'USER';
+export type SportMode = 'PARK' | 'GOLF';
+export type GolfTeeBox = 'BLACK' | 'BLUE' | 'WHITE' | 'SILVER' | 'RED';
+export type GolfTeeShotResult = 'FAIRWAY' | 'ROUGH_LEFT' | 'ROUGH_RIGHT' | 'OB_HAZARD';
+export type GolfRecommendedClub = '1W' | '3W' | 'U' | 'IRON';
+export type GolfHoleShape = 'STRAIGHT' | 'DOGLEG_LEFT' | 'DOGLEG_RIGHT' | 'HAZARD_BUNKER';
 
 export interface HoleMetadata {
   hole: number;
@@ -29,6 +34,7 @@ export interface Course {
   regionKo?: string;     // 한국어 지역명
   totalCourses?: number; // e.g. 7코스
   totalHoles: number;    // e.g. 63홀
+  sportType?: SportMode; // 'PARK' (파크골프, 기본) | 'GOLF' (일반골프 필드·스크린)
   holesMetadata: HoleMetadata[];
   isVerified: boolean;
   isSpecsVerified?: boolean; // 전체 코스 제원이 공식 협회/골퍼 실측 검증 완료되었는지 여부
@@ -120,6 +126,8 @@ export interface RoundPlayer {
   restingHoles?: number[]; // 휴식한 홀 목록
   scores: Record<number, number>; // hole -> strokes
   obCount: Record<number, number>; // hole -> ob count
+  putts?: Record<number, number>; // [일반골프] hole -> putts (0,1,2,3,4+)
+  teeShots?: Record<number, GolfTeeShotResult>; // [일반골프] hole -> tee shot result
   totalStrokes: number;
   totalParDiff: number;
 }
@@ -179,6 +187,11 @@ export interface RoundSession {
   paperScorecardPhoto?: string; // 📸 공인 실물 증빙 종이 카드 사진
   courseCompletedModal?: CourseCompletionModalInfo | null; // 🎉 9홀 코스 완주 시 다음 코스 이동/종료 선택 모달
   blocks?: CourseBlock[]; // 🧱 9홀 모듈형 코스 블록 목록 (누적 순환 보존)
+  sportType?: SportMode; // 'PARK' (파크골프) | 'GOLF' (일반골프)
+  teeBox?: GolfTeeBox; // [일반골프] 티박스 ('BLACK' | 'BLUE' | 'WHITE' | 'SILVER' | 'RED')
+  skinsConfig?: { enabled: boolean; pointPerSkin?: number; carryOver?: boolean }; // [일반골프] 스킨스 정산 설정
+  nearestHole?: { hole: number; winnerName: string }; // [일반골프] 니어리스트 기록
+  longestHole?: { hole: number; winnerName: string }; // [일반골프] 롱기스트 기록
 }
 
 export type HoleDisplayMode = 'HOLE_ONLY' | 'PAR' | 'DISTANCE';

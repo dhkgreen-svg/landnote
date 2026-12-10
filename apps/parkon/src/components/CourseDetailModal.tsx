@@ -1359,6 +1359,7 @@ export function CourseDetailModal({ course, onClose, onSaved }: CourseDetailModa
             holeNumber={yardageTargetHole.holeNumber}
             par={yardageTargetHole.par}
             officialDistance={yardageTargetHole.officialDistance}
+            sportType={course.sportType || 'PARK'}
             availableCourses={availableCourses}
             savedHoleIds={new Set(Object.keys(yardageNotesMap))}
             onSelectHole={(letter, hInC) => openHoleYardage(letter, hInC)}

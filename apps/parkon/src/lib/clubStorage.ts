@@ -2886,6 +2886,7 @@ ${link}`;
 
   createClub(clubData: {
     name: string;
+    sportType?: 'PARK' | 'GOLF';
     region: string;
     homeCourseId: string;
     homeCourseName: string;
@@ -2958,6 +2959,7 @@ ${link}`;
     const newClub: ParkGolfClub = normalizeClubRosterAndRoles({
       id: newId,
       name: clubData.name,
+      sportType: clubData.sportType || 'PARK',
       region: clubData.region,
       homeCourseId: clubData.homeCourseId,
       homeCourseName: clubData.homeCourseName,

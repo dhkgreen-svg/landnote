@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSportMode } from '@/lib/sportMode';
 import {
   Camera,
   Check,
@@ -1021,6 +1022,7 @@ export function ClubQuickScoringModal({
   const [manualTotal, setManualTotal] = useState<string>('60');
 
   // Ranking rules (100% Traditional Stroke Standard + New Perio + Foursome + Ranking Options Popup)
+  const [sportMode] = useSportMode();
   const [scoringMethod, setScoringMethod] = useState<'STROKE' | 'NEW_PERIO' | 'FOURSOME'>('STROKE');
   const [foursomeSubMode, setFoursomeSubMode] = useState<'STROKE' | 'MATCH'>('STROKE');
   const [foursomeSeniorTieBreak, setFoursomeSeniorTieBreak] = useState<boolean>(true);
@@ -1718,6 +1720,7 @@ export function ClubQuickScoringModal({
 
     const sorted = sortLeaderboardWithBackCount(inputs, {
       ...tieRule,
+      includeBack6Back3: tieRule.includeBack6Back3 || sportMode === 'GOLF' || matchedCourseObj?.sportType === 'GOLF',
       courseOrder: selectedCourses,
       preserveCourseOrder: true,
       excludeGuestsFromAwards,

@@ -5,6 +5,7 @@ import {
   TournamentTieRule,
 } from '@/lib/backCountEngine';
 
+import type { SportMode } from '@/types/parkon';
 export type { TournamentTieRule, PlayoffResolution, PlayoffMethod };
 export { DEFAULT_TIE_RULE };
 
@@ -66,6 +67,7 @@ export interface ClubEventRoom {
   id: string;          // e.g. 'dongrak-monthly-9'
   clubId?: string;     // linked club id (e.g. 'club-gumi-dongrak')
   clubName?: string;   // e.g. '구미 동락 에이스 파크골프 클럽'
+  sportType?: SportMode;
   tournamentType?: TournamentType; // [NEW] 'CLUB_MATCH' (클럽대항전) | 'REGIONAL_OPEN' (시·도 공식대회) | 'CLUB_INTERNAL' (클럽 월례회)
   participatingClubs?: { clubId: string; clubName: string }[]; // [NEW] 대항전 참가 클럽들
   matchTeamCount?: number; // [NEW] 대항전 참가 팀 수 (예: 2개팀, 3개팀, 4개팀)
@@ -185,6 +187,7 @@ export interface ClubChronicleTournament {
   clubId: string;
   clubName: string;
   title: string; // 예: 구미 동락클럽 9월 정기 월례회
+  sportType?: SportMode;
   heldAt: string; // 일자 (예: 2026-09-18)
   courseId: string;
   courseName: string;
@@ -270,6 +273,7 @@ export interface ParkGolfClub {
   homeCourseId: string;      // 구미 동락 파크골프장
   homeCourseName: string;
   description: string;       // 소개글
+  sportType?: SportMode;
   presidentName: string;     // 회장
   managerName: string;       // 총무
   contactPhone?: string;     // 문의 연락처

@@ -171,7 +171,7 @@ async function callGeminiVisionForGroups(params: {
 
 export async function POST(req: Request) {
   try {
-    const { images, clubMemberNames, strictMode, targetCourses, courseNameHint } = await req.json();
+    const { images, clubMemberNames, strictMode, targetCourses, courseNameHint, sportType } = await req.json();
 
     if (!images || !Array.isArray(images) || images.length === 0) {
       return NextResponse.json({ error: '최소 1장 이상의 종이 스코어카드 이미지가 필요합니다.' }, { status: 400 });
@@ -187,7 +187,12 @@ export async function POST(req: Request) {
         ? `\n[참고 - 구장: ${courseNameHint || '미지정'}, 시합 채점 대상: ${targetCourses.join(', ')}코스(${targetCourses.length}개 · ${targetCourses.length * 9}홀). 빈 줄 및 인쇄 헤더(PAR/거리/합계)는 제외하고, 실제 점수가 적힌 선수의 1~9홀(정확히 9개 홀) 타수와 우측 소계를 분리 추출하세요!]`
         : '';
 
-    const promptText = `이 종이 스코어카드를 판독하여 조 번호, 구장명, 기록된 모든 코스 기호(A~I), 실제 참가 선수 전원의 각 코스 1~9홀 타수(정확히 9개 숫자 배열)와 우측 소계(courseTotals), 총타수를 정확히 추출해 주세요.${memberHintText}${courseHintText}`;
+    const golfPromptExtra =
+      sportType === 'GOLF'
+        ? `\n[일반골프(필드 종이 스코어카드 · 골프존/카카오VX 스크린골프 화면) 전용 판독 규칙]:\n- 전반(OUT 1~9홀)은 courses 배열 "A"에 1~9홀 타수 9개, 후반(IN 10~18홀)은 "B"에 10~18홀 타수 9개를 넣으세요.\n- 스크린골프 결과 화면(골프존/카카오VX)에서 오버/언더 표기(-1, +2, E 등)가 있으면 해당 홀 Par(또는 총점) 기준으로 실제 타수(예: 72 + 언더/오버)로 환산해 입력하세요.\n- 총 4명(최대 4인)의 이름과 18홀(OUT/IN) 타수, 총타수(reportedTotal)를 누락 없이 추출하세요.`
+        : '';
+
+    const promptText = `이 ${sportType === 'GOLF' ? '일반골프 종이 스코어카드 또는 스크린골프 결과 화면' : '종이 스코어카드'}을 판독하여 조 번호, 구장명, 기록된 모든 코스 기호(${sportType === 'GOLF' ? 'OUT->A, IN->B' : 'A~I'}), 실제 참가 선수 전원의 각 코스 1~9홀 타수(정확히 9개 숫자 배열)와 우측 소계(courseTotals), 총타수를 정확히 추출해 주세요.${memberHintText}${courseHintText}${golfPromptExtra}`;
 
     const perImageOutcomes: Array<{ groups: ParsedScorecardGroup[]; failed: boolean; imageIndex: number }> = [];
     const CONCURRENCY = 4;

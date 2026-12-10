@@ -28,6 +28,7 @@ import { PaperScorecardModal } from '@/components/PaperScorecardModal';
 import { ClubQuickScoringModal } from '@/components/ClubQuickScoringModal';
 import { syncMasterCourseSpecsFromServer } from '@/lib/courseSpecClient';
 import { BadgeStorage } from '@/lib/badgeStorage';
+import { useSportMode, DEFAULT_GOLF_COURSES } from '@/lib/sportMode';
 import { AppShareModal } from '@/components/AppShareModal';
 import { WatermarkPhotoCardModal } from '@/components/WatermarkPhotoCardModal';
 import { ChroniclePhotoViewerModal } from '@/components/ChroniclePhotoViewerModal';
@@ -61,6 +62,8 @@ export default function HomePage() {
   const [completedRounds, setCompletedRounds] = useState<RoundSession[]>([]);
   const [userProfile, setUserProfile] = useState<UserGolfProfile>(DEFAULT_USER_PROFILE);
   const [showStatsModal, setShowStatsModal] = useState<boolean>(false);
+  const [sportMode, setSportModeState] = useSportMode();
+  const [chronicleSportFilter, setChronicleSportFilter] = useState<'ALL' | 'PARK' | 'GOLF'>('ALL');
   const [statsSubTab, setStatsSubTab] = useState<'TIMELINE_RANK' | 'PHOTO_ALBUM' | 'MEDALS_COURSES' | 'YARDAGE_LIBRARY'>('TIMELINE_RANK');
   const [chronicleYardageNote, setChronicleYardageNote] = useState<YardageHoleNote | null>(null);
   const [chroniclePhotos, setChroniclePhotos] = useState<ChroniclePhotoItem[]>([]);
@@ -1430,16 +1433,76 @@ export default function HomePage() {
         );
       })()}
 
+      {/* 1.5 최상단 듀얼 모드 스위처 (파크골프 ↔ 일반골프 필드·스크린) */}
+      <div className="bg-white/95 border border-stone-200 rounded-2xl p-1.5 shadow-sm grid grid-cols-2 gap-1.5" data-testid="dual-mode-switcher">
+        <button
+          type="button"
+          data-testid="mode-switch-park"
+          onClick={() => {
+            setSportModeState('PARK');
+            if (homeCourse?.sportType === 'GOLF') {
+              const all = ParkOnStorage.getAllCourses();
+              const parkDefault = all.find((c) => c.sportType !== 'GOLF') || null;
+              if (parkDefault) {
+                setHomeCourse(parkDefault);
+                ParkOnStorage.setHomeCourseId(parkDefault.id);
+              }
+            }
+          }}
+          className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center gap-1.5 cursor-pointer ${
+            sportMode === 'PARK'
+              ? 'bg-gradient-to-r from-emerald-600 to-emerald-700 text-white shadow-md'
+              : 'text-stone-600 hover:bg-stone-100'
+          }`}
+        >
+          <span>⛳</span>
+          <span>파크골프</span>
+        </button>
+        <button
+          type="button"
+          data-testid="mode-switch-golf"
+          onClick={() => {
+            setSportModeState('GOLF');
+            const all = ParkOnStorage.getAllCourses();
+            const golfDefault = all.find((c) => c.sportType === 'GOLF') || DEFAULT_GOLF_COURSES[0];
+            if (golfDefault && homeCourse?.sportType !== 'GOLF') {
+              setHomeCourse(golfDefault);
+              ParkOnStorage.setHomeCourseId(golfDefault.id);
+            }
+          }}
+          className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center gap-1.5 cursor-pointer ${
+            sportMode === 'GOLF'
+              ? 'bg-gradient-to-r from-slate-900 via-teal-800 to-slate-900 text-white shadow-md ring-1 ring-teal-400/50'
+              : 'text-stone-600 hover:bg-stone-100'
+          }`}
+        >
+          <span>🏌️</span>
+          <span>일반골프 (필드·스크린)</span>
+        </button>
+      </div>
+
       {/* 2. Zero-Second Quick Start (홈구장 0초 시작 & 복수 홈구장 탭 전환) */}
-      <section className="bg-gradient-to-br from-emerald-800 to-emerald-950 rounded-3xl p-5 text-white shadow-xl relative overflow-hidden">
-        <div className="absolute top-0 right-0 -mr-6 -mt-6 w-32 h-32 bg-emerald-700/40 rounded-full blur-xl pointer-events-none" />
+      <section className={`rounded-3xl p-5 text-white shadow-xl relative overflow-hidden transition-colors duration-300 ${
+        sportMode === 'GOLF'
+          ? 'bg-gradient-to-br from-slate-900 via-teal-950 to-slate-950 border border-teal-500/40'
+          : 'bg-gradient-to-br from-emerald-800 to-emerald-950'
+      }`}>
+        <div className={`absolute top-0 right-0 -mr-6 -mt-6 w-32 h-32 rounded-full blur-xl pointer-events-none ${
+          sportMode === 'GOLF' ? 'bg-teal-600/30' : 'bg-emerald-700/40'
+        }`} />
         
         <div className="relative z-10 space-y-3">
           {/* 상단: 전국 구장 검색 & 내 홈구장 선택 2개 버튼 */}
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-black text-emerald-100 pl-0.5">
-              <span className="text-sm">⛳</span>
-              <span>{isJapanese ? '今日のラウンドコース' : isEnglish ? 'Today’s Course' : '오늘의 라운드 구장'}</span>
+            <div className={`flex items-center gap-1.5 text-xs font-black pl-0.5 ${
+              sportMode === 'GOLF' ? 'text-teal-200' : 'text-emerald-100'
+            }`}>
+              <span className="text-sm">{sportMode === 'GOLF' ? '🏌️' : '⛳'}</span>
+              <span>
+                {sportMode === 'GOLF'
+                  ? '일반골프 (OUT 1~9 / IN 10~18 · Par 72)'
+                  : isJapanese ? '今日のラウンドコース' : isEnglish ? 'Today’s Course' : '오늘의 라운드 구장'}
+              </span>
             </div>
 
             {/* 내 홈구장 선택 버튼 */}
@@ -2007,6 +2070,46 @@ export default function HomePage() {
                     );
                   })()}
 
+                  {/* 2.5 종목 필터 칩 ([전체] [파크골프] [일반골프]) */}
+                  <div className="grid grid-cols-3 gap-1.5 bg-stone-100 p-1 rounded-xl border border-stone-200 text-xs font-black" data-testid="chronicle-sport-filter-bar">
+                    <button
+                      type="button"
+                      data-testid="chronicle-filter-all"
+                      onClick={() => setChronicleSportFilter('ALL')}
+                      className={`py-1.5 px-2 rounded-lg transition cursor-pointer ${
+                        chronicleSportFilter === 'ALL'
+                          ? 'bg-stone-900 text-white shadow-2xs'
+                          : 'text-stone-600 hover:bg-white/70'
+                      }`}
+                    >
+                      전체
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="chronicle-filter-park"
+                      onClick={() => setChronicleSportFilter('PARK')}
+                      className={`py-1.5 px-2 rounded-lg transition cursor-pointer ${
+                        chronicleSportFilter === 'PARK'
+                          ? 'bg-emerald-700 text-white shadow-2xs'
+                          : 'text-stone-600 hover:bg-white/70'
+                      }`}
+                    >
+                      ⛳ 파크골프
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="chronicle-filter-golf"
+                      onClick={() => setChronicleSportFilter('GOLF')}
+                      className={`py-1.5 px-2 rounded-lg transition cursor-pointer ${
+                        chronicleSportFilter === 'GOLF'
+                          ? 'bg-slate-900 text-teal-300 shadow-2xs'
+                          : 'text-stone-600 hover:bg-white/70'
+                      }`}
+                    >
+                      🏌️ 일반골프
+                    </button>
+                  </div>
+
                   {/* 3. 타임라인 정렬 칩 [최신순 vs 라베순] & 구장 필터 드롭다운 */}
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex bg-stone-100 p-0.5 rounded-xl border border-stone-200 text-xs">
@@ -2072,6 +2175,11 @@ export default function HomePage() {
                     let displayedRounds = completedRounds.filter((r) =>
                       timelineScope === 'OFFICIAL' ? isVerifiedOfficialRound(r) : !isVerifiedOfficialRound(r)
                     );
+                    if (chronicleSportFilter === 'PARK') {
+                      displayedRounds = displayedRounds.filter((r) => r.sportType !== 'GOLF');
+                    } else if (chronicleSportFilter === 'GOLF') {
+                      displayedRounds = displayedRounds.filter((r) => r.sportType === 'GOLF');
+                    }
                     if (timelineCourseFilter !== 'ALL') {
                       displayedRounds = displayedRounds.filter((r) => r.courseName === timelineCourseFilter);
                     }

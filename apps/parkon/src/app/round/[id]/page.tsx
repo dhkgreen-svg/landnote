@@ -5,7 +5,8 @@ import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { ChevronLeft, ChevronRight, AlertCircle, CheckCircle2, ShieldAlert, Award, Volume2, Play, Pencil, Database, BarChart2, Search, Filter, Wifi, WifiOff, Settings, Watch } from 'lucide-react';
 import Link from 'next/link';
-import { Course, CourseCompletionModalInfo, RoundPlayer, RoundSession, HoleDisplayMode, HoleTransitionPopup, RoundSettings, HoleMetadata } from '@/types/parkon';
+import { Course, CourseCompletionModalInfo, GolfTeeShotResult, RoundPlayer, RoundSession, HoleDisplayMode, HoleTransitionPopup, RoundSettings, HoleMetadata } from '@/types/parkon';
+import { isRegularGolfSession, getGolfHoleLabel, TEE_BOX_OPTIONS, TEE_SHOT_OPTIONS } from '@/lib/sportMode';
 import { generateStandardHoles } from '@/lib/defaultCourses';
 import { getStoredRoundSettings } from '@/components/RoundSettingsModal';
 import { ParkOnStorage, requestWakeLock, releaseWakeLock, setupRoundWakeLockGuard } from '@/lib/storage';
@@ -1393,6 +1394,32 @@ export default function RoundPlayPage() {
       players: updatedPlayers,
     };
     updateSession(updatedSession);
+  };
+
+  // [일반골프] 퍼트 수 원터치 기록 (0, 1, 2, 3, 4+)
+  const setPlayerPutts = (playerId: string, puttsCount: number) => {
+    if (!session) return;
+    const updatedPlayers = session.players.map((p) => {
+      if (p.id !== playerId || p.isOut) return p;
+      return {
+        ...p,
+        putts: { ...(p.putts || {}), [actualHoleNumber]: puttsCount },
+      };
+    });
+    updateSession({ ...session, players: updatedPlayers });
+  };
+
+  // [일반골프] 티샷 결과 원터치 기록
+  const setPlayerTeeShot = (playerId: string, result: GolfTeeShotResult) => {
+    if (!session) return;
+    const updatedPlayers = session.players.map((p) => {
+      if (p.id !== playerId || p.isOut) return p;
+      return {
+        ...p,
+        teeShots: { ...(p.teeShots || {}), [actualHoleNumber]: result },
+      };
+    });
+    updateSession({ ...session, players: updatedPlayers });
   };
 
   // One-touch OB +2 Button
@@ -3122,13 +3149,20 @@ export default function RoundPlayPage() {
             {/* 좌측: A-1 번홀 + [📓 내 공략집] 알약 버튼 (작성된 홀은 금색/녹색 점 하이라이트) */}
             <div className="flex items-center gap-1.5 pl-1 shrink-0">
               <div className="flex items-baseline gap-0.5">
-                <span className="text-[32px] sm:text-[42px] font-black text-yellow-300 drop-shadow-md tracking-tighter leading-none select-none">
-                  {courseLetter}-{holeInCourse}
+                <span className="text-[32px] sm:text-[42px] font-black text-yellow-300 drop-shadow-md tracking-tighter leading-none select-none" data-testid="scoring-hole-label">
+                  {isRegularGolfSession(session, course) ? getGolfHoleLabel(actualHoleNumber) : `${courseLetter}-${holeInCourse}`}
                 </span>
-                <span className="text-xs sm:text-sm font-black text-white/90 leading-none select-none">
-                  {isJapanese ? '番' : '홀'}
-                </span>
+                {!isRegularGolfSession(session, course) && (
+                  <span className="text-xs sm:text-sm font-black text-white/90 leading-none select-none">
+                    {isJapanese ? '番' : '홀'}
+                  </span>
+                )}
               </div>
+              {isRegularGolfSession(session, course) && session.teeBox && (
+                <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-teal-500/30 text-teal-200 border border-teal-400/50" data-testid="scoring-teebox-badge">
+                  {TEE_BOX_OPTIONS.find((t) => t.id === session.teeBox)?.shortLabel || session.teeBox}
+                </span>
+              )}
               {(() => {
                 const hasNote = YardageBookStorage.hasNote(course.id, courseLetter, holeInCourse);
                 return (
@@ -3560,6 +3594,104 @@ export default function RoundPlayPage() {
                       </span>
                     </button>
                   </div>
+
+                  {/* [일반골프 전용] 버디/이글/알바트로스/홀인원 축하 뱃지 + 퍼트 수 + 티샷 결과 원터치 칩 */}
+                  {isRegularGolfSession(session, course) && (
+                    <div className="mt-2 pt-2 border-t border-stone-200/70 space-y-1.5" data-testid={`golf-extra-controls-${player.id}`}>
+                      {(() => {
+                        const diff = strokes - currentPar;
+                        let celebLabel: string | null = null;
+                        let celebClass = '';
+                        if (strokes === 1) {
+                          celebLabel = '🕳️ 홀인원 (HOLE-IN-ONE)!';
+                          celebClass = 'bg-gradient-to-r from-amber-400 to-yellow-300 text-stone-950 border-amber-500';
+                        } else if (diff <= -3) {
+                          celebLabel = '🦅 알바트로스 (-3)!';
+                          celebClass = 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white border-purple-400';
+                        } else if (diff === -2) {
+                          celebLabel = '🦅 이글 (-2)!';
+                          celebClass = 'bg-gradient-to-r from-amber-500 to-orange-500 text-white border-amber-300';
+                        } else if (diff === -1) {
+                          celebLabel = '🐦 버디 (-1)!';
+                          celebClass = 'bg-gradient-to-r from-sky-500 to-blue-600 text-white border-sky-300';
+                        }
+                        if (!celebLabel) return null;
+                        return (
+                          <div className={`px-2.5 py-1.5 rounded-xl border text-xs font-black flex items-center justify-between shadow-sm ${celebClass}`} data-testid={`golf-celebration-${player.id}`}>
+                            <span>{celebLabel}</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const camBtn = document.querySelector('[data-testid="floating-camera-fab-btn"]') as HTMLButtonElement | null;
+                                if (camBtn) camBtn.click();
+                              }}
+                              className="bg-black/20 hover:bg-black/35 text-white px-2 py-0.5 rounded-lg text-[10px] font-black cursor-pointer"
+                            >
+                              📸 기념 촬영
+                            </button>
+                          </div>
+                        );
+                      })()}
+
+                      {/* 퍼트(Putt) 수 칩: [0] [1] [2(기본)] [3] [4+] */}
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[11px] font-black text-stone-600 shrink-0">퍼트</span>
+                        <div className="grid grid-cols-5 gap-1 flex-1">
+                          {[
+                            { val: 0, label: '0' },
+                            { val: 1, label: '1' },
+                            { val: 2, label: '2(기본)' },
+                            { val: 3, label: '3' },
+                            { val: 4, label: '4+' },
+                          ].map((pt) => {
+                            const curPutt = player.putts?.[actualHoleNumber] ?? 2;
+                            const active = curPutt === pt.val;
+                            return (
+                              <button
+                                key={pt.val}
+                                type="button"
+                                data-testid={`golf-putt-${player.id}-${pt.val}`}
+                                onClick={() => setPlayerPutts(player.id, pt.val)}
+                                className={`py-1 px-1 rounded-lg text-[10px] font-black border transition cursor-pointer ${
+                                  active
+                                    ? 'bg-slate-900 text-teal-300 border-slate-900 shadow-xs'
+                                    : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                                }`}
+                              >
+                                {pt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* 티샷 결과 칩 */}
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[11px] font-black text-stone-600 shrink-0">티샷</span>
+                        <div className="grid grid-cols-4 gap-1 flex-1">
+                          {TEE_SHOT_OPTIONS.map((ts) => {
+                            const curTs = player.teeShots?.[actualHoleNumber];
+                            const active = curTs === ts.id;
+                            return (
+                              <button
+                                key={ts.id}
+                                type="button"
+                                data-testid={`golf-teeshot-${player.id}-${ts.id}`}
+                                onClick={() => setPlayerTeeShot(player.id, ts.id)}
+                                className={`py-1 px-1 rounded-lg text-[10px] font-black border transition cursor-pointer truncate ${
+                                  active
+                                    ? 'bg-teal-700 text-white border-teal-800 shadow-xs'
+                                    : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                                }`}
+                              >
+                                {ts.short}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -5837,6 +5969,7 @@ export default function RoundPlayPage() {
         holeNumber={baseHoleNumber}
         par={(Number(holeMetadata.par) as 3 | 4 | 5) || 3}
         officialDistance={Number(holeMetadata.distanceMeter) || 0}
+        sportType={isRegularGolfSession(session, course) ? 'GOLF' : 'PARK'}
         onSaved={() => setYardageRevision((v) => v + 1)}
       />
 

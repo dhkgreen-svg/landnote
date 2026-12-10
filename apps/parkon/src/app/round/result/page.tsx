@@ -29,6 +29,7 @@ import { formatPlayerDisplayName } from '@/lib/playerUtils';
 import { DiamondTierBadge } from '@/components/DiamondTierBadge';
 import { calculateTier, getUserCompleted9Holes } from '@/lib/courseBlockTier';
 import { RestaurantSubmitModal } from '@/components/RestaurantSubmitModal';
+import { isRegularGolfSession, computeGolfSkins } from '@/lib/sportMode';
 
 const JA_PRESCRIPTIONS = [
   {
@@ -88,6 +89,9 @@ function ResultContent() {
   const [isFull18Completed, setIsFull18Completed] = useState<boolean>(false);
   const [showRestaurantModal, setShowRestaurantModal] = useState<boolean>(false);
   const [seniorLargeMode, setSeniorLargeMode] = useState<boolean>(false);
+  const [showSideGamePanel, setShowSideGamePanel] = useState<boolean>(true);
+  const [nearestWinnerName, setNearestWinnerName] = useState<string>('');
+  const [longestWinnerName, setLongestWinnerName] = useState<string>('');
 
   // 📱 동반자 휴대폰 번호로 성적표 클라우드 대리 귀속 모달 상태
   const [companionTarget, setCompanionTarget] = useState<{ id: string; name: string } | null>(null);
@@ -1033,6 +1037,91 @@ function ResultContent() {
           </div>
         ))}
       </div>
+
+      {/* 2.5 [일반골프 전용] 동반자 재미 게임 정산기 (스킨스 · 니어/롱기) */}
+      {session && isRegularGolfSession(session, course) && (
+        <div className="bg-slate-900 text-white rounded-2xl p-4 border border-teal-500/40 shadow-md space-y-3" data-testid="golf-side-game-settlement">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <span className="text-base">🎲</span>
+              <h3 className="text-sm font-black text-teal-200">동반자 재미 게임 정산기 (스킨스 · 니어/롱기)</h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowSideGamePanel((v) => !v)}
+              className="text-xs font-black px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-teal-200 cursor-pointer"
+            >
+              {showSideGamePanel ? '접기' : '펼치기'}
+            </button>
+          </div>
+          {showSideGamePanel && (() => {
+            const skins = computeGolfSkins(session);
+            return (
+              <div className="space-y-3">
+                <div className="bg-slate-800/80 rounded-xl p-3 border border-slate-700 space-y-2">
+                  <div className="flex items-center justify-between text-xs font-black">
+                    <span className="text-amber-300">💰 스킨스 (Skins) 자동 이월 계산</span>
+                    <span className="text-slate-300">총 획득 {skins.totalSkinsAwarded} · 잔여 이월 {skins.remainingCarryOver}</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {skins.byPlayer.map((sp) => (
+                      <div key={sp.playerId} className="bg-slate-950/80 rounded-lg px-2.5 py-2 border border-slate-700/80 flex items-center justify-between text-xs">
+                        <span className="font-bold truncate">{sp.playerName}</span>
+                        <span className="font-black text-amber-300">{sp.skins} 스킨</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="bg-slate-800/80 rounded-xl p-2.5 border border-slate-700 space-y-1.5">
+                    <div className="font-black text-teal-200">🎯 니어리스트 (파3)</div>
+                    <div className="flex flex-wrap gap-1">
+                      {session.players.map((pl) => (
+                        <button
+                          key={pl.id}
+                          type="button"
+                          onClick={() => setNearestWinnerName(pl.name)}
+                          className={`px-2 py-1 rounded-lg font-black text-[11px] cursor-pointer border ${
+                            nearestWinnerName === pl.name
+                              ? 'bg-teal-500 text-slate-950 border-teal-300'
+                              : 'bg-slate-900 text-slate-300 border-slate-700'
+                          }`}
+                        >
+                          {pl.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="bg-slate-800/80 rounded-xl p-2.5 border border-slate-700 space-y-1.5">
+                    <div className="font-black text-amber-200">🚀 롱기스트 (파5)</div>
+                    <div className="flex flex-wrap gap-1">
+                      {session.players.map((pl) => (
+                        <button
+                          key={pl.id}
+                          type="button"
+                          onClick={() => setLongestWinnerName(pl.name)}
+                          className={`px-2 py-1 rounded-lg font-black text-[11px] cursor-pointer border ${
+                            longestWinnerName === pl.name
+                              ? 'bg-amber-400 text-slate-950 border-amber-300'
+                              : 'bg-slate-900 text-slate-300 border-slate-700'
+                          }`}
+                        >
+                          {pl.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                {(nearestWinnerName || longestWinnerName) && (
+                  <div className="text-[11px] font-bold text-teal-100 bg-teal-950/60 border border-teal-500/40 rounded-xl px-3 py-2">
+                    🏆 최종 정산 표기 — {nearestWinnerName ? `니어: ${nearestWinnerName}` : ''}{nearestWinnerName && longestWinnerName ? ' · ' : ''}{longestWinnerName ? `롱기: ${longestWinnerName}` : ''}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      )}
 
       {/* 3. KakaoTalk / Band / LINE Share & Sync Section */}
       <div className="bg-amber-50 rounded-2xl p-4 border border-amber-300 shadow-sm space-y-3">

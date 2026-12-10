@@ -25,6 +25,7 @@ import { ChroniclePhotoStorage } from '@/lib/chroniclePhotoStorage';
 import { CompanionStorage } from '@/lib/companionStorage';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { useBackHandler } from '@/lib/backNavigation';
+import { useSportMode } from '@/lib/sportMode';
 
 export interface PaperScorecardModalProps {
   isOpen: boolean;
@@ -59,6 +60,7 @@ export function PaperScorecardModal({
   onMergedSuccess,
 }: PaperScorecardModalProps) {
   const { isJapanese, isEnglish } = useTranslation();
+  const [sportMode] = useSportMode();
 
   // Step state: 'UPLOAD' | 'REVIEW' | 'LEADERBOARD' | 'MERGE_RESOLVE'
   const [step, setStep] = useState<'UPLOAD' | 'REVIEW' | 'LEADERBOARD' | 'MERGE_RESOLVE'>('UPLOAD');
@@ -522,9 +524,10 @@ export function PaperScorecardModal({
         scores: p.scores,
         obCount: {},
         totalStrokes: p.calculatedTotal,
-        totalParDiff: p.calculatedTotal - 66,
+        totalParDiff: p.calculatedTotal - (sportMode === 'GOLF' ? 72 : 66),
       })),
       status: 'COMPLETED',
+      sportType: sportMode,
       isFinished: true,
       isOfficial: true,
       isPractice: false,
@@ -614,7 +617,7 @@ export function PaperScorecardModal({
       const res = await fetch('/api/scorecard/ocr', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ images }),
+        body: JSON.stringify({ images, sportType: sportMode }),
       });
       const data = await res.json();
       if (data.groups && Array.isArray(data.groups) && data.groups.length > 0) {

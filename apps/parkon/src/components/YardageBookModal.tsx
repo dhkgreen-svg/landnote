@@ -35,6 +35,7 @@ export interface YardageBookModalProps {
   holeNumber: number;
   par: 3 | 4 | 5;
   officialDistance: number;
+  sportType?: 'PARK' | 'GOLF';
   onSaved?: (note: YardageHoleNote) => void;
   availableCourses?: string[];
   savedHoleIds?: Set<string>;
@@ -323,6 +324,7 @@ export function YardageBookModal({
   holeNumber,
   par,
   officialDistance,
+  sportType = 'PARK',
   onSaved,
   availableCourses,
   savedHoleIds,
@@ -349,6 +351,8 @@ export function YardageBookModal({
 
   // Drawing & Stamp states (기본값 'VIEW' = 실수 그리기 방지, [궤적 펜] 눌렀을 때만 1회 그리기 후 자동 해제)
   const [holeShape, setHoleShape] = useState<YardageHoleShape>('STRAIGHT');
+  const [recommendedClub, setRecommendedClub] = useState<'1W' | '3W' | 'U' | 'IRON'>('1W');
+  const [golfCourseShape, setGolfCourseShape] = useState<'STRAIGHT' | 'DOGLEG_LEFT' | 'DOGLEG_RIGHT' | 'HAZARD_BUNKER'>('STRAIGHT');
   const [greenAngle, setGreenAngle] = useState<number>(0);
   const [activeTool, setActiveTool] = useState<'VIEW' | 'PEN' | YardageStamp['type']>('VIEW');
   const [strokes, setStrokes] = useState<YardageStroke[]>([]);
@@ -398,6 +402,8 @@ export function YardageBookModal({
       setMemo(existing.memo || '');
       setVisibility('PRIVATE');
       setHoleShape(existing.holeShape || 'STRAIGHT');
+      setRecommendedClub(existing.recommendedClub || '1W');
+      setGolfCourseShape(existing.golfCourseShape || 'STRAIGHT');
       setGreenAngle(typeof existing.greenAngle === 'number' ? existing.greenAngle : 0);
       setPaperNotePhotoUrl(existing.paperNotePhotoUrl);
       setStrokes(Array.isArray(existing.strokes) ? existing.strokes : []);
@@ -707,6 +713,9 @@ export function YardageBookModal({
       fairwayCondition,
       memo: memo.trim(),
       holeShape,
+      recommendedClub: sportType === 'GOLF' ? recommendedClub : undefined,
+      golfCourseShape: sportType === 'GOLF' ? golfCourseShape : undefined,
+      sportType,
       greenAngle,
       strokes,
       stamps,
@@ -806,7 +815,9 @@ export function YardageBookModal({
                       : 'bg-emerald-900/70 text-emerald-200 hover:bg-emerald-800'
                   }`}
                 >
-                  {letter}코스
+                  {sportType === 'GOLF'
+                    ? (letter === 'A' ? 'OUT (1~9H)' : letter === 'B' ? 'IN (10~18H)' : `${letter}코스`)
+                    : `${letter}코스`}
                 </button>
               ))}
             </div>
@@ -960,6 +971,65 @@ export function YardageBookModal({
                 />
               </div>
             </div>
+
+            {/* [일반골프 전용] 티샷 추천 클럽 & 코스 형태 칩 */}
+            {sportType === 'GOLF' && (
+              <div className="space-y-1.5 bg-slate-900/90 border border-teal-500/40 rounded-xl p-2" data-testid="yardage-golf-chips">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10.5px] font-black text-teal-200 shrink-0">추천 클럽</span>
+                  <div className="grid grid-cols-4 gap-1 flex-1">
+                    {([
+                      { id: '1W', label: '1W 드라이버' },
+                      { id: '3W', label: '3W 우드' },
+                      { id: 'U', label: 'U 유틸리티' },
+                      { id: 'IRON', label: '아이언' },
+                    ] as const).map((cl) => (
+                      <button
+                        key={cl.id}
+                        type="button"
+                        data-testid={`yardage-golf-club-${cl.id}`}
+                        onClick={() => setRecommendedClub(cl.id)}
+                        className={`py-1 px-1 rounded-lg text-[10px] font-black border cursor-pointer transition truncate ${
+                          recommendedClub === cl.id
+                            ? 'bg-teal-500 text-slate-950 border-teal-300 shadow-xs'
+                            : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                        }`}
+                      >
+                        {cl.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10.5px] font-black text-teal-200 shrink-0">코스 형태</span>
+                  <div className="grid grid-cols-4 gap-1 flex-1">
+                    {([
+                      { id: 'STRAIGHT', label: '일자형' },
+                      { id: 'DOGLEG_LEFT', label: '좌도그레그' },
+                      { id: 'DOGLEG_RIGHT', label: '우도그레그' },
+                      { id: 'HAZARD_BUNKER', label: '해저드/벙커' },
+                    ] as const).map((sh) => (
+                      <button
+                        key={sh.id}
+                        type="button"
+                        data-testid={`yardage-golf-shape-${sh.id}`}
+                        onClick={() => {
+                          setGolfCourseShape(sh.id);
+                          if (sh.id !== 'HAZARD_BUNKER') setHoleShape(sh.id);
+                        }}
+                        className={`py-1 px-1 rounded-lg text-[10px] font-black border cursor-pointer transition truncate ${
+                          golfCourseShape === sh.id
+                            ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-xs'
+                            : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                        }`}
+                      >
+                        {sh.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* 홀 형태 선택 (직선 / 좌도그렉 / 우도그렉) */}
             <div className="flex items-center gap-1.5">

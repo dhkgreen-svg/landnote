@@ -86,6 +86,7 @@ function ChronicleContent() {
   const [selectedRoundForPopup, setSelectedRoundForPopup] = useState<RoundSession | null>(null);
   const [showPaperScorecardModal, setShowPaperScorecardModal] = useState<boolean>(false);
   const [timelineFilter, setTimelineFilter] = useState<'OFFICIAL' | 'ALL'>('OFFICIAL');
+  const [sportFilter, setSportFilter] = useState<'ALL' | 'PARK' | 'GOLF'>('ALL');
   const [gourmetBadgeCount, setGourmetBadgeCount] = useState<number>(0);
 
   // 연대기 페이지 인라인 모달 뒤로가기 1단계 복귀 연동
@@ -903,8 +904,48 @@ function ChronicleContent() {
               </button>
             </div>
 
+            {/* ⛳/🏌️ 종목 필터 칩 ([전체] [파크골프] [일반골프]) */}
+            <div className="grid grid-cols-3 gap-1.5 p-1 bg-stone-100 rounded-2xl text-xs font-black" data-testid="chronicle-page-sport-filter">
+              <button
+                type="button"
+                data-testid="chronicle-page-filter-all"
+                onClick={() => setSportFilter('ALL')}
+                className={`py-1.5 px-2 rounded-xl transition cursor-pointer ${
+                  sportFilter === 'ALL' ? 'bg-stone-900 text-white shadow-xs' : 'text-stone-600 hover:bg-white'
+                }`}
+              >
+                전체
+              </button>
+              <button
+                type="button"
+                data-testid="chronicle-page-filter-park"
+                onClick={() => setSportFilter('PARK')}
+                className={`py-1.5 px-2 rounded-xl transition cursor-pointer ${
+                  sportFilter === 'PARK' ? 'bg-emerald-700 text-white shadow-xs' : 'text-stone-600 hover:bg-white'
+                }`}
+              >
+                ⛳ 파크골프
+              </button>
+              <button
+                type="button"
+                data-testid="chronicle-page-filter-golf"
+                onClick={() => setSportFilter('GOLF')}
+                className={`py-1.5 px-2 rounded-xl transition cursor-pointer ${
+                  sportFilter === 'GOLF' ? 'bg-slate-900 text-teal-300 shadow-xs' : 'text-stone-600 hover:bg-white'
+                }`}
+              >
+                🏌️ 일반골프
+              </button>
+            </div>
+
             {(() => {
-              const displayRounds = timelineFilter === 'OFFICIAL' ? completedRounds : allCompletedRounds;
+              const baseRounds = timelineFilter === 'OFFICIAL' ? completedRounds : allCompletedRounds;
+              const displayRounds =
+                sportFilter === 'PARK'
+                  ? baseRounds.filter((r) => r.sportType !== 'GOLF')
+                  : sportFilter === 'GOLF'
+                  ? baseRounds.filter((r) => r.sportType === 'GOLF')
+                  : baseRounds;
 
               if (displayRounds.length === 0) {
                 return (

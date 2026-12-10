@@ -5,7 +5,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Users, Flag, Play, Plus, Trash2, ArrowLeft, MapPin, Edit3, Settings, QrCode, Copy, Check, Sparkles, Share2, Search, X } from 'lucide-react';
 import { useBackHandler } from '@/lib/backNavigation';
 import Link from 'next/link';
-import { Course, RoundPlayer, RoundSession, formatCourseHolesText } from '@/types/parkon';
+import { Course, GolfTeeBox, RoundPlayer, RoundSession, formatCourseHolesText } from '@/types/parkon';
+import { getSportMode, useSportMode, TEE_BOX_OPTIONS, DEFAULT_GOLF_COURSES } from '@/lib/sportMode';
 import { ParkOnStorage } from '@/lib/storage';
 import { generateStandardHoles } from '@/lib/defaultCourses';
 import { getDefaultSelfName, sortPlayersByLeaderAndAlphabetical, isDefaultCompanionName, isSampleOrPlaceholder } from '@/lib/playerUtils';
@@ -243,6 +244,8 @@ function NewRoundForm() {
 
   const [courses, setCourses] = useState<Course[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
+  const [sportMode] = useSportMode();
+  const [teeBox, setTeeBox] = useState<GolfTeeBox>('WHITE');
   const [selectedCourseLetter, setSelectedCourseLetter] = useState<string>('A');
   const [startHoleIndex, setStartHoleIndex] = useState<number>(1);
   const [playerCount, setPlayerCount] = useState<number>(4);
@@ -424,7 +427,13 @@ function NewRoundForm() {
       if (matched) {
         setSelectedCourseId(matched.id);
       } else {
-        setSelectedCourseId(ParkOnStorage.getHomeCourseId());
+        const homeId = ParkOnStorage.getHomeCourseId();
+        if (getSportMode() === 'GOLF') {
+          const golfCourse = all.find((c) => c.id === homeId && c.sportType === 'GOLF') || all.find((c) => c.sportType === 'GOLF') || DEFAULT_GOLF_COURSES[0];
+          setSelectedCourseId(golfCourse ? golfCourse.id : homeId);
+        } else {
+          setSelectedCourseId(homeId);
+        }
       }
     } else {
       setSelectedCourseId(ParkOnStorage.getHomeCourseId());
@@ -441,6 +450,7 @@ function NewRoundForm() {
     ? currentCourse.totalCourses || Math.max(1, Math.round(currentCourse.totalHoles / 9))
     : 2;
   const availableLetters = COURSE_LETTERS.slice(0, numCourses);
+  const isGolfMode = currentCourse?.sportType === 'GOLF' || sportMode === 'GOLF';
 
   // When course changes, initialize selected starting course safely to 'A'
   useEffect(() => {
@@ -962,6 +972,8 @@ function NewRoundForm() {
       isUnlimitedRound,
       targetHolesCount: isUnlimitedRound ? 999 : targetHolesCount,
       countingMode: 'PAR_BASE',
+      sportType: isGolfMode ? 'GOLF' : 'PARK',
+      ...(isGolfMode ? { teeBox } : {}),
     };
 
     if (typeof window !== 'undefined') {
@@ -1282,6 +1294,41 @@ function NewRoundForm() {
       </div>
 
       {/* 3. Starting Course & Hole Selection */}
+      {isGolfMode && (
+        <div className="bg-slate-900 text-white rounded-2xl p-3.5 border border-teal-500/40 shadow-sm space-y-2.5" data-testid="tee-box-selector">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-black flex items-center gap-1.5 text-teal-200">
+              <span>🏌️</span>
+              <span>티박스 선택 (일반골프 18홀 · Par 72)</span>
+            </span>
+            <span className="text-[11px] font-bold bg-teal-500/20 text-teal-200 px-2 py-0.5 rounded-full border border-teal-400/40">
+              {TEE_BOX_OPTIONS.find((t) => t.id === teeBox)?.label}
+            </span>
+          </div>
+          <div className="grid grid-cols-5 gap-1.5">
+            {TEE_BOX_OPTIONS.map((opt) => {
+              const active = teeBox === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={`tee-box-${opt.id}`}
+                  onClick={() => setTeeBox(opt.id)}
+                  className={`py-2 px-1 rounded-xl border text-[11px] font-black transition flex flex-col items-center gap-1 cursor-pointer active:scale-95 ${
+                    active
+                      ? 'bg-teal-600 text-white border-teal-300 ring-2 ring-teal-300/60 shadow-md'
+                      : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:bg-slate-800'
+                  }`}
+                >
+                  <span className={`w-3 h-3 rounded-full border ${opt.dotClass}`} />
+                  <span className="truncate max-w-full">{opt.shortLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div className="bg-white rounded-2xl p-3.5 border border-stone-200 shadow-sm space-y-2.5">
         <div className="flex items-center justify-between">
           <label className="text-sm font-black text-stone-900 flex items-center gap-1.5">
@@ -1317,7 +1364,9 @@ function NewRoundForm() {
                 }`}
               >
                 <span className="font-black text-sm whitespace-nowrap">
-                  {letter}{isJapanese ? 'コース' : '코스'}
+                  {isGolfMode
+                    ? (letter === 'A' ? 'OUT (1~9H)' : letter === 'B' ? 'IN (10~18H)' : `${letter}코스`)
+                    : `${letter}${isJapanese ? 'コース' : '코스'}`}
                 </span>
                 {isSelected && (
                   <span className="text-xs font-black">✓</span>

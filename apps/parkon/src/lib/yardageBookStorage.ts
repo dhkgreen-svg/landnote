@@ -33,6 +33,9 @@ export interface YardageHoleNote {
   fairwayCondition: '양호' | '젖음/질퍽' | '맨땅 많음';
   memo: string;
   holeShape?: YardageHoleShape;
+  recommendedClub?: '1W' | '3W' | 'U' | 'IRON'; // [일반골프] 티샷 추천 클럽
+  golfCourseShape?: 'STRAIGHT' | 'DOGLEG_LEFT' | 'DOGLEG_RIGHT' | 'HAZARD_BUNKER'; // [일반골프] 코스 형태
+  sportType?: 'PARK' | 'GOLF';
   greenAngle?: number;
   strokes: YardageStroke[];
   stamps: YardageStamp[];

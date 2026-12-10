@@ -35,6 +35,7 @@ import {
   CourseSpecialReport,
 } from '@/types/parkon';
 import { DEFAULT_COURSES, generateStandardHoles } from './defaultCourses';
+import { DEFAULT_GOLF_COURSES } from './sportMode';
 import { getCachedMasterCourseSpecs } from './courseSpecClient';
 import { isDummyTemplateCourse, sanitizeLegacyDummyCourse, sanitizeLegacyCrowdSpecsMap, PRE_VERIFIED_REAL_COURSE_NAMES } from './courseSpecShared';
 import { JAPAN_DEFAULT_COURSES, loadJapanCoursesOnDemand } from './courseLocalization';
@@ -1368,9 +1369,11 @@ export const ParkOnStorage = {
         );
       }).map(applyCrowdSpecs);
 
-      return [...pureCustom, ...defaults];
+      const pureCustomGolfRemoved = pureCustom.filter((c) => !DEFAULT_GOLF_COURSES.some((g) => g.id === c.id));
+      const golfCourses = DEFAULT_GOLF_COURSES.map((g) => customMap.get(g.id) || g);
+      return [...pureCustomGolfRemoved, ...golfCourses, ...defaults];
     } catch {
-      return ALL_BASE_COURSES;
+      return [...DEFAULT_GOLF_COURSES, ...ALL_BASE_COURSES];
     }
   },
 
