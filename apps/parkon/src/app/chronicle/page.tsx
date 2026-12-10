@@ -190,8 +190,8 @@ function ChronicleContent() {
     return ParkOnStorage.getCompletedRounds();
   }, [syncVersion]);
 
-  // 1-1. 실제 사용자가 완주한 공식 라운드만 반영 (가상/참고·연습 라운드 제외, 타임라인 SSOT 100% 일치)
-  const completedRounds = useMemo(() => {
+  // 1-1. 실제 사용자가 완주한 공식 라운드만 반영 (종목 필터 PARK/GOLF/ALL 에 맞춰 상단 커리어 통계도 자동 분리)
+  const allOfficialCompletedRounds = useMemo(() => {
     const official = allCompletedRounds.filter((r) => isVerifiedOfficialRoundRecord(r));
     if (typeof window !== 'undefined') {
       import('@/lib/badgeStorage').then((m) => {
@@ -200,6 +200,11 @@ function ChronicleContent() {
     }
     return official;
   }, [allCompletedRounds]);
+  const completedRounds = useMemo(() => {
+    if (sportFilter === 'PARK') return allOfficialCompletedRounds.filter((r) => r.sportType !== 'GOLF');
+    if (sportFilter === 'GOLF') return allOfficialCompletedRounds.filter((r) => r.sportType === 'GOLF');
+    return allOfficialCompletedRounds;
+  }, [allOfficialCompletedRounds, sportFilter]);
   const totalRoundsCount = completedRounds.length;
   const totalHolesCount = completedRounds.reduce(
     (sum, r) => sum + (r.confirmedHoles?.length || r.totalHoles || 0),
@@ -387,7 +392,11 @@ function ChronicleContent() {
       )}
 
       {/* 1. Top Master Profile Header */}
-      <div className="bg-gradient-to-br from-emerald-900 via-emerald-800 to-teal-950 text-white rounded-3xl p-5 shadow-xl relative overflow-hidden space-y-4">
+      <div className={`text-white rounded-3xl p-5 shadow-xl relative overflow-hidden space-y-4 ${
+        sportFilter === 'GOLF'
+          ? 'bg-gradient-to-br from-slate-900 via-teal-950 to-slate-950 border border-teal-500/40'
+          : 'bg-gradient-to-br from-emerald-900 via-emerald-800 to-teal-950'
+      }`}>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-14 h-14 rounded-2xl bg-amber-400 text-emerald-950 flex items-center justify-center font-black text-2xl shadow-md border-2 border-amber-300">

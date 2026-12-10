@@ -283,7 +283,12 @@ export function Header() {
             {/* 0. 나의 파크골프 연대기 & 1촌 */}
             <Link
               href="/chronicle"
-              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-amber-100 text-emerald-800 hover:text-amber-950 border border-amber-300 shadow-md flex items-center justify-center transition active:scale-95 shrink-0"
+              data-testid="header-tab-chronicle"
+              className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-amber-100 text-emerald-800 hover:text-amber-950 flex items-center justify-center transition active:scale-95 shrink-0 ${
+                pathname?.startsWith('/chronicle')
+                  ? 'border-2 border-red-500 ring-2 ring-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)] scale-105'
+                  : 'border border-amber-300 shadow-md'
+              }`}
             >
               <Trophy className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-600 stroke-[2.5]" />
             </Link>
@@ -291,7 +296,12 @@ export function Header() {
             {/* 0.5. 게시판 & 파크골프 뉴스 */}
             <Link
               href="/board"
-              className="relative w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-amber-100 text-emerald-800 hover:text-amber-950 border border-amber-300 shadow-md flex items-center justify-center transition active:scale-95 shrink-0"
+              data-testid="header-tab-board"
+              className={`relative w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-amber-100 text-emerald-800 hover:text-amber-950 flex items-center justify-center transition active:scale-95 shrink-0 ${
+                pathname?.startsWith('/board')
+                  ? 'border-2 border-red-500 ring-2 ring-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)] scale-105'
+                  : 'border border-amber-300 shadow-md'
+              }`}
             >
               <Newspaper className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-purple-700 stroke-[2.5]" />
             </Link>
@@ -303,16 +313,25 @@ export function Header() {
                 data-testid="header-golf-rules-btn"
                 onClick={() => setShowGolfRulesModal(true)}
                 aria-label="일반골프 R&A·KGA 공식 룰"
-                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-slate-900 hover:bg-slate-800 text-teal-300 border border-teal-400 shadow-md flex items-center justify-center transition active:scale-95 shrink-0 cursor-pointer"
+                className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-slate-900 hover:bg-slate-800 text-teal-300 flex items-center justify-center transition active:scale-95 shrink-0 cursor-pointer ${
+                  showGolfRulesModal || pathname?.startsWith('/guide') || pathname?.startsWith('/rules')
+                    ? 'border-2 border-red-500 ring-2 ring-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)] scale-105'
+                    : 'border border-teal-400 shadow-md'
+                }`}
               >
                 <HelpCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
               </button>
             ) : (
               <Link
                 href="/guide"
+                data-testid="header-tab-rules"
                 onClick={(e) => handleNavClick(e, '/guide', 'RULES')}
                 aria-label={isJapanese ? 'パークゴルフガイド・公式ルール' : '파크골프 가이드 및 공식 룰'}
-                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-amber-100 text-emerald-800 hover:text-amber-950 border border-amber-300 shadow-md flex items-center justify-center transition active:scale-95 shrink-0"
+                className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-amber-100 text-emerald-800 hover:text-amber-950 flex items-center justify-center transition active:scale-95 shrink-0 ${
+                  pathname?.startsWith('/guide') || pathname?.startsWith('/rules')
+                    ? 'border-2 border-red-500 ring-2 ring-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)] scale-105'
+                    : 'border border-amber-300 shadow-md'
+                }`}
               >
                 <HelpCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
               </Link>
@@ -321,8 +340,13 @@ export function Header() {
             {/* 2. 전국 구장 (장소 찾기) 버튼 */}
             <Link
               href="/courses"
+              data-testid="header-tab-courses"
               onClick={(e) => handleNavClick(e, '/courses', 'COURSES')}
-              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-amber-100 text-emerald-800 hover:text-amber-950 border border-amber-300 shadow-md flex items-center justify-center transition active:scale-95 shrink-0"
+              className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-amber-100 text-emerald-800 hover:text-amber-950 flex items-center justify-center transition active:scale-95 shrink-0 ${
+                pathname?.startsWith('/courses')
+                  ? 'border-2 border-red-500 ring-2 ring-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)] scale-105'
+                  : 'border border-amber-300 shadow-md'
+              }`}
             >
               <MapPin className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
             </Link>
@@ -332,7 +356,11 @@ export function Header() {
               type="button"
               data-testid="header-round-settings-btn"
               onClick={() => setShowRoundSettingsModal(true)}
-              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-amber-100 text-emerald-800 hover:text-amber-950 border border-amber-300 shadow-md flex items-center justify-center transition active:scale-95 shrink-0 cursor-pointer"
+              className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-amber-100 text-emerald-800 hover:text-amber-950 flex items-center justify-center transition active:scale-95 shrink-0 cursor-pointer ${
+                showRoundSettingsModal
+                  ? 'border-2 border-red-500 ring-2 ring-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)] scale-105'
+                  : 'border border-amber-300 shadow-md'
+              }`}
             >
               <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
             </button>
