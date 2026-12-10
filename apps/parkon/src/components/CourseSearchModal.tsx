@@ -8,6 +8,7 @@ import { getCourseDualName } from '@/lib/courseLocalization';
 import { generateStandardHoles } from '@/lib/defaultCourses';
 import { useBackHandler } from '@/lib/backNavigation';
 import { matchesCourseAliases } from '@/lib/courseBigData';
+import { useSportMode, generateStandardGolf18Holes } from '@/lib/sportMode';
 
 interface CourseSearchModalProps {
   isOpen: boolean;
@@ -104,6 +105,7 @@ export const CourseSearchModal: React.FC<CourseSearchModalProps> = ({
 }) => {
   const [query, setQuery] = useState<string>('');
   const [jpTick, setJpTick] = useState<number>(0);
+  const [sportMode] = useSportMode();
 
   React.useEffect(() => {
     if (!isOpen) return;
@@ -120,13 +122,19 @@ export const CourseSearchModal: React.FC<CourseSearchModalProps> = ({
   const courses = useMemo(() => {
     if (!isOpen) return [];
     void jpTick;
-    return ParkOnStorage.getAllCourses();
-  }, [isOpen, jpTick]);
+    const all = ParkOnStorage.getAllCourses();
+    return sportMode === 'GOLF'
+      ? all.filter((c) => c.sportType === 'GOLF')
+      : all.filter((c) => c.sportType !== 'GOLF');
+  }, [isOpen, jpTick, sportMode]);
 
   const trimmedQ = query.trim();
 
   const searchResults = useMemo(() => {
-    if (!trimmedQ || !isOpen) return [];
+    if (!isOpen) return [];
+    if (!trimmedQ) {
+      return sportMode === 'GOLF' ? courses : [];
+    }
     return courses.filter((c) => {
       const q = trimmedQ.toLowerCase();
       const noSpaceQ = q.replace(/\s+/g, '');
@@ -152,7 +160,7 @@ export const CourseSearchModal: React.FC<CourseSearchModalProps> = ({
         (isYanghoQuery && isYanghoCourse)
       );
     });
-  }, [trimmedQ, courses, isOpen]);
+  }, [trimmedQ, courses, isOpen, sportMode]);
 
   const similarCourses = useMemo(() => {
     if (!isOpen || searchResults.length > 0 || !trimmedQ) return [];
@@ -172,18 +180,24 @@ export const CourseSearchModal: React.FC<CourseSearchModalProps> = ({
 
   const handleStartNewCourse = () => {
     const cleanQuery = trimmedQ;
-    const fullName = cleanQuery.endsWith('파크골프장') ? cleanQuery : `${cleanQuery}파크골프장`;
-    const shortName = cleanQuery.replace(/파크골프장|파크골프/g, '').trim();
+    const isGolf = sportMode === 'GOLF';
+    const fullName = isGolf
+      ? cleanQuery
+      : cleanQuery.endsWith('파크골프장')
+      ? cleanQuery
+      : `${cleanQuery}파크골프장`;
+    const shortName = isGolf ? cleanQuery : cleanQuery.replace(/파크골프장|파크골프/g, '').trim();
 
     const newCourse: Course = {
       id: `custom-course-${Date.now()}`,
       name: fullName,
       nameKo: shortName,
-      region: '골퍼 직접 등록 구장',
+      sportType: isGolf ? 'GOLF' : 'PARK',
+      region: isGolf ? '골퍼 직접 등록 정규/스크린 골프장' : '골퍼 직접 등록 구장',
       address: '',
       totalCourses: 2,
       totalHoles: 18,
-      holesMetadata: generateStandardHoles(18),
+      holesMetadata: isGolf ? generateStandardGolf18Holes() : generateStandardHoles(18),
       isVerified: true,
       contributorName: ParkOnStorage.getUserDisplayName() || '파키 정회원',
       contributedAt: new Date().toISOString().split('T')[0],
@@ -255,7 +269,7 @@ export const CourseSearchModal: React.FC<CourseSearchModalProps> = ({
         </div>
 
         {/* Modal Body */}
-        {!trimmedQ ? (
+        {!trimmedQ && sportMode !== 'GOLF' ? (
           <div className="py-12 px-4 text-center text-xs text-stone-400 font-medium flex flex-col items-center justify-center gap-2">
             <div className="text-3xl">⛳</div>
             <p>

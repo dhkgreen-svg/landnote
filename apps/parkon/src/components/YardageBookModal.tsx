@@ -24,6 +24,11 @@ import {
   YardageStroke,
   buildYardageNoteId,
 } from '@/lib/yardageBookStorage';
+import {
+  MyBagStorage,
+  GolfBagClub,
+  recommendClubForDistance,
+} from '@/lib/golfAnalytics';
 
 export interface YardageBookModalProps {
   isOpen: boolean;
@@ -353,6 +358,10 @@ export function YardageBookModal({
   const [holeShape, setHoleShape] = useState<YardageHoleShape>('STRAIGHT');
   const [recommendedClub, setRecommendedClub] = useState<'1W' | '3W' | 'U' | 'IRON'>('1W');
   const [golfCourseShape, setGolfCourseShape] = useState<'STRAIGHT' | 'DOGLEG_LEFT' | 'DOGLEG_RIGHT' | 'HAZARD_BUNKER'>('STRAIGHT');
+  const [stimpSpeed, setStimpSpeed] = useState<string>('2.8m');
+  const [pinPosition, setPinPosition] = useState<'FRONT' | 'MIDDLE' | 'BACK'>('MIDDLE');
+  const [myBag, setMyBag] = useState<GolfBagClub[]>([]);
+  const [showMyBagEditor, setShowMyBagEditor] = useState<boolean>(false);
   const [greenAngle, setGreenAngle] = useState<number>(0);
   const [activeTool, setActiveTool] = useState<'VIEW' | 'PEN' | YardageStamp['type']>('VIEW');
   const [strokes, setStrokes] = useState<YardageStroke[]>([]);
@@ -383,6 +392,7 @@ export function YardageBookModal({
     setActiveTool('VIEW');
     scrollBodyRef.current?.scrollTo({ top: 0 });
     setAutoOpenInRound(YardageBookStorage.getAutoOpenInRound());
+    setMyBag(MyBagStorage.getBag());
 
     const existing = YardageBookStorage.getNote(courseId, courseLetter, holeInCourse);
     if (existing) {
@@ -404,6 +414,8 @@ export function YardageBookModal({
       setHoleShape(existing.holeShape || 'STRAIGHT');
       setRecommendedClub(existing.recommendedClub || '1W');
       setGolfCourseShape(existing.golfCourseShape || 'STRAIGHT');
+      setStimpSpeed(existing.stimpSpeed || '2.8m');
+      setPinPosition(existing.pinPosition || 'MIDDLE');
       setGreenAngle(typeof existing.greenAngle === 'number' ? existing.greenAngle : 0);
       setPaperNotePhotoUrl(existing.paperNotePhotoUrl);
       setStrokes(Array.isArray(existing.strokes) ? existing.strokes : []);
@@ -715,6 +727,8 @@ export function YardageBookModal({
       holeShape,
       recommendedClub: sportType === 'GOLF' ? recommendedClub : undefined,
       golfCourseShape: sportType === 'GOLF' ? golfCourseShape : undefined,
+      stimpSpeed: sportType === 'GOLF' ? stimpSpeed : undefined,
+      pinPosition: sportType === 'GOLF' ? pinPosition : undefined,
       sportType,
       greenAngle,
       strokes,
@@ -972,9 +986,54 @@ export function YardageBookModal({
               </div>
             </div>
 
-            {/* [일반골프 전용] 티샷 추천 클럽 & 코스 형태 칩 */}
+            {/* [일반골프 전용] 티샷 추천 클럽 · 코스 형태 · 내 골프백 비거리 추천 · 그린 스피드 · 핀 위치 */}
             {sportType === 'GOLF' && (
-              <div className="space-y-1.5 bg-slate-900/90 border border-teal-500/40 rounded-xl p-2" data-testid="yardage-golf-chips">
+              <div className="space-y-2 bg-slate-900/90 border border-teal-500/40 rounded-xl p-2.5" data-testid="yardage-golf-chips">
+                {/* 내 골프백 거리 기반 자동 클럽 추천 바 */}
+                {(() => {
+                  const refDist = targetDistance || officialDistance || 140;
+                  const rec = recommendClubForDistance(refDist, myBag);
+                  return (
+                    <div className="bg-teal-950/90 border border-teal-500/50 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]" data-testid="yardage-mybag-recommend">
+                      <span className="font-black text-teal-200 truncate">
+                        🎒 목표 {refDist}m ➔ <span className="text-amber-300">{rec ? `${rec.label} (${rec.meters}m)` : '추천 계산'}</span>
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="btn-toggle-mybag-editor"
+                        onClick={() => setShowMyBagEditor((v) => !v)}
+                        className="px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-teal-200 border border-teal-500/40 text-[10px] font-black shrink-0 cursor-pointer"
+                      >
+                        {showMyBagEditor ? '닫기' : '내 비거리 설정'}
+                      </button>
+                    </div>
+                  );
+                })()}
+
+                {showMyBagEditor && (
+                  <div className="bg-slate-950/90 border border-slate-700 rounded-lg p-2 space-y-1.5" data-testid="yardage-mybag-editor">
+                    <div className="text-[10px] font-black text-amber-300">클럽별 내 평균 비거리 (m)</div>
+                    <div className="grid grid-cols-3 gap-1.5 max-h-28 overflow-y-auto">
+                      {myBag.map((c, idx) => (
+                        <label key={c.id} className="bg-slate-900 rounded-md px-1.5 py-1 border border-slate-700 flex items-center justify-between gap-1 text-[10px]">
+                          <span className="font-black text-slate-300">{c.id}</span>
+                          <input
+                            type="number"
+                            value={c.meters}
+                            onChange={(e) => {
+                              const nextVal = Math.max(20, Math.min(350, Number(e.target.value) || 0));
+                              const updated = myBag.map((item, i) => (i === idx ? { ...item, meters: nextVal } : item));
+                              setMyBag(updated);
+                              MyBagStorage.saveBag(updated);
+                            }}
+                            className="w-12 bg-slate-950 text-amber-300 font-black text-right rounded px-1 py-0.5 border border-slate-700"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex items-center gap-1.5">
                   <span className="text-[10.5px] font-black text-teal-200 shrink-0">추천 클럽</span>
                   <div className="grid grid-cols-4 gap-1 flex-1">
@@ -1026,6 +1085,50 @@ export function YardageBookModal({
                         {sh.label}
                       </button>
                     ))}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div className="flex items-center gap-1">
+                    <span className="text-[10px] font-black text-teal-200 shrink-0">그린</span>
+                    <div className="grid grid-cols-3 gap-1 flex-1">
+                      {(['2.4m', '2.8m', '3.1m'] as const).map((sp) => (
+                        <button
+                          key={sp}
+                          type="button"
+                          onClick={() => setStimpSpeed(sp)}
+                          className={`py-1 rounded-md text-[10px] font-black border cursor-pointer ${
+                            stimpSpeed === sp
+                              ? 'bg-emerald-500 text-slate-950 border-emerald-300'
+                              : 'bg-slate-800 text-slate-300 border-slate-700'
+                          }`}
+                        >
+                          {sp}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <span className="text-[10px] font-black text-teal-200 shrink-0">핀</span>
+                    <div className="grid grid-cols-3 gap-1 flex-1">
+                      {([
+                        { id: 'FRONT', label: '앞핀' },
+                        { id: 'MIDDLE', label: '중핀' },
+                        { id: 'BACK', label: '뒤핀' },
+                      ] as const).map((pp) => (
+                        <button
+                          key={pp.id}
+                          type="button"
+                          onClick={() => setPinPosition(pp.id)}
+                          className={`py-1 rounded-md text-[10px] font-black border cursor-pointer ${
+                            pinPosition === pp.id
+                              ? 'bg-rose-500 text-white border-rose-300'
+                              : 'bg-slate-800 text-slate-300 border-slate-700'
+                          }`}
+                        >
+                          {pp.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>

@@ -59,6 +59,7 @@ import { PaperScorecardModal } from '@/components/PaperScorecardModal';
 import { ClubQuickScoringModal } from '@/components/ClubQuickScoringModal';
 import { RestaurantStorage } from '@/lib/restaurantStorage';
 import { ParShotAnalyticsWidget } from '@/components/ParShotAnalyticsWidget';
+import { computeGolfHandicapAndBadges } from '@/lib/golfAnalytics';
 import { useBackHandler } from '@/lib/backNavigation';
 
 function ChronicleContent() {
@@ -940,6 +941,7 @@ function ChronicleContent() {
 
             {(() => {
               const baseRounds = timelineFilter === 'OFFICIAL' ? completedRounds : allCompletedRounds;
+              const golfSummary = computeGolfHandicapAndBadges(allCompletedRounds);
               const displayRounds =
                 sportFilter === 'PARK'
                   ? baseRounds.filter((r) => r.sportType !== 'GOLF')
@@ -947,9 +949,62 @@ function ChronicleContent() {
                   ? baseRounds.filter((r) => r.sportType === 'GOLF')
                   : baseRounds;
 
+              const golfBadgeBlock = (sportFilter === 'GOLF' || golfSummary.totalGolfRounds > 0) && (
+                <div className="bg-gradient-to-br from-slate-900 via-teal-950 to-slate-900 text-white rounded-2xl p-3.5 border border-teal-500/40 shadow-sm space-y-2.5" data-testid="golf-handicap-badges-card">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-teal-200 flex items-center gap-1.5">
+                      <span>🏌️</span>
+                      <span>일반골프 핸디캡 · 라베 · 마일스톤 배지</span>
+                    </span>
+                    <span className="text-[11px] font-bold text-amber-300">
+                      {golfSummary.totalGolfRounds}라운드
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="bg-slate-950/70 rounded-xl p-2 border border-slate-700/80">
+                      <div className="text-[10px] text-slate-400 font-bold">공인 핸디캡</div>
+                      <div className="text-sm font-black text-teal-300" data-testid="golf-handicap-index">
+                        {golfSummary.handicapIndex !== null ? golfSummary.handicapIndex : '-'}
+                      </div>
+                    </div>
+                    <div className="bg-slate-950/70 rounded-xl p-2 border border-slate-700/80">
+                      <div className="text-[10px] text-slate-400 font-bold">라베 (베스트)</div>
+                      <div className="text-sm font-black text-amber-300" data-testid="golf-best-gross">
+                        {golfSummary.bestGross !== null ? `${golfSummary.bestGross}타` : '-'}
+                      </div>
+                    </div>
+                    <div className="bg-slate-950/70 rounded-xl p-2 border border-slate-700/80">
+                      <div className="text-[10px] text-slate-400 font-bold">평균 타수</div>
+                      <div className="text-sm font-black text-white">
+                        {golfSummary.avgGross !== null ? `${golfSummary.avgGross}타` : '-'}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {golfSummary.badges.map((b) => (
+                      <span
+                        key={b.id}
+                        data-testid={`golf-badge-${b.id}`}
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-black border ${
+                          b.unlocked
+                            ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-xs'
+                            : 'bg-slate-800/80 text-slate-400 border-slate-700 opacity-60'
+                        }`}
+                        title={b.desc}
+                      >
+                        <span>{b.icon}</span>
+                        <span>{b.title}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              );
+
               if (displayRounds.length === 0) {
                 return (
-                  <div className="text-center py-6 bg-stone-50 rounded-2xl border border-dashed border-stone-300 space-y-1.5">
+                  <div className="space-y-3">
+                    {golfBadgeBlock}
+                    <div className="text-center py-6 bg-stone-50 rounded-2xl border border-dashed border-stone-300 space-y-1.5">
                     <span className="text-3xl">⛳</span>
                     <p className="font-black text-xs text-stone-700">
                       {timelineFilter === 'OFFICIAL'
@@ -962,11 +1017,13 @@ function ChronicleContent() {
                         : '실제 구장에서 GPS 인증과 함께 스코어카드를 완주하면 공인 타임라인에 등록됩니다.'}
                     </p>
                   </div>
+                  </div>
                 );
               }
 
               return (
                 <div className="space-y-2.5">
+                  {golfBadgeBlock}
                   {displayRounds.slice(0, 15).map((r) => {
                     const myPl =
                       (r.players || []).find((p) => p.isSelf || p.name === userName || p.isLeader) ||

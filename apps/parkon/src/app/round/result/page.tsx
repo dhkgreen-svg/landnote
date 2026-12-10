@@ -30,6 +30,7 @@ import { DiamondTierBadge } from '@/components/DiamondTierBadge';
 import { calculateTier, getUserCompleted9Holes } from '@/lib/courseBlockTier';
 import { RestaurantSubmitModal } from '@/components/RestaurantSubmitModal';
 import { isRegularGolfSession, computeGolfSkins } from '@/lib/sportMode';
+import { computeGolfRoundStats, computeGolfBettingAndCostSettlement } from '@/lib/golfAnalytics';
 
 const JA_PRESCRIPTIONS = [
   {
@@ -92,6 +93,12 @@ function ResultContent() {
   const [showSideGamePanel, setShowSideGamePanel] = useState<boolean>(true);
   const [nearestWinnerName, setNearestWinnerName] = useState<string>('');
   const [longestWinnerName, setLongestWinnerName] = useState<string>('');
+  const [perStrokeAmount, setPerStrokeAmount] = useState<number>(1000);
+  const [enableDoubleBoard, setEnableDoubleBoard] = useState<boolean>(true);
+  const [greenFeePerPerson, setGreenFeePerPerson] = useState<number>(0);
+  const [cartFeeTotal, setCartFeeTotal] = useState<number>(0);
+  const [caddyFeeTotal, setCaddyFeeTotal] = useState<number>(0);
+  const [settlementCopied, setSettlementCopied] = useState<boolean>(false);
 
   // 📱 동반자 휴대폰 번호로 성적표 클라우드 대리 귀속 모달 상태
   const [companionTarget, setCompanionTarget] = useState<{ id: string; name: string } | null>(null);
@@ -1038,7 +1045,173 @@ function ResultContent() {
         ))}
       </div>
 
-      {/* 2.5 [일반골프 전용] 동반자 재미 게임 정산기 (스킨스 · 니어/롱기) */}
+      {/* 2.5 [일반골프 전용] 골프 5대 정밀 통계 + 동반자 재미 게임 & 비용 N빵 정산기 */}
+      {session && isRegularGolfSession(session, course) && (() => {
+        const golfStats = computeGolfRoundStats(session, course);
+        const betting = computeGolfBettingAndCostSettlement(
+          session,
+          { perStrokeAmount, enableDoubleBoard, greenFeePerPerson, cartFeeTotal, caddyFeeTotal },
+          course
+        );
+        return (
+          <div className="space-y-3">
+            {/* 5대 정밀 통계 카드 */}
+            <div className="bg-gradient-to-br from-slate-900 via-teal-950 to-slate-900 text-white rounded-2xl p-4 border border-teal-500/40 shadow-md space-y-3" data-testid="golf-5stats-card">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="text-base">📊</span>
+                  <h3 className="text-sm font-black text-teal-200">일반골프 5대 정밀 통계 리포트</h3>
+                </div>
+                <span className="text-[11px] font-bold text-teal-300 bg-teal-500/20 px-2 py-0.5 rounded-full">
+                  {golfStats.holesPlayed}홀 기준
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="bg-slate-950/70 rounded-xl p-2.5 border border-slate-700/80">
+                  <div className="text-[10px] font-bold text-slate-400">페어웨이 안착 (FIR)</div>
+                  <div className="text-base font-black text-emerald-300 mt-0.5" data-testid="golf-stat-fir">
+                    {golfStats.firPercent !== null ? `${golfStats.firPercent}%` : '-'}
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    {golfStats.firTotal > 0 ? `${golfStats.firHits}/${golfStats.firTotal}홀` : '티샷 미기록'}
+                  </div>
+                </div>
+                <div className="bg-slate-950/70 rounded-xl p-2.5 border border-slate-700/80">
+                  <div className="text-[10px] font-bold text-slate-400">그린 적중 (GIR)</div>
+                  <div className="text-base font-black text-sky-300 mt-0.5" data-testid="golf-stat-gir">
+                    {golfStats.girPercent !== null ? `${golfStats.girPercent}%` : '-'}
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    {golfStats.girTotal > 0 ? `${golfStats.girHits}/${golfStats.girTotal}홀` : '퍼트 미기록'}
+                  </div>
+                </div>
+                <div className="bg-slate-950/70 rounded-xl p-2.5 border border-slate-700/80">
+                  <div className="text-[10px] font-bold text-slate-400">평균 퍼트 (3퍼트)</div>
+                  <div className="text-base font-black text-amber-300 mt-0.5" data-testid="golf-stat-putts">
+                    {golfStats.avgPutts !== null ? `${golfStats.avgPutts}` : '-'}
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    총 {golfStats.totalPutts}퍼트 · 3P {golfStats.threePuttCount}회
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                <div className="bg-slate-800/70 rounded-xl py-1.5 px-2 border border-slate-700">
+                  <span className="text-slate-400 font-bold">Par3 평균 </span>
+                  <span className="font-black text-white">{golfStats.par3Avg ?? '-'}</span>
+                </div>
+                <div className="bg-slate-800/70 rounded-xl py-1.5 px-2 border border-slate-700">
+                  <span className="text-slate-400 font-bold">Par4 평균 </span>
+                  <span className="font-black text-white">{golfStats.par4Avg ?? '-'}</span>
+                </div>
+                <div className="bg-slate-800/70 rounded-xl py-1.5 px-2 border border-slate-700">
+                  <span className="text-slate-400 font-bold">Par5 평균 </span>
+                  <span className="font-black text-white">{golfStats.par5Avg ?? '-'}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* 타당 · 배판 · 1/N 비용 정산기 */}
+            <div className="bg-slate-900 text-white rounded-2xl p-4 border border-amber-500/40 shadow-md space-y-3" data-testid="golf-betting-cost-settlement">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-base">💳</span>
+                  <h3 className="text-sm font-black text-amber-300">타당 · 배판 · 1/N 비용 정산기</h3>
+                </div>
+                <button
+                  type="button"
+                  data-testid="btn-toggle-double-board"
+                  onClick={() => setEnableDoubleBoard((v) => !v)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer ${
+                    enableDoubleBoard
+                      ? 'bg-amber-400 text-slate-950 border-amber-300'
+                      : 'bg-slate-800 text-slate-300 border-slate-700'
+                  }`}
+                >
+                  {enableDoubleBoard ? `배판 ON (${betting.doubleHolesCount}홀)` : '배판 OFF'}
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                <label className="bg-slate-800/80 rounded-xl p-2 border border-slate-700 block">
+                  <span className="text-slate-400 font-bold block mb-1">1타당(원)</span>
+                  <input
+                    type="number"
+                    value={perStrokeAmount}
+                    onChange={(e) => setPerStrokeAmount(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full bg-slate-950 text-white font-black rounded-lg px-2 py-1 border border-slate-600 text-xs"
+                  />
+                </label>
+                <label className="bg-slate-800/80 rounded-xl p-2 border border-slate-700 block">
+                  <span className="text-slate-400 font-bold block mb-1">1인 그린피</span>
+                  <input
+                    type="number"
+                    value={greenFeePerPerson}
+                    onChange={(e) => setGreenFeePerPerson(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full bg-slate-950 text-white font-black rounded-lg px-2 py-1 border border-slate-600 text-xs"
+                  />
+                </label>
+                <label className="bg-slate-800/80 rounded-xl p-2 border border-slate-700 block">
+                  <span className="text-slate-400 font-bold block mb-1">팀 카트비</span>
+                  <input
+                    type="number"
+                    value={cartFeeTotal}
+                    onChange={(e) => setCartFeeTotal(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full bg-slate-950 text-white font-black rounded-lg px-2 py-1 border border-slate-600 text-xs"
+                  />
+                </label>
+                <label className="bg-slate-800/80 rounded-xl p-2 border border-slate-700 block">
+                  <span className="text-slate-400 font-bold block mb-1">팀 캐디피</span>
+                  <input
+                    type="number"
+                    value={caddyFeeTotal}
+                    onChange={(e) => setCaddyFeeTotal(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full bg-slate-950 text-white font-black rounded-lg px-2 py-1 border border-slate-600 text-xs"
+                  />
+                </label>
+              </div>
+              <div className="space-y-1.5">
+                {betting.balances.map((b) => (
+                  <div key={b.playerId} className="bg-slate-950/80 rounded-xl px-3 py-2 border border-slate-800 flex items-center justify-between text-xs">
+                    <span className="font-black text-white">{b.playerName}</span>
+                    <div className="flex items-center gap-3">
+                      <span className={`font-black ${b.strokeNetAmount >= 0 ? 'text-emerald-300' : 'text-rose-400'}`}>
+                        타당 {b.strokeNetAmount >= 0 ? `+${b.strokeNetAmount.toLocaleString()}` : b.strokeNetAmount.toLocaleString()}원
+                      </span>
+                      {betting.perPersonSharedCost > 0 && (
+                        <span className="text-slate-400 font-bold">
+                          1/N {b.costShare.toLocaleString()}원
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <button
+                type="button"
+                data-testid="btn-copy-golf-settlement"
+                onClick={async () => {
+                  const lines = [
+                    `⛳ [${session.courseName}] 정산 내역`,
+                    `• 기준: 1타당 ${perStrokeAmount.toLocaleString()}원 / ${enableDoubleBoard ? '배판 ON' : '배판 OFF'}`,
+                    ...(betting.perPersonSharedCost > 0 ? [`• 1인 공동비용(그린피·카트·캐디 1/N): ${betting.perPersonSharedCost.toLocaleString()}원`] : []),
+                    ...betting.balances.map((b) => `• ${b.playerName}: 타당 ${b.strokeNetAmount >= 0 ? `+${b.strokeNetAmount.toLocaleString()}` : b.strokeNetAmount.toLocaleString()}원`),
+                  ];
+                  if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                    await navigator.clipboard.writeText(lines.join('\n')).catch(() => {});
+                    setSettlementCopied(true);
+                    setTimeout(() => setSettlementCopied(false), 2500);
+                  }
+                }}
+                className="w-full py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs cursor-pointer transition"
+              >
+                {settlementCopied ? '✓ 카카오톡 정산 내역 복사 완료!' : '📋 카카오톡 정산 내역 복사하기'}
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* 2.6 [일반골프 전용] 동반자 재미 게임 정산기 (스킨스 · 니어/롱기) */}
       {session && isRegularGolfSession(session, course) && (
         <div className="bg-slate-900 text-white rounded-2xl p-4 border border-teal-500/40 shadow-md space-y-3" data-testid="golf-side-game-settlement">
           <div className="flex items-center justify-between">

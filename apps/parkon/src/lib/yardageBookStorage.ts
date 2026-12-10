@@ -35,6 +35,8 @@ export interface YardageHoleNote {
   holeShape?: YardageHoleShape;
   recommendedClub?: '1W' | '3W' | 'U' | 'IRON'; // [일반골프] 티샷 추천 클럽
   golfCourseShape?: 'STRAIGHT' | 'DOGLEG_LEFT' | 'DOGLEG_RIGHT' | 'HAZARD_BUNKER'; // [일반골프] 코스 형태
+  stimpSpeed?: string; // [일반골프] 그린 스피드 (예: '2.6m', '2.8m', '3.0m')
+  pinPosition?: 'FRONT' | 'MIDDLE' | 'BACK'; // [일반골프] 핀 위치 (앞핀/중핀/뒤핀)
   sportType?: 'PARK' | 'GOLF';
   greenAngle?: number;
   strokes: YardageStroke[];

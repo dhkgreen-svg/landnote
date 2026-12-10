@@ -13,6 +13,8 @@ import { RoundSettingsModal } from './RoundSettingsModal';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { calculateTier, getUserCompleted9Holes } from '@/lib/courseBlockTier';
 import { GeoCountryService, ServiceCountry, ServiceLanguage } from '@/lib/geoCountryService';
+import { useSportMode } from '@/lib/sportMode';
+import { GolfRulesModal } from './GolfRulesModal';
 
 interface NavGuardInfo {
   url: string;
@@ -31,6 +33,8 @@ export function Header() {
   const { language, setLanguage, t, isJapanese, isEnglish } = useTranslation();
 
   const [mounted, setMounted] = useState(false);
+  const [sportMode] = useSportMode();
+  const [showGolfRulesModal, setShowGolfRulesModal] = useState(false);
   const [showKakaoModal, setShowKakaoModal] = useState(false);
   const [showRoundSettingsModal, setShowRoundSettingsModal] = useState(false);
   const [modalMode, setModalMode] = useState<'login' | 'profile'>('login');
@@ -292,15 +296,27 @@ export function Header() {
               <Newspaper className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-purple-700 stroke-[2.5]" />
             </Link>
 
-            {/* 1. 파크골프 가이드 & 공식 룰 버튼 */}
-            <Link
-              href="/guide"
-              onClick={(e) => handleNavClick(e, '/guide', 'RULES')}
-              aria-label={isJapanese ? 'パークゴルフガイド・公式ルール' : '파크골프 가이드 및 공식 룰'}
-              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-amber-100 text-emerald-800 hover:text-amber-950 border border-amber-300 shadow-md flex items-center justify-center transition active:scale-95 shrink-0"
-            >
-              <HelpCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
-            </Link>
+            {/* 1. 파크골프 가이드 & 공식 룰 버튼 (일반골프 모드 시 R&A·KGA 필드 룰 모달 즉시 호출) */}
+            {sportMode === 'GOLF' ? (
+              <button
+                type="button"
+                data-testid="header-golf-rules-btn"
+                onClick={() => setShowGolfRulesModal(true)}
+                aria-label="일반골프 R&A·KGA 공식 룰"
+                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-slate-900 hover:bg-slate-800 text-teal-300 border border-teal-400 shadow-md flex items-center justify-center transition active:scale-95 shrink-0 cursor-pointer"
+              >
+                <HelpCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
+              </button>
+            ) : (
+              <Link
+                href="/guide"
+                onClick={(e) => handleNavClick(e, '/guide', 'RULES')}
+                aria-label={isJapanese ? 'パークゴルフガイド・公式ルール' : '파크골프 가이드 및 공식 룰'}
+                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-amber-100 text-emerald-800 hover:text-amber-950 border border-amber-300 shadow-md flex items-center justify-center transition active:scale-95 shrink-0"
+              >
+                <HelpCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
+              </Link>
+            )}
 
             {/* 2. 전국 구장 (장소 찾기) 버튼 */}
             <Link
@@ -401,6 +417,11 @@ export function Header() {
       <RoundSettingsModal
         isOpen={showRoundSettingsModal}
         onClose={() => setShowRoundSettingsModal(false)}
+      />
+
+      <GolfRulesModal
+        isOpen={showGolfRulesModal}
+        onClose={() => setShowGolfRulesModal(false)}
       />
     </>
   );

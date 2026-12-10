@@ -4479,7 +4479,11 @@ export default function HomePage() {
                   ...favoriteHomeCourseIds.map((id) => ParkOnStorage.normalizeCourseId(id)),
                 ]);
 
-                const searchResults = courses.filter((c) => {
+                const modeCourses =
+                  sportMode === 'GOLF'
+                    ? courses.filter((c) => c.sportType === 'GOLF')
+                    : courses.filter((c) => c.sportType !== 'GOLF');
+                const searchResults = modeCourses.filter((c) => {
                   const q = homeModalSearch.trim().toLowerCase();
                   const noSpaceQ = q.replace(/\s+/g, '');
                   const name = c.name.toLowerCase();

@@ -11,6 +11,9 @@ import type {
   RoundSession,
   SportMode,
 } from '@/types/parkon';
+import { REGULAR_GOLF_COURSES, generateStandardGolf18Holes } from '@/lib/regularGolfCourses';
+
+export { generateStandardGolf18Holes, REGULAR_GOLF_COURSES };
 
 const SPORT_MODE_KEY = 'parkon_sport_mode_v1';
 const SPORT_MODE_EVENT = 'parkon_sport_mode_changed';
@@ -130,43 +133,7 @@ export const GOLF_SHAPE_OPTIONS: { id: GolfHoleShape; label: string }[] = [
   { id: 'HAZARD_BUNKER', label: '해저드/벙커 주의' },
 ];
 
-export function generateStandardGolf18Holes(): HoleMetadata[] {
-  // OUT (1~9H) = 36, IN (10~18H) = 36, Total = 72
-  const pars = [4, 4, 3, 5, 4, 3, 4, 4, 5, 4, 3, 4, 5, 4, 4, 3, 4, 5];
-  const dists = [355, 380, 155, 495, 370, 165, 390, 360, 510, 365, 160, 385, 505, 375, 395, 170, 370, 515];
-  return pars.map((par, idx) => ({
-    hole: idx + 1,
-    par,
-    distanceMeter: dists[idx] || 360,
-    isVerified: true,
-    tip: idx < 9 ? `OUT ${idx + 1}번 홀 · 페어웨이 중앙 공략` : `IN ${idx + 1}번 홀 · 그린 경사 확인`,
-  }));
-}
-
-export const DEFAULT_GOLF_COURSES: Course[] = [
-  {
-    id: 'golf-course-parky-cc',
-    name: '파키 컨트리클럽 (18홀)',
-    region: '전국 필드 구장',
-    sportType: 'GOLF',
-    totalCourses: 2,
-    totalHoles: 18,
-    isVerified: true,
-    description: 'OUT(1~9홀) / IN(10~18홀) 총 18홀 · Par 72 표준 정규 필드 코스',
-    holesMetadata: generateStandardGolf18Holes(),
-  },
-  {
-    id: 'golf-course-screen-golfzon',
-    name: '스크린골프 (골프존·카카오VX)',
-    region: '전국 스크린 매장',
-    sportType: 'GOLF',
-    totalCourses: 2,
-    totalHoles: 18,
-    isVerified: true,
-    description: '실내 스크린골프 18홀 · Par 72 표준 스코어 기록용',
-    holesMetadata: generateStandardGolf18Holes(),
-  },
-];
+export const DEFAULT_GOLF_COURSES: Course[] = REGULAR_GOLF_COURSES;
 
 export function getGolfHoleLabel(holeNumber: number): string {
   if (holeNumber <= 9) return `OUT ${holeNumber}홀`;
