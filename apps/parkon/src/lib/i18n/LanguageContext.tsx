@@ -36,13 +36,14 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     try {
-      // 1. URL search param check (?lang=ja or ?lang=en or ?lang=ko)
+      // 1. URL search param check (?lang=ja or ?lang=ko; en clamps to ko)
       const urlParams = new URLSearchParams(window.location.search);
       const queryLang = urlParams.get('lang');
-      if (queryLang === 'ja' || queryLang === 'en' || queryLang === 'ko') {
-        setLanguageState(queryLang);
-        localStorage.setItem('parky_lang', queryLang);
-        localStorage.setItem('parkon_language', queryLang);
+      if (queryLang === 'ja' || queryLang === 'ko' || queryLang === 'en') {
+        const safeQuery: Language = queryLang === 'ja' ? 'ja' : 'ko';
+        setLanguageState(safeQuery);
+        localStorage.setItem('parky_lang', safeQuery);
+        localStorage.setItem('parkon_language', safeQuery);
         setMounted(true);
         return;
       }
@@ -50,7 +51,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
       // 2. Local storage check (parky_lang prioritized, parkon_language fallback)
       const savedLang = (localStorage.getItem('parky_lang') || localStorage.getItem('parkon_language')) as Language;
       if (savedLang && (savedLang === 'ko' || savedLang === 'ja' || savedLang === 'en')) {
-        setLanguageState(savedLang);
+        setLanguageState(savedLang === 'ja' ? 'ja' : 'ko');
         setMounted(true);
         return;
       }

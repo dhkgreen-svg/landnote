@@ -131,7 +131,7 @@ export function RoundSettingsModal({
               <Globe className="w-3.5 h-3.5" />
               <span>{isJapanese ? '1. 言語および地域選択' : isEnglish ? '1. Language & Country' : '1. 언어 및 국가 선택'}</span>
               <span className="text-[10px] text-stone-400 font-normal">
-                {isJapanese ? '(3ヶ国)' : isEnglish ? '(3 Regions)' : '(3개 국어)'}
+                {isJapanese ? '(日・韓)' : '(한·일)'}
               </span>
             </label>
             <span className="text-[10px] bg-stone-800 text-stone-300 px-2 py-0.5 rounded-md font-bold">
@@ -139,7 +139,7 @@ export function RoundSettingsModal({
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             {/* 한국어 */}
             <button
               type="button"
@@ -168,21 +168,6 @@ export function RoundSettingsModal({
               <span className="text-xl leading-none">🇯🇵</span>
               <span className="text-xs font-black">日本語</span>
               <span className="text-[10px] text-stone-400 font-medium">日本</span>
-            </button>
-
-            {/* English */}
-            <button
-              type="button"
-              onClick={() => handleSelectLanguage('en')}
-              className={`p-2.5 rounded-2xl border text-center transition flex flex-col items-center justify-center gap-1 cursor-pointer min-h-[58px] ${
-                language === 'en'
-                  ? 'bg-amber-400/20 border-amber-400 text-yellow-300 shadow-md font-black ring-1 ring-amber-400/50'
-                  : 'bg-stone-800/70 border-stone-700/60 text-stone-300 hover:bg-stone-800 hover:text-white'
-              }`}
-            >
-              <span className="text-xl leading-none">🇺🇸</span>
-              <span className="text-xs font-black">English</span>
-              <span className="text-[10px] text-stone-400 font-medium">Global</span>
             </button>
           </div>
           <p className="text-[10.5px] text-stone-400 leading-snug px-0.5">
