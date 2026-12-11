@@ -169,6 +169,27 @@ const PREFIX_CLUB_END = 'aclz';
 
 let cachedSupabase: SupabaseClient | null = null;
 
+export function recordCloudError(err: any): void {
+  const msg = String(err?.message || err || '').trim();
+  if (!msg) return;
+  const g = globalThis as any;
+  g.__parkonCloudError = { message: msg, at: Date.now() };
+}
+
+export function clearCloudError(): void {
+  const g = globalThis as any;
+  g.__parkonCloudError = null;
+}
+
+export function getCloudStorageStatus(): { cloudError: string | null; errorAt: number | null } {
+  const g = globalThis as any;
+  const info = g.__parkonCloudError;
+  if (info && typeof info.message === 'string' && Date.now() - Number(info.at || 0) < 10 * 60 * 1000) {
+    return { cloudError: info.message, errorAt: Number(info.at || 0) };
+  }
+  return { cloudError: null, errorAt: null };
+}
+
 export function getSharedSupabase(): SupabaseClient | null {
   if (!CAN_READ_CLOUD && !CAN_WRITE_CLOUD) return null;
   if (cachedSupabase) return cachedSupabase;
@@ -615,8 +636,14 @@ export async function fetchCloudVisitorLogs(limit = 3000): Promise<CloudVisitorL
     for (const l of legacyLogs) {
       mergedMap.set(l.id, l);
     }
+    let hadError = false;
+    let hasSuccess = false;
     for (const res of apvResults) {
-      if (Array.isArray(res.data)) {
+      if (res.error) {
+        hadError = true;
+        recordCloudError(res.error);
+      } else if (Array.isArray(res.data)) {
+        hasSuccess = true;
         for (const row of res.data) {
           const unpacked = unpackLogRow(row);
           if (unpacked) {
@@ -624,6 +651,9 @@ export async function fetchCloudVisitorLogs(limit = 3000): Promise<CloudVisitorL
           }
         }
       }
+    }
+    if (hasSuccess && !hadError) {
+      clearCloudError();
     }
 
     return Array.from(mergedMap.values()).sort((a, b) => a.timestamp - b.timestamp);
@@ -1006,7 +1036,10 @@ export async function fetchAllCloudMemberSyncRecords(limit = 400): Promise<any[]
           if (key) map.set(key, mergeMemberRecords(map.get(key), rec));
         }
 
-        if (!amsRes.error && Array.isArray(amsRes.data)) {
+        if (amsRes.error) {
+          recordCloudError(amsRes.error);
+        } else if (Array.isArray(amsRes.data)) {
+          clearCloudError();
           for (const row of amsRes.data) {
             if (row.referrer && String(row.referrer).startsWith('{')) {
               try {

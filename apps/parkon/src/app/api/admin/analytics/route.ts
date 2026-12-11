@@ -14,6 +14,7 @@ import {
   fetchAllCloudClubs,
   fetchAllCloudRooms,
   fetchAllCloudMemberSyncRecords,
+  getCloudStorageStatus,
   isAutomatedBotRequest,
   isSimulatedOrDummyMemberRecord,
   isSimulatedTestUserName,
@@ -395,7 +396,9 @@ function parseTrafficSource(referrer: string = '', path: string = ''): string {
 
 interface ActiveSession extends CloudActiveSession {}
 
-const TTL_SESSION_MS = 90 * 1000;
+const TTL_SESSION_MS = 180 * 1000;
+const HEAVY_CLOUD_CACHE_TTL_MS = 10 * 60 * 1000;
+const HEARTBEAT_CACHE_TTL_MS = 60 * 1000;
 
 const getActiveSessionsMap = (): Map<string, ActiveSession> => {
   const g = globalThis as any;
@@ -857,15 +860,43 @@ export async function GET(req: NextRequest) {
     const nowTime = Date.now();
     const kstInfo = formatKST(nowTime);
     const store = getAnalyticsStore();
+    const forceRefresh = req.nextUrl.searchParams.get('force') === '1';
 
-    // 1. 클라우드 실시간 통합 조회 (PK B-Tree 인덱스 기반 초고속 병렬 조회)
+    // 1. 클라우드 실시간 통합 조회 (Egress 95% 절감: 무거운 전체 스캔은 10분 서버 캐시, 하트비트는 60초 캐시; force=1 시 즉시 재조회)
+    const gCache = globalThis as any;
+    const heavyCache = gCache.__parkonAnalyticsHeavyCache as
+      | { fetchedAt: number; cloudLogs: any[]; cloudRooms: any[]; cloudMemberSyncs: any[]; cloudSharedClubs: any[] }
+      | undefined;
+    const hbCache = gCache.__parkonAnalyticsHbCache as { fetchedAt: number; cloudHeartbeats: any[] } | undefined;
+
+    const useHeavyCache = !forceRefresh && heavyCache && nowTime - heavyCache.fetchedAt < HEAVY_CLOUD_CACHE_TTL_MS;
+    const useHbCache = !forceRefresh && hbCache && nowTime - hbCache.fetchedAt < HEARTBEAT_CACHE_TTL_MS;
+
     const [cloudLogs, cloudHeartbeats, cloudRooms, cloudMemberSyncs, cloudSharedClubs] = await Promise.all([
-      fetchCloudVisitorLogs(3000),
-      fetchCloudHeartbeats(nowTime, TTL_SESSION_MS),
-      fetchAllCloudRooms(400),
-      fetchAllCloudMemberSyncRecords(400),
-      fetchAllCloudClubs(200),
+      useHeavyCache ? Promise.resolve(heavyCache.cloudLogs) : fetchCloudVisitorLogs(3000),
+      useHbCache ? Promise.resolve(hbCache.cloudHeartbeats) : fetchCloudHeartbeats(nowTime, TTL_SESSION_MS),
+      useHeavyCache ? Promise.resolve(heavyCache.cloudRooms) : fetchAllCloudRooms(400),
+      useHeavyCache ? Promise.resolve(heavyCache.cloudMemberSyncs) : fetchAllCloudMemberSyncRecords(400),
+      useHeavyCache ? Promise.resolve(heavyCache.cloudSharedClubs) : fetchAllCloudClubs(200),
     ]);
+
+    const cloudStatus = getCloudStorageStatus();
+    if (!useHeavyCache && !cloudStatus.cloudError) {
+      gCache.__parkonAnalyticsHeavyCache = {
+        fetchedAt: nowTime,
+        cloudLogs,
+        cloudRooms,
+        cloudMemberSyncs,
+        cloudSharedClubs,
+      };
+    }
+    if (!useHbCache && !cloudStatus.cloudError) {
+      gCache.__parkonAnalyticsHbCache = { fetchedAt: nowTime, cloudHeartbeats };
+    }
+    const cacheAgeSec =
+      gCache.__parkonAnalyticsHeavyCache?.fetchedAt
+        ? Math.max(0, Math.round((nowTime - gCache.__parkonAnalyticsHeavyCache.fetchedAt) / 1000))
+        : 0;
 
     const logMap = new Map<string, VisitorLog>();
     store.logs.forEach((l) => {
@@ -2210,6 +2241,8 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       metrics: {
+        cloudError: cloudStatus.cloudError,
+        cacheAgeSec,
         liveUsers,
         todayDAU,
         weeklyWAU,

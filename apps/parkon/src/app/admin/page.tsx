@@ -184,6 +184,8 @@ export interface UserRoundAnalyticsSummary {
 }
 
 interface Metrics {
+  cloudError?: string | null;
+  cacheAgeSec?: number;
   liveUsers: number;
   todayDAU: number;
   weeklyWAU: number;
@@ -243,7 +245,7 @@ export default function AdminDashboardPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [lastRefreshed, setLastRefreshed] = useState<string>('');
-  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [autoRefresh, setAutoRefresh] = useState(false);
 
   // 전국 시·도별 전체 모달 상태
   const [showAllProvincesModal, setShowAllProvincesModal] = useState(false);
@@ -327,13 +329,16 @@ export default function AdminDashboardPage() {
     }
   }, []);
 
-  const fetchMetrics = useCallback(async (authPin: string, isSilent = false) => {
+  const fetchMetrics = useCallback(async (authPin: string, isSilent = false, forceRefresh = false) => {
     if (!isSilent) setIsLoading(true);
     setErrorMsg('');
     try {
-      const res = await fetch(`/api/admin/analytics?pin=${authPin}&_t=${Date.now()}`, {
-        headers: { 'Cache-Control': 'no-cache' },
-      });
+      const res = await fetch(
+        `/api/admin/analytics?pin=${authPin}${forceRefresh ? '&force=1' : ''}&_t=${Date.now()}`,
+        {
+          headers: { 'Cache-Control': 'no-cache' },
+        }
+      );
       if (!res.ok) {
         if (res.status === 401) {
           throw new Error('마스터 보안암호(PIN)가 일치하지 않습니다.');
@@ -369,23 +374,16 @@ export default function AdminDashboardPage() {
     setShowAllProvincesModal(true);
   };
 
-  // 실시간 자동 갱신 (12초 주기 백그라운드 무깜빡임 조회 + 탭 복귀 시 즉시 갱신)
+  // 저부하 자동 갱신 (기본 OFF / 켠 경우 5분 주기 백그라운드 조회, 탭 복귀 자동 재조회 제거)
   useEffect(() => {
     if (!isAuthenticated || !autoRefresh) return;
     const activePin = pin || '768517';
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       fetchMetrics(activePin, true);
-    }, 12000);
-    const onVisible = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        fetchMetrics(activePin, true);
-      }
-    };
-    document.addEventListener('visibilitychange', onVisible);
+    }, 300000);
     return () => {
       clearInterval(interval);
-      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [isAuthenticated, autoRefresh, pin, fetchMetrics]);
 
@@ -534,7 +532,7 @@ export default function AdminDashboardPage() {
           {/* Action Buttons right aligned on the same row */}
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             <button
-              onClick={() => fetchMetrics(pin)}
+              onClick={() => fetchMetrics(pin, false, true)}
               disabled={isLoading}
               className="py-1 px-2 sm:px-2.5 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 transition-colors backdrop-blur-sm whitespace-nowrap"
             >
@@ -550,7 +548,7 @@ export default function AdminDashboardPage() {
               }`}
             >
               <Radio className={`w-3 h-3 ${autoRefresh ? 'animate-pulse' : ''}`} />
-              <span>실시간(12초) {autoRefresh ? 'ON' : 'OFF'}</span>
+              <span>자동갱신(5분) {autoRefresh ? 'ON' : 'OFF'}</span>
             </button>
             <button
               onClick={handleLogout}
@@ -564,7 +562,13 @@ export default function AdminDashboardPage() {
 
         {lastRefreshed && (
           <div className="mt-2.5 pt-2 border-t border-emerald-600/40 flex items-center justify-between text-[11px] sm:text-xs text-emerald-200/80">
-            <span>갱신: {lastRefreshed} (12초 자동)</span>
+            <span>
+              갱신: {lastRefreshed} ({autoRefresh ? '5분 자동' : '수동'}
+              {typeof metrics?.cacheAgeSec === 'number' && metrics.cacheAgeSec > 0
+                ? ` · 서버캐시 ${Math.floor(metrics.cacheAgeSec / 60)}분전`
+                : ''}
+              )
+            </span>
             <span className="flex items-center gap-1 text-amber-200 font-semibold">
               <Sparkles className="w-3 h-3 text-amber-300" />
               마스터 : 김대희 (총괄)
@@ -572,6 +576,20 @@ export default function AdminDashboardPage() {
           </div>
         )}
       </div>
+
+      {metrics?.cloudError && (
+        <div className="mx-3 sm:mx-6 mt-3 p-3.5 rounded-2xl bg-red-50 border border-red-200 text-red-800 text-xs sm:text-sm flex items-start gap-2.5 shadow-sm">
+          <span className="text-base leading-none">⚠️</span>
+          <div className="min-w-0">
+            <p className="font-bold text-red-900">
+              클라우드 DB(Supabase) 연결이 일시 제한되어 현재 서버 로컬·기준 데이터만 표시되고 있습니다.
+            </p>
+            <p className="mt-1 text-[11px] sm:text-xs text-red-700 break-all">
+              원인: {metrics.cloudError}
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* 4대 핵심 집계 카드: 아이콘 제거 및 완전 중앙 정렬 미니멀 구조 */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">

@@ -246,15 +246,22 @@ export function VisitorTracker() {
       void sendPing('pageview');
     }, 150);
 
-    // 20초 주기 실시간 하트비트 (서버 TTL 90초, 서버리스 인스턴스 간 클라우드 공유)
+    let lastHeartbeatAt = Date.now();
+
+    // 60초 주기 실시간 하트비트 (서버 TTL 180초, DB 부하·트래픽 66% 절감)
     const heartbeatInterval = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      lastHeartbeatAt = Date.now();
       void sendPing('heartbeat');
-    }, 20000);
+    }, 60000);
 
     const handleVisibility = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        void sendPing('heartbeat');
+        const now = Date.now();
+        if (now - lastHeartbeatAt >= 45000) {
+          lastHeartbeatAt = now;
+          void sendPing('heartbeat');
+        }
       }
     };
 
