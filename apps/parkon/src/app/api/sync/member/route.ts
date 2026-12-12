@@ -1255,19 +1255,28 @@ export async function POST(req: NextRequest) {
           if (!prev) {
             clubMap.set(c.id, c);
           } else {
-            // 최신 회원 명단, 회계 내역, 클럽 연대기 등이 더 풍부하거나 최신인 데이터로 스마트 병합
+            // 최신 회원 명단, 회계 장부, 클럽 연대기(chronicles)를 유실 없이 스마트 병합
+            const chrMap = new Map<string, any>();
+            (Array.isArray(prev.chronicles) ? prev.chronicles : []).forEach((ch: any) => ch?.id && chrMap.set(ch.id, ch));
+            (Array.isArray(c.chronicles) ? c.chronicles : []).forEach((ch: any) => {
+              if (ch?.id) chrMap.set(ch.id, { ...(chrMap.get(ch.id) || {}), ...ch });
+            });
+            const ledgerMap = new Map<string, any>();
+            (Array.isArray(prev.accountingLedger) ? prev.accountingLedger : []).forEach((e: any) => e?.id && ledgerMap.set(e.id, e));
+            (Array.isArray(c.accountingLedger) ? c.accountingLedger : []).forEach((e: any) => {
+              if (e?.id) ledgerMap.set(e.id, { ...(ledgerMap.get(e.id) || {}), ...e });
+            });
+            const mergedMembers =
+              Array.isArray(c.members) && c.members.length >= (prev.members?.length || 0)
+                ? c.members
+                : prev.members || c.members;
             clubMap.set(c.id, {
               ...prev,
               ...c,
-              members: Array.isArray(c.members) && c.members.length >= (prev.members?.length || 0) ? c.members : prev.members || c.members,
-              accountingEntries:
-                Array.isArray(c.accountingEntries) && c.accountingEntries.length >= (prev.accountingEntries?.length || 0)
-                  ? c.accountingEntries
-                  : prev.accountingEntries || c.accountingEntries,
-              chronicleEvents:
-                Array.isArray(c.chronicleEvents) && c.chronicleEvents.length >= (prev.chronicleEvents?.length || 0)
-                  ? c.chronicleEvents
-                  : prev.chronicleEvents || c.chronicleEvents,
+              members: mergedMembers,
+              memberCount: Math.max(1, Array.isArray(mergedMembers) ? mergedMembers.length : 1),
+              chronicles: Array.from(chrMap.values()),
+              ...(ledgerMap.size > 0 ? { accountingLedger: Array.from(ledgerMap.values()) } : {}),
             });
           }
         }

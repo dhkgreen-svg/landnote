@@ -552,6 +552,16 @@ export default function ClubGatheringHomePage() {
     setRooms(ClubStorage.getAllRooms());
     const allClubsList = ClubStorage.getAllClubs();
     setClubs(allClubsList);
+    setManagingClub((prev) => {
+      if (!prev) return null;
+      const fresh = allClubsList.find((c) => c.id === prev.id);
+      return fresh ? { ...fresh } : prev;
+    });
+    setSelectedClubDetail((prev) => {
+      if (!prev) return null;
+      const fresh = allClubsList.find((c) => c.id === prev.id);
+      return fresh ? { ...fresh } : prev;
+    });
     const myIds = ClubStorage.getMyClubIds();
     setMyClubIds(myIds);
     setFlashGatherings(ClubStorage.getAllFlashGatherings());

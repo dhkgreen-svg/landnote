@@ -402,6 +402,73 @@ let lastSyncTimestamp = 0;
 /**
  * 현재 기기의 모든 경기 기록, 연대기, 프로필, 1촌 명부를 클라우드에 자동 백업
  */
+// 로컬 클럽과 서버 클럽을 안전하게 병합해 연대기(chronicles)·회원 명부(members)·회계장부(accountingLedger) 유실 방지
+function mergeClubRecordSafe(prev: any, incoming: any): any {
+  if (!prev) return incoming;
+  if (!incoming) return prev;
+  const cleanBase = (s: any) => String(s || '').replace(/\(본인\)/g, '').trim();
+  const mergedRemovedNames = Array.from(
+    new Set(
+      [
+        ...(Array.isArray(prev.removedMemberNames) ? prev.removedMemberNames.map(cleanBase) : []),
+        ...(Array.isArray(incoming.removedMemberNames) ? incoming.removedMemberNames.map(cleanBase) : []),
+      ].filter(Boolean)
+    )
+  );
+  const removedNameSet = new Set(mergedRemovedNames);
+
+  const memberMap = new Map<string, any>();
+  (Array.isArray(incoming.members) ? incoming.members : []).forEach((m: any) => {
+    const nm = cleanBase(m?.name);
+    if (nm && !removedNameSet.has(nm)) memberMap.set(nm, m);
+  });
+  (Array.isArray(prev.members) ? prev.members : []).forEach((pm: any) => {
+    const nm = cleanBase(pm?.name);
+    if (!nm || removedNameSet.has(nm)) return;
+    const cur = memberMap.get(nm);
+    if (!cur) {
+      memberMap.set(nm, pm);
+    } else {
+      const curDigits = String(cur.phone || '').replace(/\D/g, '');
+      const pmDigits = String(pm.phone || '').replace(/\D/g, '');
+      const bestPhone = curDigits.length >= 10 ? cur.phone : pmDigits.length >= 10 ? pm.phone : cur.phone || pm.phone;
+      memberMap.set(nm, {
+        ...pm,
+        ...cur,
+        ...(bestPhone ? { phone: bestPhone } : {}),
+        hasAssistantManagerPermission: Boolean(cur.hasAssistantManagerPermission || pm.hasAssistantManagerPermission),
+      });
+    }
+  });
+
+  const chrMap = new Map<string, any>();
+  (Array.isArray(prev.chronicles) ? prev.chronicles : []).forEach((ch: any) => {
+    if (ch?.id) chrMap.set(ch.id, ch);
+  });
+  (Array.isArray(incoming.chronicles) ? incoming.chronicles : []).forEach((ch: any) => {
+    if (ch?.id) chrMap.set(ch.id, { ...(chrMap.get(ch.id) || {}), ...ch });
+  });
+
+  const ledgerMap = new Map<string, any>();
+  (Array.isArray(prev.accountingLedger) ? prev.accountingLedger : []).forEach((e: any) => {
+    if (e?.id) ledgerMap.set(e.id, e);
+  });
+  (Array.isArray(incoming.accountingLedger) ? incoming.accountingLedger : []).forEach((e: any) => {
+    if (e?.id) ledgerMap.set(e.id, { ...(ledgerMap.get(e.id) || {}), ...e });
+  });
+
+  const mergedMembers = Array.from(memberMap.values());
+  return {
+    ...prev,
+    ...incoming,
+    removedMemberNames: mergedRemovedNames,
+    members: mergedMembers,
+    memberCount: Math.max(1, mergedMembers.length),
+    chronicles: Array.from(chrMap.values()),
+    ...(ledgerMap.size > 0 ? { accountingLedger: Array.from(ledgerMap.values()) } : {}),
+  };
+}
+
 export async function syncMemberDataToCloud(forceImmediate = false): Promise<{ success: boolean; memberCode: string; message?: string }> {
   if (typeof window === 'undefined') return { success: false, memberCode: '' };
 
@@ -506,7 +573,10 @@ export async function syncMemberDataToCloud(forceImmediate = false): Promise<{ s
           const localClubs = JSON.parse(localStorage.getItem('parkon_clubs_v2') || '[]');
           const cMap = new Map<string, any>();
           (Array.isArray(localClubs) ? localClubs : []).forEach((c: any) => c?.id && cMap.set(c.id, c));
-          merged.clubs.forEach((c: any) => c?.id && cMap.set(c.id, c));
+          merged.clubs.forEach((c: any) => {
+            if (!c?.id) return;
+            cMap.set(c.id, mergeClubRecordSafe(cMap.get(c.id), c));
+          });
           const hasReal = Array.from(cMap.values()).some((c: any) => c.id !== 'club-default-1');
           const nextClubs = Array.from(cMap.values()).filter((c: any) => !hasReal || c.id !== 'club-default-1');
           localStorage.setItem('parkon_clubs_v2', JSON.stringify(nextClubs));
@@ -905,17 +975,7 @@ export async function fetchAndRestoreMemberData(
                 if (ch?.id) chrMap.set(ch.id, { ...(chrMap.get(ch.id) || {}), ...ch });
               });
 
-              clubMap.set(c.id, {
-                ...prev,
-                ...c,
-                removedMemberNames: mergedRemovedNames,
-                members: Array.from(mergedMembersMap.values()),
-                chronicles: Array.from(chrMap.values()),
-                accountingEntries:
-                  Array.isArray(c.accountingEntries) && c.accountingEntries.length >= (prev.accountingEntries?.length || 0)
-                    ? c.accountingEntries
-                    : prev.accountingEntries || c.accountingEntries,
-              });
+              clubMap.set(c.id, mergeClubRecordSafe(prev, c));
             }
           }
         });
