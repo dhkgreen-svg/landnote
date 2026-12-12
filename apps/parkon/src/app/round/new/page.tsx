@@ -835,7 +835,10 @@ function NewRoundForm() {
       }
     };
 
-    const interval = setInterval(pollJoinedCompanions, 1000);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void pollJoinedCompanions();
+    }, 5000);
 
     return () => {
       isSubscribed = false;

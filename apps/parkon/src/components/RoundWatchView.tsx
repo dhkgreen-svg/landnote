@@ -203,8 +203,9 @@ export function RoundWatchView({ roundId, initialSession, onExit }: RoundWatchVi
           setIsOnline(status === 'SUBSCRIBED');
         });
 
-      // Periodic Polling Fallback (every 1.8s)
+      // Periodic Polling Fallback (every 6s, active tab only)
       const interval = setInterval(async () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
         try {
           const res = await fetch(`/api/round/room?roomId=${encodeURIComponent(effectiveRoomId)}`);
           if (res.ok) {
@@ -214,7 +215,7 @@ export function RoundWatchView({ roundId, initialSession, onExit }: RoundWatchVi
             }
           }
         } catch {}
-      }, 1800);
+      }, 6000);
 
       return () => {
         isSubscribed = false;

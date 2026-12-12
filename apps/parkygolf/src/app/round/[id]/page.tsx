@@ -1044,7 +1044,10 @@ export default function RoundPlayPage() {
       };
 
       pollRoom();
-      const interval = setInterval(pollRoom, 1000);
+      const interval = setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        void pollRoom();
+      }, 5000);
 
       return () => {
         isSubscribed = false;

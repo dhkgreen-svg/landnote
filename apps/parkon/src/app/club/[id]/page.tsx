@@ -412,6 +412,7 @@ function ClubRoomDetailContent() {
   useEffect(() => {
     if (!roomId) return;
     const interval = setInterval(async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (roomId.includes('tourney-10p-live') || roomId.includes('live')) {
         try {
           const liveRes = await fetch(`/api/club/live-room?id=${roomId}`);
@@ -432,7 +433,7 @@ function ClubRoomDetailContent() {
       if (res.holeInOneAlerts && res.holeInOneAlerts.length > 0) {
         setHoleInOneToast(res.holeInOneAlerts[0]);
       }
-    }, 2000);
+    }, 6000);
 
     return () => clearInterval(interval);
   }, [roomId]);
@@ -2145,6 +2146,7 @@ ${origin}/club/${room.id}`;
     // 3) 1.5초 주기 서버 폴링 (다른 프로필의 브라우저에서 조장이 방금 시작했는지 확인)
     const pollInterval = setInterval(async () => {
       if (hasAutoNavigatedRef.current) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
 
       try {
         const res = await fetch(`/api/club/live-room?id=${encodeURIComponent(room.id)}`);
@@ -2158,7 +2160,7 @@ ${origin}/club/${room.id}`;
           }
         }
       } catch (e) {}
-    }, 1500);
+    }, 5000);
 
     return () => {
       if (bc) bc.close();

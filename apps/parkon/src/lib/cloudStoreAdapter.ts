@@ -282,6 +282,38 @@ export function isSyntheticOrSystemLogRow(id?: string, pathStr?: string): boolea
   return false;
 }
 
+/**
+ * Supabase DB 용량(500MB) 및 Egress(5GB/월) 한도를 보호하기 위해
+ * 클라우드 DB 행의 JSON 직렬화 시 대용량 Base64 data URI(data:image/ 등)를 제거합니다.
+ * (외부 HTTP/HTTPS URL 이미지는 그대로 보존하며, 로컬 캐시에는 영향을 주지 않습니다.)
+ */
+function stripLargeDataUrisForCloud<T>(value: T): T {
+  const seen = new WeakSet<object>();
+  const walk = (node: unknown): unknown => {
+    if (typeof node === 'string') {
+      if (node.startsWith('data:image/') || (node.startsWith('data:') && node.length > 2048)) {
+        return '';
+      }
+      return node;
+    }
+    if (Array.isArray(node)) {
+      return node.map(walk).filter((item) => item !== '');
+    }
+    if (node && typeof node === 'object') {
+      if (seen.has(node as object)) return undefined;
+      seen.add(node as object);
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+        if (v === undefined) continue;
+        out[k] = walk(v);
+      }
+      return out;
+    }
+    return node;
+  };
+  return walk(value) as T;
+}
+
 export interface ActiveClubSummaryPayload {
   id: string;
   name: string;
@@ -712,7 +744,7 @@ export async function upsertCloudRoomRecord(room: any): Promise<void> {
         ip: '',
         userAgent: room.status || 'STARTED',
         path: `room:${room.roomId}`,
-        referrer: JSON.stringify(room),
+        referrer: JSON.stringify(stripLargeDataUrisForCloud(room)),
         timestamp: now,
         dateStr,
         timeStr,
@@ -886,7 +918,7 @@ export async function upsertCloudMemberSyncRecord(cleanCode: string, record: any
         ip: '',
         userAgent: isValidRealPhoneDigits(record.phoneNumber) ? 'PHONE_VERIFIED' : 'MEMBER_SYNC',
         path: `msync:${normCode}`,
-        referrer: JSON.stringify(record),
+        referrer: JSON.stringify(stripLargeDataUrisForCloud(record)),
         timestamp: now,
         dateStr,
         timeStr,
@@ -1262,7 +1294,7 @@ export async function upsertCloudClubRecord(rawClub: any): Promise<any | null> {
             ip: '',
             userAgent: 'CLUB_MASTER',
             path: `club:${rawClub.id}`,
-            referrer: JSON.stringify(merged),
+            referrer: JSON.stringify(stripLargeDataUrisForCloud(merged)),
             timestamp: now,
             dateStr,
             timeStr,

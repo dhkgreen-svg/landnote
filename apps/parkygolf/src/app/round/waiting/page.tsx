@@ -148,7 +148,10 @@ function WaitingContent() {
     };
 
     fetchRoom();
-    const interval = setInterval(fetchRoom, 1000);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void fetchRoom();
+    }, 4000);
 
     return () => {
       isSubscribed = false;
