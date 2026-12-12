@@ -167,8 +167,28 @@ export default function RoundPlayPage() {
   // [과업 1]: 상단 헤더 인라인 Par 변경 칩 팝업 상태
   const [showInlineParChips, setShowInlineParChips] = useState<boolean>(false);
 
-  // 🎙️ [안드로이드 최적화 장갑 모드]: 1번 홀 1회 터치 후 9홀까지 말로 타수 입력
-  const [gloveVoiceEnabled, setGloveVoiceEnabled] = useState<boolean>(false);
+  // 🎙️ [하이브리드 장갑+일반 모드]: 홀 이동 시 화면 중앙 둥근 원 ➔ 터치 후 터치/음성 동시 입력
+  const [gloveVoiceEnabled, setGloveVoiceEnabled] = useState<boolean>(true);
+  const [voicePromptPlayerId, setVoicePromptPlayerId] = useState<string | null>(null);
+  const [voiceAwaitingConfirm, setVoiceAwaitingConfirm] = useState<boolean>(false);
+  const [touchScoreSignal, setTouchScoreSignal] = useState<{
+    playerId: string;
+    strokes: number;
+    seq: number;
+  } | null>(null);
+  const touchScoreDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchScoreSeqRef = useRef<number>(0);
+
+  const notifyHybridTouchScore = (playerId: string, strokes: number) => {
+    if (!gloveVoiceEnabled || strokes <= 0) return;
+    if (touchScoreDebounceRef.current) {
+      clearTimeout(touchScoreDebounceRef.current);
+    }
+    touchScoreDebounceRef.current = setTimeout(() => {
+      touchScoreSeqRef.current += 1;
+      setTouchScoreSignal({ playerId, strokes, seq: touchScoreSeqRef.current });
+    }, 850);
+  };
 
   // 🏌️ [5대 마스터 아키텍처 1] 2단계 경기 동선: 'TEE_SHOT' (1단계 코스안내 전광판) | 'SCORING' (2단계 스코어 기입창)
   const [holeStep, setHoleStep] = useState<'TEE_SHOT' | 'SCORING'>(() => {
@@ -1372,12 +1392,14 @@ export default function RoundPlayPage() {
     if (target?.isOut) return;
 
     const curConfirmed = session.confirmedHoles || [];
+    let touchedNewStrokes = 0;
     const updatedPlayers = session.players.map((p) => {
       if (p.id !== playerId || p.isOut) return p;
       const defaultStroke = countingMode === 'ZERO_BASE' ? 0 : currentPar;
       const currentStrokes = p.scores?.[actualHoleNumber] ?? defaultStroke;
       const minStroke = countingMode === 'ZERO_BASE' ? 0 : 1;
       const newStrokes = Math.max(minStroke, currentStrokes + delta);
+      touchedNewStrokes = newStrokes;
 
       const newScores = { ...(p.scores || {}), [actualHoleNumber]: newStrokes };
       const totalStrokes = curConfirmed.reduce(
@@ -1397,6 +1419,9 @@ export default function RoundPlayPage() {
       players: updatedPlayers,
     };
     updateSession(updatedSession);
+    if (touchedNewStrokes > 0) {
+      notifyHybridTouchScore(playerId, touchedNewStrokes);
+    }
   };
 
   // [일반골프] 퍼트 수 원터치 기록 (0, 1, 2, 3, 4+)
@@ -1442,13 +1467,15 @@ export default function RoundPlayPage() {
     if (target?.isOut) return;
 
     const curConfirmed = session.confirmedHoles || [];
+    let obNewStrokes = 0;
     const updatedPlayers = session.players.map((p) => {
       if (p.id !== playerId || p.isOut) return p;
       const defaultStroke = countingMode === 'ZERO_BASE' ? 0 : currentPar;
       const currentStrokes = p.scores?.[actualHoleNumber] ?? defaultStroke;
       const currentOb = p.obCount?.[actualHoleNumber] ?? 0;
 
-      const newScores = { ...(p.scores || {}), [actualHoleNumber]: currentStrokes + 2 };
+      obNewStrokes = currentStrokes + 2;
+      const newScores = { ...(p.scores || {}), [actualHoleNumber]: obNewStrokes };
       const newOb = { ...(p.obCount || {}), [actualHoleNumber]: currentOb + 1 };
       const totalStrokes = curConfirmed.reduce(
         (acc, hNum) => acc + (newScores[hNum] || 0),
@@ -1464,6 +1491,9 @@ export default function RoundPlayPage() {
     });
 
     updateSession({ ...session, players: updatedPlayers });
+    if (obNewStrokes > 0) {
+      notifyHybridTouchScore(playerId, obNewStrokes);
+    }
   };
 
   // 🎙️ 장갑 모드 음성 입력 전용: 선수 실제 타수(+선택 OB) 즉시 반영
@@ -2881,6 +2911,11 @@ export default function RoundPlayPage() {
           onSetPlayerScore={handleVoiceSetPlayerScore}
           onNextHole={handleNextHole}
           onFinishRound={handleFinishRound}
+          touchScoreSignal={touchScoreSignal}
+          onPromptPlayerChange={(pid, awaiting) => {
+            setVoicePromptPlayerId(pid);
+            setVoiceAwaitingConfirm(awaiting);
+          }}
         />
       )}
 
@@ -3371,13 +3406,18 @@ export default function RoundPlayPage() {
               }
 
               // 정상 참여 선수 카드
+              const isVoiceTurn = Boolean(voicePromptPlayerId && player.id === voicePromptPlayerId);
               return (
                 <div
                   key={player.id}
                   className={
                     sunlightMode
-                      ? 'bg-black rounded-xl p-3 border-2 border-yellow-400 shadow-lg relative overflow-hidden text-white'
-                      : 'bg-white rounded-xl p-3 border border-stone-200 shadow-sm relative overflow-hidden'
+                      ? `bg-black rounded-xl p-3 border-2 shadow-lg relative overflow-hidden text-white ${
+                          isVoiceTurn ? 'border-amber-400 ring-2 ring-amber-400' : 'border-yellow-400'
+                        }`
+                      : `bg-white rounded-xl p-3 border shadow-sm relative overflow-hidden transition ${
+                          isVoiceTurn ? 'border-amber-400 ring-2 ring-amber-400 bg-amber-50/30' : 'border-stone-200'
+                        }`
                   }
                 >
                   <div className="flex items-center justify-between mb-1.5">
@@ -3425,6 +3465,12 @@ export default function RoundPlayPage() {
                       >
                         {formatPlayerDisplayName(player.name, player.isSelf, isJapanese)}
                       </span>
+
+                      {isVoiceTurn && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-400 text-stone-950 font-black animate-pulse">
+                          🎙️ 지금 차례
+                        </span>
+                      )}
 
                       {player.isSelf && (
                         <span
@@ -3720,17 +3766,25 @@ export default function RoundPlayPage() {
             {/* 중앙: [ ✅ 확인 (저장) ] 버튼 (조장은 공식 저장, 동반자는 내 타수 확인) */}
             <button
               type="button"
-              onClick={handleConfirmHole}
+              onClick={() => {
+                if (isCurrentUserLeader && voiceAwaitingConfirm) {
+                  handleNextHole();
+                } else {
+                  handleConfirmHole();
+                }
+              }}
               className={`h-14 rounded-2xl font-black text-xs sm:text-base shadow-lg border-2 transition-colors flex items-center justify-center gap-1 active:scale-95 cursor-pointer ${
-                confirmedFeedback
+                confirmedFeedback || voiceAwaitingConfirm
                   ? 'bg-amber-400 text-stone-950 border-amber-500 ring-2 ring-amber-400'
                   : 'bg-gradient-to-r from-emerald-600 via-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white border-emerald-400 shadow-emerald-900/20 ring-2 ring-emerald-500/20'
               }`}
             >
-              <CheckCircle2 className={`w-5 h-5 ${confirmedFeedback ? 'text-stone-950' : 'text-yellow-300'}`} />
+              <CheckCircle2 className={`w-5 h-5 ${confirmedFeedback || voiceAwaitingConfirm ? 'text-stone-950' : 'text-yellow-300'}`} />
               <span>
                 {isCurrentUserLeader
-                  ? (confirmedFeedback
+                  ? (voiceAwaitingConfirm
+                      ? '확인 (다음 홀)'
+                      : confirmedFeedback
                       ? (isJapanese ? '保存完了！' : isEnglish ? 'Saved!' : '저장 완료!')
                       : (isJapanese ? '確認 (保存)' : isEnglish ? 'Save Score' : '확인 (저장)'))
                   : (confirmedFeedback

@@ -24,6 +24,8 @@ interface GloveVoicePanelProps {
   onSetPlayerScore: (playerId: string, actualStrokes: number, addOb?: boolean) => void;
   onNextHole: () => void;
   onFinishRound: () => void;
+  touchScoreSignal?: { playerId: string; strokes: number; seq: number } | null;
+  onPromptPlayerChange?: (playerId: string | null, awaitingConfirm: boolean) => void;
 }
 
 export function GloveVoicePanel({
@@ -40,6 +42,8 @@ export function GloveVoicePanel({
   onSetPlayerScore,
   onNextHole,
   onFinishRound,
+  touchScoreSignal,
+  onPromptPlayerChange,
 }: GloveVoicePanelProps) {
   const [supported, setSupported] = useState(true);
   const [holeAnnounceEnabled, setHoleAnnounceEnabled] = useState(true);
@@ -168,7 +172,7 @@ export function GloveVoicePanel({
           // 안드로이드 크롬에서 isFinal 지연 없이 '입력' / '확인' 즉시 반응
           if (!handledInSession) {
             const p = propsRef.current;
-            const isEcho = /몇\s*타입니까|몇\s*타\??$|홀입니다|입력합니다|이동하겠습니다|말씀해\s*주세요|입력하겠습니다/.test(cleanInterims[0]);
+            const isEcho = /몇\s*타입니까|몇\s*타\??$|홀입니다|입력합니다|입력하세요|터치나\s*음성|터치나\s*말로|이동하겠습니다|말씀해\s*주세요|확인해\s*주세요|입력하겠습니다/.test(cleanInterims[0]);
             if (!isEcho) {
               const picked = pickBestVoiceCommand(
                 cleanInterims,
@@ -315,7 +319,7 @@ export function GloveVoicePanel({
     const primary = alternatives[0] || '';
     // 자체 TTS 에코(스피커 되울림) 무시
     if (
-      /님\??$|몇\s*타입니까|몇\s*타\??$|홀입니다|입력합니다|맞습니까|저장했습니다|이동하겠습니다|말씀해\s*주세요|입력하겠습니다/.test(
+      /님\??$|몇\s*타입니까|몇\s*타\??$|홀입니다|입력합니다|입력하세요|터치나\s*음성|터치나\s*말로|맞습니까|저장했습니다|이동하겠습니다|말씀해\s*주세요|확인해\s*주세요|입력하겠습니다/.test(
         primary
       )
     ) {
@@ -419,7 +423,7 @@ export function GloveVoicePanel({
         const readback = p.activePlayers
           .map((pl) => `${pl.name} ${enteredScoresRef.current[pl.id] ?? ''}타`)
           .join(', ');
-        speakAndResume(`${readback}, 맞습니까?`);
+        speakAndResume(`${readback}, 맞습니까? 터치나 말로 확인해 주세요.`);
       } else {
         const summary = cmd.entries.map((e) => `${e.playerName} ${e.strokes}타`).join(', ');
         const nextIdx = Math.min(p.activePlayers.length - 1, p.promptIndex + cmd.entries.length);
@@ -456,7 +460,7 @@ export function GloveVoicePanel({
         const readback = p.activePlayers
           .map((pl) => `${pl.name} ${enteredScoresRef.current[pl.id] ?? ''}타`)
           .join(', ');
-        speakAndResume(`${readback}, 맞습니까?`);
+        speakAndResume(`${readback}, 맞습니까? 터치나 말로 확인해 주세요.`);
       }
       return;
     }
@@ -484,8 +488,57 @@ export function GloveVoicePanel({
     setHeardText('');
     const first = p.activePlayers[0];
     const cleanHole = p.holeLabel.replace(/([A-Z])-/g, '$1 ');
-    speakAndResume(`${cleanHole} 타수 입력합니다. ${first ? `${first.name}님?` : '몇 타?'}`);
+    speakAndResume(`${cleanHole}입니다. 터치나 음성으로 입력하세요. ${first ? `${first.name}님?` : '몇 타?'}`);
   };
+
+  // 현재 호명 대상 선수 또는 확인 대기 상태를 부모 스코어보드에 실시간 전달 (카드 하이라이트용)
+  useEffect(() => {
+    if (!enabled || !isScoringStarted) {
+      onPromptPlayerChange?.(null, false);
+      return;
+    }
+    if (awaitingNextHole) {
+      onPromptPlayerChange?.(null, true);
+      return;
+    }
+    const target = activePlayers[Math.min(promptIndex, Math.max(0, activePlayers.length - 1))];
+    onPromptPlayerChange?.(target?.id || null, false);
+  }, [enabled, isScoringStarted, awaitingNextHole, promptIndex, activePlayers, onPromptPlayerChange]);
+
+  // 하이브리드 터치 입력 시: 일반 스코어 버튼 터치 후 자동으로 다음 선수 음성 호명 또는 마지막 확인 안내
+  const lastProcessedTouchSeqRef = useRef<number>(0);
+  useEffect(() => {
+    if (!touchScoreSignal || touchScoreSignal.seq === 0) return;
+    if (touchScoreSignal.seq === lastProcessedTouchSeqRef.current) return;
+    lastProcessedTouchSeqRef.current = touchScoreSignal.seq;
+
+    const p = propsRef.current;
+    if (!enabled || !p.isScoringStarted) return;
+
+    enteredScoresRef.current[touchScoreSignal.playerId] = touchScoreSignal.strokes;
+    const curIdx = Math.min(p.promptIndex, Math.max(0, p.activePlayers.length - 1));
+    const curPlayer = p.activePlayers[curIdx];
+    const touchedIdx = p.activePlayers.findIndex((pl) => pl.id === touchScoreSignal.playerId);
+    if (touchedIdx === -1) return;
+
+    // 현재 차례 선수를 터치했으면 다음 미입력 선수로 호명 진행
+    if (curPlayer && touchScoreSignal.playerId === curPlayer.id) {
+      if (curIdx + 1 < p.activePlayers.length) {
+        const nextIdx = curIdx + 1;
+        setPromptIndex(nextIdx);
+        setAwaitingNextHole(false);
+        const nextP = p.activePlayers[nextIdx];
+        speakAndResume(`${touchScoreSignal.strokes}타, ${nextP.name}님?`);
+      } else {
+        setAwaitingNextHole(true);
+        const readback = p.activePlayers
+          .map((pl) => `${pl.name} ${enteredScoresRef.current[pl.id] ?? ''}타`)
+          .join(', ');
+        speakAndResume(`${readback}, 맞습니까? 터치나 말로 확인해 주세요.`);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [touchScoreSignal?.seq]);
 
   // 홀 전환 또는 장갑 모드 ON 시 자동 안내 + 안드로이드 WakeLock 유지 (평소 마이크 OFF)
   useEffect(() => {
@@ -622,31 +675,36 @@ export function GloveVoicePanel({
   }
 
   if (!isScoringStarted) {
+    const cleanHoleDisplay = holeLabel.replace(/([A-Z])-/g, '$1 ');
     return (
       <div
         data-testid="glove-voice-jumbo-idle"
-        className="fixed inset-0 z-[85] bg-emerald-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-4 gap-5 animate-fadeIn"
+        className="fixed inset-0 z-[85] bg-emerald-950/88 backdrop-blur-sm flex flex-col items-center justify-center p-4 gap-5 animate-fadeIn"
       >
         <div className="px-4 py-1.5 rounded-full bg-white/15 border border-white/25 text-emerald-100 text-xs sm:text-sm font-black tracking-tight shadow-sm">
-          🎙️ {holeLabel.replace(/([A-Z])-/g, '$1 ')} · Par {currentPar}
+          🎙️ 터치 · 음성 하이브리드 입력 대기
         </div>
 
         <button
           type="button"
           data-testid="btn-glove-jumbo-speak"
           onClick={startScoringByTap}
-          className="w-[78vw] h-[78vw] max-w-[340px] max-h-[340px] min-w-[260px] min-h-[260px] rounded-full bg-gradient-to-br from-emerald-600 via-teal-600 to-emerald-800 hover:from-emerald-500 hover:to-teal-600 text-white border-[6px] border-amber-400 shadow-[0_0_60px_rgba(251,191,36,0.45)] flex flex-col items-center justify-center gap-3 p-6 text-center transition active:scale-95 cursor-pointer select-none"
+          className="w-[80vw] h-[80vw] max-w-[350px] max-h-[350px] min-w-[270px] min-h-[270px] rounded-full bg-gradient-to-br from-emerald-600 via-teal-600 to-emerald-800 hover:from-emerald-500 hover:to-teal-600 text-white border-[6px] border-amber-400 shadow-[0_0_65px_rgba(251,191,36,0.5)] flex flex-col items-center justify-center gap-2.5 p-6 text-center transition active:scale-95 cursor-pointer select-none"
         >
-          <span className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-amber-400 text-stone-950 flex items-center justify-center shadow-lg shrink-0">
-            <Mic className="w-9 h-9 sm:w-11 sm:h-11 stroke-[2.75]" />
+          <span className="text-xs sm:text-sm font-black text-emerald-100 bg-black/25 px-3 py-0.5 rounded-full">
+            Par {currentPar}
           </span>
-          <span className="text-2xl sm:text-3xl font-black tracking-tight text-amber-300 leading-tight">
+          <span className="text-4xl sm:text-5xl font-black tracking-tight text-white drop-shadow-md leading-none">
+            {cleanHoleDisplay}
+          </span>
+          <span className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-amber-400 text-stone-950 flex items-center justify-center shadow-lg shrink-0 mt-1">
+            <Mic className="w-8 h-8 sm:w-9 sm:h-9 stroke-[2.75]" />
+          </span>
+          <span className="text-xl sm:text-2xl font-black tracking-tight text-amber-300 leading-tight">
             터치해 입력하세요
           </span>
-          <span className="text-xs sm:text-sm font-bold text-emerald-50/95 leading-snug">
-            장갑·턱·코 어디로든
-            <br />
-            화면 중앙을 툭 터치하세요
+          <span className="text-[11px] sm:text-xs font-bold text-emerald-50/90 leading-snug">
+            턱·코·장갑으로도 툭 터치 가능
           </span>
         </button>
 
@@ -660,7 +718,7 @@ export function GloveVoicePanel({
             onClick={() => onToggle(false)}
             className="px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white/90 text-xs font-black border border-white/20 cursor-pointer transition active:scale-95"
           >
-            장갑 모드 끄기
+            일반 모드만 쓰기 (원 끄기)
           </button>
         </div>
       </div>
@@ -698,6 +756,21 @@ export function GloveVoicePanel({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {awaitingNextHole && (
+            <button
+              type="button"
+              data-testid="btn-glove-voice-confirm-next"
+              onClick={() => {
+                setAwaitingNextHole(false);
+                setIsScoringStarted(false);
+                stopRecognitionNow();
+                onNextHole();
+              }}
+              className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-stone-950 text-[11px] font-black shadow-sm cursor-pointer active:scale-95 transition"
+            >
+              ✅ 확인·다음홀
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
