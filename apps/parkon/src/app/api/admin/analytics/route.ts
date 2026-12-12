@@ -873,10 +873,10 @@ export async function GET(req: NextRequest) {
     const useHbCache = !forceRefresh && hbCache && nowTime - hbCache.fetchedAt < HEARTBEAT_CACHE_TTL_MS;
 
     const [cloudLogs, cloudHeartbeats, cloudRooms, cloudMemberSyncs, cloudSharedClubs] = await Promise.all([
-      useHeavyCache ? Promise.resolve(heavyCache.cloudLogs) : fetchCloudVisitorLogs(3000),
+      useHeavyCache ? Promise.resolve(heavyCache.cloudLogs) : fetchCloudVisitorLogs(5000),
       useHbCache ? Promise.resolve(hbCache.cloudHeartbeats) : fetchCloudHeartbeats(nowTime, TTL_SESSION_MS),
       useHeavyCache ? Promise.resolve(heavyCache.cloudRooms) : fetchAllCloudRooms(400),
-      useHeavyCache ? Promise.resolve(heavyCache.cloudMemberSyncs) : fetchAllCloudMemberSyncRecords(400),
+      useHeavyCache ? Promise.resolve(heavyCache.cloudMemberSyncs) : fetchAllCloudMemberSyncRecords(3000),
       useHeavyCache ? Promise.resolve(heavyCache.cloudSharedClubs) : fetchAllCloudClubs(200),
     ]);
 

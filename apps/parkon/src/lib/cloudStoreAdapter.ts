@@ -604,18 +604,9 @@ export async function fetchCloudVisitorLogs(limit = 3000): Promise<CloudVisitorL
   try {
     const COLS =
       'id,ip,userAgent,path,referrer,timestamp,dateStr,timeStr,userRegion,homeCourse,userName,isAppInstall';
-    const pageSize = Math.min(limit, 1000);
-    // apv0 + 15자리 timestamp 구조이므로 ORDER BY id DESC가 곧 최신순이며 Primary Key B-Tree 인덱스를 100% 타서 초고속 반환!
-    const apvQueries = [
-      sb
-        .from(LOGS_TABLE)
-        .select(COLS)
-        .gte('id', PREFIX_PAGEVIEW)
-        .lt('id', PREFIX_PAGEVIEW_END)
-        .order('id', { ascending: false })
-        .range(0, pageSize - 1),
-    ];
-    if (limit > 1000) {
+    const pageSize = 1000;
+    const apvQueries = [];
+    for (let offset = 0; offset < limit; offset += pageSize) {
       apvQueries.push(
         sb
           .from(LOGS_TABLE)
@@ -623,7 +614,7 @@ export async function fetchCloudVisitorLogs(limit = 3000): Promise<CloudVisitorL
           .gte('id', PREFIX_PAGEVIEW)
           .lt('id', PREFIX_PAGEVIEW_END)
           .order('id', { ascending: false })
-          .range(1000, Math.min(limit, 2000) - 1)
+          .range(offset, Math.min(offset + pageSize, limit) - 1)
       );
     }
 
@@ -962,7 +953,12 @@ async function fetchLegacyVerifiedMembersOnce(sb: SupabaseClient): Promise<any[]
         .limit(1),
     ]);
     const list: any[] = [];
+    let hasErr = false;
     for (const res of [m1, m2]) {
+      if (res.error) {
+        hasErr = true;
+        recordCloudError(res.error);
+      }
       const raw = Array.isArray(res.data) ? res.data[0]?.referrer : null;
       if (raw && String(raw).startsWith('{')) {
         try {
@@ -971,14 +967,16 @@ async function fetchLegacyVerifiedMembersOnce(sb: SupabaseClient): Promise<any[]
         } catch {}
       }
     }
-    g.__parkonLegacyVerifiedMembers = list;
+    if (!hasErr) {
+      g.__parkonLegacyVerifiedMembers = list;
+    }
     return list;
   } catch {
     return [];
   }
 }
 
-export async function fetchAllCloudMemberSyncRecords(limit = 400): Promise<any[]> {
+export async function fetchAllCloudMemberSyncRecords(limit = 3000): Promise<any[]> {
   const map = new Map<string, any>();
 
   // 1) 번들된 공식 기준 회원(김대희 + 나우골프, 오송 등) 기본 적재 (허메틱 테스트 시에는 격리)
@@ -1020,15 +1018,22 @@ export async function fetchAllCloudMemberSyncRecords(limit = 400): Promise<any[]
     const sb = getSharedSupabase();
     if (sb) {
       try {
-        const [legacyRecs, amsRes] = await Promise.all([
+        const pageSize = 1000;
+        const amsQueries = [];
+        for (let offset = 0; offset < limit; offset += pageSize) {
+          amsQueries.push(
+            sb
+              .from(LOGS_TABLE)
+              .select('id,referrer,timestamp')
+              .gte('id', PREFIX_MEMBER)
+              .lt('id', PREFIX_MEMBER_END)
+              .order('id', { ascending: true })
+              .range(offset, Math.min(offset + pageSize, limit) - 1)
+          );
+        }
+        const [legacyRecs, ...amsResults] = await Promise.all([
           fetchLegacyVerifiedMembersOnce(sb),
-          sb
-            .from(LOGS_TABLE)
-            .select('id,referrer,timestamp')
-            .gte('id', PREFIX_MEMBER)
-            .lt('id', PREFIX_MEMBER_END)
-            .order('id', { ascending: true })
-            .limit(limit),
+          ...amsQueries,
         ]);
 
         for (const rec of legacyRecs) {
@@ -1036,22 +1041,30 @@ export async function fetchAllCloudMemberSyncRecords(limit = 400): Promise<any[]
           if (key) map.set(key, mergeMemberRecords(map.get(key), rec));
         }
 
-        if (amsRes.error) {
-          recordCloudError(amsRes.error);
-        } else if (Array.isArray(amsRes.data)) {
-          clearCloudError();
-          for (const row of amsRes.data) {
-            if (row.referrer && String(row.referrer).startsWith('{')) {
-              try {
-                const rec = JSON.parse(row.referrer);
-                if (isSimulatedOrDummyMemberRecord(rec)) continue;
-                const key = canonicalizeMemberSyncKey(rec?.memberCode || row.id);
-                if (key) {
-                  map.set(key, mergeMemberRecords(map.get(key), rec));
-                }
-              } catch {}
+        let amsHadErr = false;
+        let amsHasSuccess = false;
+        for (const amsRes of amsResults) {
+          if (amsRes.error) {
+            amsHadErr = true;
+            recordCloudError(amsRes.error);
+          } else if (Array.isArray(amsRes.data)) {
+            amsHasSuccess = true;
+            for (const row of amsRes.data) {
+              if (row.referrer && String(row.referrer).startsWith('{')) {
+                try {
+                  const rec = JSON.parse(row.referrer);
+                  if (isSimulatedOrDummyMemberRecord(rec)) continue;
+                  const key = canonicalizeMemberSyncKey(rec?.memberCode || row.id);
+                  if (key) {
+                    map.set(key, mergeMemberRecords(map.get(key), rec));
+                  }
+                } catch {}
+              }
             }
           }
+        }
+        if (amsHasSuccess && !amsHadErr) {
+          clearCloudError();
         }
       } catch {}
     }

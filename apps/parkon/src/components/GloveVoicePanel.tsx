@@ -623,32 +623,42 @@ export function GloveVoicePanel({
 
   if (!isScoringStarted) {
     return (
-      <div data-testid="glove-voice-jumbo-idle" className="w-full space-y-1.5">
+      <div
+        data-testid="glove-voice-jumbo-idle"
+        className="fixed inset-0 z-[85] bg-emerald-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-4 gap-5 animate-fadeIn"
+      >
+        <div className="px-4 py-1.5 rounded-full bg-white/15 border border-white/25 text-emerald-100 text-xs sm:text-sm font-black tracking-tight shadow-sm">
+          🎙️ {holeLabel.replace(/([A-Z])-/g, '$1 ')} · Par {currentPar}
+        </div>
+
         <button
           type="button"
           data-testid="btn-glove-jumbo-speak"
           onClick={startScoringByTap}
-          className="w-full min-h-[124px] sm:min-h-[136px] rounded-3xl bg-gradient-to-br from-emerald-800 via-teal-800 to-emerald-950 hover:from-emerald-700 hover:to-teal-800 text-white border-4 border-amber-400 shadow-xl p-4 flex flex-col items-center justify-center gap-2 transition active:scale-[0.98] cursor-pointer"
+          className="w-[78vw] h-[78vw] max-w-[340px] max-h-[340px] min-w-[260px] min-h-[260px] rounded-full bg-gradient-to-br from-emerald-600 via-teal-600 to-emerald-800 hover:from-emerald-500 hover:to-teal-600 text-white border-[6px] border-amber-400 shadow-[0_0_60px_rgba(251,191,36,0.45)] flex flex-col items-center justify-center gap-3 p-6 text-center transition active:scale-95 cursor-pointer select-none"
         >
-          <div className="flex items-center gap-2.5">
-            <span className="w-11 h-11 rounded-2xl bg-amber-400 text-stone-950 flex items-center justify-center shadow-md shrink-0">
-              <Mic className="w-6 h-6 stroke-[2.75]" />
-            </span>
-            <span className="text-lg sm:text-xl font-black tracking-tight text-amber-300">
-              여기를 툭 누르고 타수 말하기
-            </span>
-          </div>
-          <p className="text-xs font-bold text-emerald-100">
-            두꺼운 장갑 낀 채 아무 곳이나 터치 ➔ 말로 4명 입력 후 자동 대기
-          </p>
+          <span className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-amber-400 text-stone-950 flex items-center justify-center shadow-lg shrink-0">
+            <Mic className="w-9 h-9 sm:w-11 sm:h-11 stroke-[2.75]" />
+          </span>
+          <span className="text-2xl sm:text-3xl font-black tracking-tight text-amber-300 leading-tight">
+            터치해 입력하세요
+          </span>
+          <span className="text-xs sm:text-sm font-bold text-emerald-50/95 leading-snug">
+            장갑·턱·코 어디로든
+            <br />
+            화면 중앙을 툭 터치하세요
+          </span>
         </button>
-        <div className="flex items-center justify-between px-2 text-[11px] font-bold text-stone-500">
-          <span>💤 이동 중 마이크 꺼짐 (배터리·오작동 0%)</span>
+
+        <div className="flex flex-col items-center gap-2 text-center">
+          <span className="text-[11px] font-bold text-emerald-200/80">
+            💤 이동 중 마이크 꺼짐 (배터리·오작동 0%)
+          </span>
           <button
             type="button"
             data-testid="btn-glove-voice-stop"
             onClick={() => onToggle(false)}
-            className="text-rose-600 hover:text-rose-800 font-black underline cursor-pointer"
+            className="px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white/90 text-xs font-black border border-white/20 cursor-pointer transition active:scale-95"
           >
             장갑 모드 끄기
           </button>
