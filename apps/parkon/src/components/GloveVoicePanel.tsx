@@ -59,6 +59,7 @@ export function GloveVoicePanel({
   const speechSafetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const speechSessionIdRef = useRef(0);
   const lastAnnouncedHoleRef = useRef<string>('');
+  const prevActiveHoleRef = useRef<number | null>(null);
   const prevPassiveHoleRef = useRef<number | null>(null);
 
   // Keep latest props in refs so SpeechRecognition callbacks never read stale closures
@@ -167,7 +168,7 @@ export function GloveVoicePanel({
           // 안드로이드 크롬에서 isFinal 지연 없이 '입력' / '확인' 즉시 반응
           if (!handledInSession) {
             const p = propsRef.current;
-            const isEcho = /몇\s*타입니까|몇\s*타\??$|홀입니다|이동하겠습니다|말씀해\s*주세요|입력하겠습니다/.test(cleanInterims[0]);
+            const isEcho = /몇\s*타입니까|몇\s*타\??$|홀입니다|입력합니다|이동하겠습니다|말씀해\s*주세요|입력하겠습니다/.test(cleanInterims[0]);
             if (!isEcho) {
               const picked = pickBestVoiceCommand(
                 cleanInterims,
@@ -314,7 +315,7 @@ export function GloveVoicePanel({
     const primary = alternatives[0] || '';
     // 자체 TTS 에코(스피커 되울림) 무시
     if (
-      /님\??$|몇\s*타입니까|몇\s*타\??$|홀입니다|맞습니까|저장했습니다|이동하겠습니다|말씀해\s*주세요|입력하겠습니다/.test(
+      /님\??$|몇\s*타입니까|몇\s*타\??$|홀입니다|입력합니다|맞습니까|저장했습니다|이동하겠습니다|말씀해\s*주세요|입력하겠습니다/.test(
         primary
       )
     ) {
@@ -350,7 +351,8 @@ export function GloveVoicePanel({
       setAwaitingNextHole(false);
       enteredScoresRef.current = {};
       const first = p.activePlayers[0];
-      speakAndResume(first ? `${first.name}님?` : '몇 타?');
+      const cleanHole = p.holeLabel.replace(/([A-Z])-/g, '$1 ');
+      speakAndResume(`${cleanHole} 타수 입력합니다. ${first ? `${first.name}님?` : '몇 타?'}`);
       return;
     }
 
@@ -481,7 +483,8 @@ export function GloveVoicePanel({
     enteredScoresRef.current = {};
     setHeardText('');
     const first = p.activePlayers[0];
-    speakAndResume(first ? `${first.name}님?` : '몇 타?');
+    const cleanHole = p.holeLabel.replace(/([A-Z])-/g, '$1 ');
+    speakAndResume(`${cleanHole} 타수 입력합니다. ${first ? `${first.name}님?` : '몇 타?'}`);
   };
 
   // 홀 전환 또는 장갑 모드 ON 시 자동 안내 + 안드로이드 WakeLock 유지 (평소 마이크 OFF)
@@ -494,6 +497,7 @@ export function GloveVoicePanel({
       }
       stopRecognitionNow();
       lastAnnouncedHoleRef.current = '';
+      prevActiveHoleRef.current = null;
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         try {
           window.speechSynthesis.cancel();
@@ -516,10 +520,13 @@ export function GloveVoicePanel({
       setHeardText('');
       stopRecognitionNow();
       // 홀 이동 시에는 마이크를 켜지 않고 안내만 1회 송출 (점보 버튼 터치 시 마이크 ON)
+      const isHoleTransition = prevActiveHoleRef.current !== null && prevActiveHoleRef.current !== actualHoleNumber;
+      prevActiveHoleRef.current = actualHoleNumber;
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         try {
           window.speechSynthesis.cancel();
-          const cleanMsg = `${holeLabel}입니다.`.replace(/([A-Z])-/g, '$1 ');
+          const prefix = isHoleTransition ? '다음 홀은 ' : '';
+          const cleanMsg = `${prefix}${holeLabel}입니다.`.replace(/([A-Z])-/g, '$1 ');
           setStatusPrompt(cleanMsg);
           const utter = new SpeechSynthesisUtterance(toTtsSpokenHole(cleanMsg));
           utter.lang = 'ko-KR';
@@ -552,7 +559,7 @@ export function GloveVoicePanel({
       if (holeAnnounceEnabled && typeof window !== 'undefined' && 'speechSynthesis' in window) {
         try {
           window.speechSynthesis.cancel();
-          const spoken = toTtsSpokenHole(`${holeLabel}입니다.`);
+          const spoken = toTtsSpokenHole(`다음 홀은 ${holeLabel}입니다.`);
           const utter = new SpeechSynthesisUtterance(spoken);
           utter.lang = 'ko-KR';
           utter.rate = 1.05;
