@@ -143,8 +143,9 @@ export interface SpecialAwardWinner {
 export interface ClubMember {
   id: string;
   name: string;
-  role: 'PRESIDENT' | 'VICE_PRESIDENT' | 'MANAGER' | 'AUDITOR' | 'DIRECTOR' | 'CAPTAIN' | 'MEMBER' | string; // 회장 / 부회장 / 총무 / 감사 / 이사 / 경기위원장 / 회원 / 맞춤직책
+  role: 'PRESIDENT' | 'VICE_PRESIDENT' | 'MANAGER' | 'ASSISTANT_MANAGER' | 'AUDITOR' | 'DIRECTOR' | 'CAPTAIN' | 'MEMBER' | string; // 회장 / 부회장 / 총무 / 총무보조 / 감사 / 이사 / 경기위원장 / 회원 / 맞춤직책
   customRoleName?: string; // [NEW] 맞춤 직책명 직접 수정 (예: '수석부회장', '여성부회장', '고문' 등)
+  hasAssistantManagerPermission?: boolean; // [NEW] 총무 보조 권한 허용 여부 (인원 제한 없이 다수 지정 가능)
   avgStrokes?: number;
   roundsPlayed?: number;
   joinedAt: string;

@@ -299,6 +299,7 @@ export default function ClubGatheringHomePage() {
     memberName: string;
     currentRole: string;
     customRoleName?: string;
+    hasAssistantManagerPermission?: boolean;
   } | null>(null);
   useBackHandler(Boolean(roleModalMember), () => {
     setRoleModalMember(null);
@@ -615,6 +616,8 @@ export default function ClubGatheringHomePage() {
         return { text: '🥈 부회장', style: 'bg-amber-100 text-amber-900 border border-amber-300 font-black' };
       case 'MANAGER':
         return { text: '📋 총무', style: 'bg-emerald-600 text-white font-black shadow-2xs' };
+      case 'ASSISTANT_MANAGER':
+        return { text: '🛠️ 총무보조', style: 'bg-teal-600 text-white font-black shadow-2xs' };
       case 'AUDITOR':
         return { text: '⚖️ 감사', style: 'bg-indigo-100 text-indigo-900 border border-indigo-300 font-black' };
       case 'DIRECTOR':
@@ -1567,6 +1570,8 @@ ${shareUrl}`;
       ? '부회장'
       : newRole === 'MANAGER'
       ? '총무'
+      : newRole === 'ASSISTANT_MANAGER'
+      ? '총무 보조'
       : newRole === 'AUDITOR'
       ? '감사'
       : newRole === 'DIRECTOR'
@@ -1590,6 +1595,43 @@ ${shareUrl}`;
       showToast(`🎖️ '${memberName || '회원'}'님이 '${roleLabel}'(으)로 임명되었습니다.`);
       setRoleModalMember(null);
       setCustomRoleInput('');
+    }
+  };
+
+  // 총무 보조 권한 허용/해제 토글 (인원 제한 없이 몇 명이든 허용 가능)
+  const handleToggleAssistantPermission = (
+    clubId: string,
+    memberId: string,
+    memberName?: string,
+    nextGranted?: boolean
+  ) => {
+    const success = ClubStorage.toggleAssistantManagerPermission(clubId, memberId, nextGranted);
+    if (success) {
+      refreshAllData();
+      const updated = ClubStorage.getClubById(clubId);
+      if (updated && managingClub?.id === clubId) {
+        setManagingClub({ ...updated });
+      }
+      if (updated && selectedClubDetail?.id === clubId) {
+        setSelectedClubDetail({ ...updated });
+      }
+      const updatedMember = updated?.members.find((m) => m.id === memberId);
+      const isNowGranted = Boolean(updatedMember?.hasAssistantManagerPermission);
+      setRoleModalMember((prev) =>
+        prev && prev.memberId === memberId
+          ? {
+              ...prev,
+              currentRole: updatedMember?.role || prev.currentRole,
+              customRoleName: updatedMember?.customRoleName,
+              hasAssistantManagerPermission: isNowGranted,
+            }
+          : prev
+      );
+      showToast(
+        isNowGranted
+          ? `🔑 '${memberName || '회원'}'님에게 총무 보조 권한이 허용되었습니다.`
+          : `🔒 '${memberName || '회원'}'님의 총무 보조 권한이 해제되었습니다.`
+      );
     }
   };
 
@@ -5200,12 +5242,21 @@ ${shareUrl}`;
                                         memberName: m.name,
                                         currentRole: m.role,
                                         customRoleName: m.customRoleName,
+                                        hasAssistantManagerPermission: Boolean(m.hasAssistantManagerPermission),
                                       });
                                     }}
                                     className={`text-[10.5px] px-2 py-0.5 rounded-lg font-black cursor-pointer transition active:scale-95 shrink-0 ${roleBadge.style}`}
                                   >
                                     {roleBadge.text} ▾
                                   </button>
+                                  {m.hasAssistantManagerPermission &&
+                                    m.role !== 'MANAGER' &&
+                                    m.role !== 'PRESIDENT' &&
+                                    m.role !== 'ASSISTANT_MANAGER' && (
+                                      <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-300 font-black shrink-0">
+                                        🔑보조권한
+                                      </span>
+                                    )}
 
                                   {/* 직책 바로 옆: [남/여] + [일반부 ↔ 시니어] 2개 버튼 */}
                                   <button
@@ -6422,6 +6473,12 @@ ${shareUrl}`;
                       style: 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-950 font-black',
                     },
                     {
+                      role: 'ASSISTANT_MANAGER',
+                      label: isJapanese ? '🛠️ 総務補助' : '🛠️ 총무 보조',
+                      desc: isJapanese ? '複数任命可・運営補助' : '몇 명이든 복수 지정 · 살림/대회 보조',
+                      style: 'bg-teal-50 hover:bg-teal-100 border-teal-300 text-teal-950 font-black col-span-2',
+                    },
+                    {
                       role: 'PRESIDENT_MANAGER',
                       label: isJapanese ? '👑 会長兼総務' : '👑 회장 겸 총무',
                       desc: isJapanese ? '代表・事務兼任' : '1인 대표·총무 겸직',
@@ -6473,6 +6530,42 @@ ${shareUrl}`;
                   ))}
                 </div>
               </div>
+
+              {/* 1-2. 직책과 무관하게 총무 보조 권한 허용/해제 (인원 무제한) */}
+              {roleModalMember.currentRole !== 'PRESIDENT' && roleModalMember.currentRole !== 'MANAGER' && (
+                <div className="p-3 rounded-2xl bg-teal-50/80 border border-teal-200 flex items-center justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <div className="text-[11.5px] font-black text-teal-950 flex items-center gap-1">
+                      <span>🔑</span>
+                      <span>{isJapanese ? '総務補助権限を許可 (人数無制限)' : '총무 보조 권한 허용 (인원 무제한)'}</span>
+                    </div>
+                    <p className="text-[10px] text-teal-800/80 mt-0.5">
+                      {isJapanese
+                        ? '現在の役職を保ったまま名簿・会費・大会運営を補助できます'
+                        : '기존 직책을 유지한 채 명부·회비·대회 관리를 함께 도울 수 있습니다'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="btn-toggle-assistant-permission"
+                    onClick={() =>
+                      handleToggleAssistantPermission(
+                        activeRoleClub.id,
+                        roleModalMember.memberId,
+                        roleModalMember.memberName,
+                        !roleModalMember.hasAssistantManagerPermission
+                      )
+                    }
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-black transition active:scale-95 shrink-0 cursor-pointer border ${
+                      roleModalMember.hasAssistantManagerPermission
+                        ? 'bg-teal-700 text-white border-teal-800 shadow-xs'
+                        : 'bg-white text-teal-900 border-teal-300 hover:bg-teal-100'
+                    }`}
+                  >
+                    {roleModalMember.hasAssistantManagerPermission ? '허용 중 ON' : '권한 허용'}
+                  </button>
+                </div>
+              )}
 
               {/* 2. 맞춤 직책 직접 입력 / 수정 */}
               <div className="space-y-2 pt-2 border-t border-stone-200">
@@ -7003,6 +7096,7 @@ ${shareUrl}`;
                                         memberName: m.name,
                                         currentRole: m.role,
                                         customRoleName: m.customRoleName,
+                                        hasAssistantManagerPermission: Boolean(m.hasAssistantManagerPermission),
                                       });
                                     }}
                                     className={`text-[10.5px] px-2 py-0.5 rounded-lg font-black cursor-pointer transition active:scale-95 shrink-0 ${roleBadge.style}`}
@@ -7010,6 +7104,14 @@ ${shareUrl}`;
                                   >
                                     {roleBadge.text} ▾
                                   </button>
+                                  {m.hasAssistantManagerPermission &&
+                                    m.role !== 'MANAGER' &&
+                                    m.role !== 'PRESIDENT' &&
+                                    m.role !== 'ASSISTANT_MANAGER' && (
+                                      <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-300 font-black shrink-0">
+                                        🔑보조권한
+                                      </span>
+                                    )}
                                   <button
                                     type="button"
                                     data-testid={`btn-detail-gender-${cleanMName}`}

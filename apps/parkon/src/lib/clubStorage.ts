@@ -159,16 +159,19 @@ function isValidRealClubPersonName(raw?: string | null): boolean {
   return true;
 }
 
-export function getClubMemberRoleSortOrder(m: Pick<ClubMember, 'role' | 'customRoleName'>): number {
+export function getClubMemberRoleSortOrder(m: Pick<ClubMember, 'role' | 'customRoleName' | 'hasAssistantManagerPermission'>): number {
   const custom = (m.customRoleName || '').trim();
   const isPres =
     m.role === 'PRESIDENT' || (custom.includes('회장') && !custom.includes('부회장'));
   if (isPres) return 0;
-  const isMgr = m.role === 'MANAGER' || custom.includes('총무');
+  const isAssistMgr =
+    m.role === 'ASSISTANT_MANAGER' || custom.includes('총무보조') || custom.includes('총무 보조') || custom.includes('부총무');
+  const isMgr = !isAssistMgr && (m.role === 'MANAGER' || custom.includes('총무'));
   if (isMgr) return 1;
+  if (isAssistMgr) return 1.5;
   const isVp = m.role === 'VICE_PRESIDENT' || custom.includes('부회장');
   if (isVp) return 2;
-  if (m.role !== 'MEMBER' || Boolean(custom)) return 3;
+  if (m.role !== 'MEMBER' || Boolean(custom) || m.hasAssistantManagerPermission) return 3;
   return 4;
 }
 
@@ -4209,7 +4212,7 @@ ${shareUrl}`;
   updateMemberRole(
     clubId: string,
     memberId: string,
-    newRole: 'PRESIDENT' | 'VICE_PRESIDENT' | 'MANAGER' | 'PRESIDENT_MANAGER' | 'AUDITOR' | 'DIRECTOR' | 'CAPTAIN' | 'MEMBER' | string,
+    newRole: 'PRESIDENT' | 'VICE_PRESIDENT' | 'MANAGER' | 'ASSISTANT_MANAGER' | 'PRESIDENT_MANAGER' | 'AUDITOR' | 'DIRECTOR' | 'CAPTAIN' | 'MEMBER' | string,
     customRoleName?: string
   ): boolean {
     const list = this.getAllClubs();
@@ -4257,6 +4260,11 @@ ${shareUrl}`;
       });
       targetMember.role = 'PRESIDENT';
       targetMember.customRoleName = effectiveName && effectiveName !== '회장' ? effectiveName : undefined;
+    } else if (newRole === 'ASSISTANT_MANAGER' || effectiveName === '총무 보조' || effectiveName === '총무보조' || effectiveName === '부총무') {
+      // 총무 보조는 인원 제한 없이 몇 명이든 복수 지정 가능 (기존 회장/총무 해제 안 함)
+      targetMember.role = 'ASSISTANT_MANAGER';
+      targetMember.customRoleName = effectiveName && effectiveName !== '총무 보조' && effectiveName !== '총무보조' ? effectiveName : undefined;
+      targetMember.hasAssistantManagerPermission = true;
     } else if (newRole === 'MANAGER' || effectiveName === '총무') {
       club.members.forEach((m) => {
         if (m.id === memberId) return;
@@ -4275,11 +4283,41 @@ ${shareUrl}`;
     } else {
       targetMember.role = newRole;
       targetMember.customRoleName = effectiveName ? effectiveName : undefined;
+      if (newRole === 'MEMBER' && !effectiveName) {
+        targetMember.hasAssistantManagerPermission = false;
+      }
     }
 
     const normalized = normalizeClubRosterAndRoles(club).club;
     list[clubIdx] = normalized;
 
+    try {
+      localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(list));
+      triggerCloudClubSync();
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  // 총무 보조 권한 단독 허용/해제 (기존 직책을 유지하면서 몇 명이든 총무 보조 권한 부여 가능)
+  toggleAssistantManagerPermission(clubId: string, memberId: string, granted?: boolean): boolean {
+    const list = this.getAllClubs();
+    const clubIdx = list.findIndex((c) => c.id === clubId);
+    if (clubIdx === -1) return false;
+    const club = { ...list[clubIdx], members: (list[clubIdx].members || []).map((m) => ({ ...m })) };
+    const targetMember = club.members.find((m) => m.id === memberId);
+    if (!targetMember) return false;
+
+    const nextGranted = typeof granted === 'boolean' ? granted : !Boolean(targetMember.hasAssistantManagerPermission);
+    targetMember.hasAssistantManagerPermission = nextGranted;
+    if (!nextGranted && targetMember.role === 'ASSISTANT_MANAGER') {
+      targetMember.role = 'MEMBER';
+      targetMember.customRoleName = undefined;
+    }
+
+    const normalized = normalizeClubRosterAndRoles(club).club;
+    list[clubIdx] = normalized;
     try {
       localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(list));
       triggerCloudClubSync();
@@ -5434,9 +5472,11 @@ ${shareUrl}`;
       const customRole = (myMember?.customRoleName || '').trim();
       const isExecRole = Boolean(
         myMember &&
-          (['MANAGER', 'PRESIDENT', 'VICE_PRESIDENT', 'CAPTAIN'].includes(myMember.role) ||
+          (['MANAGER', 'ASSISTANT_MANAGER', 'PRESIDENT', 'VICE_PRESIDENT', 'CAPTAIN'].includes(myMember.role) ||
+            myMember.hasAssistantManagerPermission === true ||
             customRole.includes('회장') ||
-            customRole.includes('총무'))
+            customRole.includes('총무') ||
+            customRole.includes('부총무'))
       );
       const cleanMgr = cleanClubPersonBaseName(club.managerName);
       const cleanPres = cleanClubPersonBaseName(club.presidentName);
@@ -5451,7 +5491,7 @@ ${shareUrl}`;
       if ((club.members || []).length === 1 && myMember) {
         return true;
       }
-      if (myMember && myMember.role === 'MEMBER') {
+      if (myMember && myMember.role === 'MEMBER' && !myMember.hasAssistantManagerPermission) {
         return false;
       }
     }
