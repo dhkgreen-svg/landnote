@@ -1304,10 +1304,13 @@ function NewRoundForm() {
           <div className="flex items-center justify-between">
             <span className="text-sm font-black flex items-center gap-1.5 text-teal-200">
               <span>🏌️</span>
-              <span>티박스 선택 (일반골프 18홀 · Par 72)</span>
+              <span>{isJapanese ? 'ティーボックス選択 (通常ゴルフ 18H · Par 72)' : '티박스 선택 (일반골프 18홀 · Par 72)'}</span>
             </span>
             <span className="text-[11px] font-bold bg-teal-500/20 text-teal-200 px-2 py-0.5 rounded-full border border-teal-400/40">
-              {TEE_BOX_OPTIONS.find((t) => t.id === teeBox)?.label}
+              {(() => {
+                const found = TEE_BOX_OPTIONS.find((t) => t.id === teeBox);
+                return found ? (isJapanese ? found.labelJa : found.label) : teeBox;
+              })()}
             </span>
           </div>
           <div className="grid grid-cols-5 gap-1.5">
@@ -1326,7 +1329,7 @@ function NewRoundForm() {
                   }`}
                 >
                   <span className={`w-3 h-3 rounded-full border ${opt.dotClass}`} />
-                  <span className="truncate max-w-full">{opt.shortLabel}</span>
+                  <span className="truncate max-w-full">{isJapanese ? opt.shortLabelJa : opt.shortLabel}</span>
                 </button>
               );
             })}
@@ -1370,7 +1373,7 @@ function NewRoundForm() {
               >
                 <span className="font-black text-sm whitespace-nowrap">
                   {isGolfMode
-                    ? (letter === 'A' ? 'OUT (1~9H)' : letter === 'B' ? 'IN (10~18H)' : `${letter}코스`)
+                    ? (letter === 'A' ? 'OUT (1~9H)' : letter === 'B' ? 'IN (10~18H)' : `${letter}${isJapanese ? 'コース' : '코스'}`)
                     : `${letter}${isJapanese ? 'コース' : '코스'}`}
                 </span>
                 {isSelected && (

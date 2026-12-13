@@ -69,7 +69,9 @@ export function useSportMode(): [SportMode, (mode: SportMode) => void] {
 export interface TeeBoxOption {
   id: GolfTeeBox;
   label: string;
+  labelJa: string;
   shortLabel: string;
+  shortLabelJa: string;
   dotClass: string;
   badgeClass: string;
 }
@@ -78,45 +80,55 @@ export const TEE_BOX_OPTIONS: TeeBoxOption[] = [
   {
     id: 'BLACK',
     label: '블랙 티',
+    labelJa: 'ブラックティー',
     shortLabel: '블랙',
+    shortLabelJa: 'ブラック',
     dotClass: 'bg-slate-900 border-slate-600',
     badgeClass: 'bg-slate-900 text-white border-slate-700',
   },
   {
     id: 'BLUE',
     label: '블루 티',
+    labelJa: 'ブルーティー',
     shortLabel: '블루',
+    shortLabelJa: 'ブルー',
     dotClass: 'bg-blue-600 border-blue-400',
     badgeClass: 'bg-blue-700 text-white border-blue-500',
   },
   {
     id: 'WHITE',
     label: '화이트 티 (기본)',
+    labelJa: 'ホワイトティー (基本)',
     shortLabel: '화이트(기본)',
+    shortLabelJa: 'ホワイト(基本)',
     dotClass: 'bg-white border-slate-400',
     badgeClass: 'bg-white text-slate-900 border-slate-300',
   },
   {
     id: 'SILVER',
     label: '실버 티 (시니어)',
+    labelJa: 'シルバーティー (シニア)',
     shortLabel: '실버(시니어)',
+    shortLabelJa: 'シルバー(シニア)',
     dotClass: 'bg-slate-300 border-slate-500',
     badgeClass: 'bg-slate-200 text-slate-900 border-slate-400',
   },
   {
     id: 'RED',
     label: '레드 티 (레이디)',
+    labelJa: 'レッドティー (レディース)',
     shortLabel: '레드(레이디)',
+    shortLabelJa: 'レッド(レディース)',
     dotClass: 'bg-rose-500 border-rose-300',
     badgeClass: 'bg-rose-600 text-white border-rose-400',
   },
 ];
 
-export const TEE_SHOT_OPTIONS: { id: GolfTeeShotResult; label: string; short: string; badgeClass: string }[] = [
-  { id: 'FAIRWAY', label: '페어웨이 안착', short: '페어웨이', badgeClass: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50' },
-  { id: 'ROUGH_LEFT', label: '좌측 러프', short: '좌러프', badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-400/50' },
-  { id: 'ROUGH_RIGHT', label: '우측 러프', short: '우러프', badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-400/50' },
-  { id: 'OB_HAZARD', label: 'OB / 해저드', short: 'OB/해저드', badgeClass: 'bg-rose-500/25 text-rose-200 border-rose-400/60' },
+export const TEE_SHOT_OPTIONS: { id: GolfTeeShotResult; label: string; labelJa: string; short: string; shortJa: string; badgeClass: string }[] = [
+  { id: 'FAIRWAY', label: '페어웨이 안착', labelJa: 'フェアウェイキープ', short: '페어웨이', shortJa: 'フェアウェイ', badgeClass: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50' },
+  { id: 'ROUGH_LEFT', label: '좌측 러프', labelJa: '左ラフ', short: '좌러프', shortJa: '左ラフ', badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-400/50' },
+  { id: 'ROUGH_RIGHT', label: '우측 러프', labelJa: '右ラフ', short: '우러프', shortJa: '右ラフ', badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-400/50' },
+  { id: 'OB_HAZARD', label: 'OB / 해저드', labelJa: 'OB / ハザード', short: 'OB/해저드', shortJa: 'OB/ハザード', badgeClass: 'bg-rose-500/25 text-rose-200 border-rose-400/60' },
 ];
 
 export const GOLF_CLUB_OPTIONS: { id: GolfRecommendedClub; label: string }[] = [
@@ -135,9 +147,10 @@ export const GOLF_SHAPE_OPTIONS: { id: GolfHoleShape; label: string }[] = [
 
 export const DEFAULT_GOLF_COURSES: Course[] = REGULAR_GOLF_COURSES;
 
-export function getGolfHoleLabel(holeNumber: number): string {
-  if (holeNumber <= 9) return `OUT ${holeNumber}홀`;
-  return `IN ${holeNumber}홀`;
+export function getGolfHoleLabel(holeNumber: number, lang?: string): string {
+  const unit = lang === 'ja' ? '番' : lang === 'en' ? 'H' : '홀';
+  if (holeNumber <= 9) return `OUT ${holeNumber}${unit}`;
+  return `IN ${holeNumber}${unit}`;
 }
 
 export function isRegularGolfSession(session?: Partial<RoundSession> | null, course?: Partial<Course> | null): boolean {

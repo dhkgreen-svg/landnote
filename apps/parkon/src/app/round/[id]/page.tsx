@@ -2996,7 +2996,7 @@ export default function RoundPlayPage() {
                           : 'bg-white/15 hover:bg-white/25 text-white border-white/30'
                       }`}
                     >
-                      <span>📓 내 공략집</span>
+                      <span>{isJapanese ? '📓 マイ攻略メモ' : '📓 내 공략집'}</span>
                       {hasNote && (
                         <span
                           data-testid="round-yardage-badge-dot"
@@ -3191,7 +3191,7 @@ export default function RoundPlayPage() {
             <div className="flex items-center gap-1.5 pl-1 shrink-0">
               <div className="flex items-baseline gap-0.5">
                 <span className="text-[32px] sm:text-[42px] font-black text-yellow-300 drop-shadow-md tracking-tighter leading-none select-none" data-testid="scoring-hole-label">
-                  {isRegularGolfSession(session, course) ? getGolfHoleLabel(actualHoleNumber) : `${courseLetter}-${holeInCourse}`}
+                  {isRegularGolfSession(session, course) ? getGolfHoleLabel(actualHoleNumber, isJapanese ? 'ja' : isEnglish ? 'en' : 'ko') : `${courseLetter}-${holeInCourse}`}
                 </span>
                 {!isRegularGolfSession(session, course) && (
                   <span className="text-xs sm:text-sm font-black text-white/90 leading-none select-none">
@@ -3201,7 +3201,10 @@ export default function RoundPlayPage() {
               </div>
               {isRegularGolfSession(session, course) && session.teeBox && (
                 <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-teal-500/30 text-teal-200 border border-teal-400/50" data-testid="scoring-teebox-badge">
-                  {TEE_BOX_OPTIONS.find((t) => t.id === session.teeBox)?.shortLabel || session.teeBox}
+                  {(() => {
+                    const found = TEE_BOX_OPTIONS.find((t) => t.id === session.teeBox);
+                    return found ? (isJapanese ? found.shortLabelJa : found.shortLabel) : session.teeBox;
+                  })()}
                 </span>
               )}
               {(() => {
@@ -3216,9 +3219,9 @@ export default function RoundPlayPage() {
                         ? 'bg-amber-400 text-stone-950 border-yellow-200 shadow-sm'
                         : 'bg-white/15 hover:bg-white/25 text-white border-white/25'
                     }`}
-                    title="나만의 코스 공략집 열기"
+                    title={isJapanese ? 'マイコース攻略メモを開く' : '나만의 코스 공략집 열기'}
                   >
-                    <span>📓 공략</span>
+                    <span>{isJapanese ? '📓 攻略' : '📓 공략'}</span>
                     {hasNote && (
                       <span
                         data-testid="round-scoring-yardage-badge-dot"
@@ -3655,16 +3658,16 @@ export default function RoundPlayPage() {
                         let celebLabel: string | null = null;
                         let celebClass = '';
                         if (strokes === 1) {
-                          celebLabel = '🕳️ 홀인원 (HOLE-IN-ONE)!';
+                          celebLabel = isJapanese ? '🕳️ ホールインワン (HOLE-IN-ONE)!' : '🕳️ 홀인원 (HOLE-IN-ONE)!';
                           celebClass = 'bg-gradient-to-r from-amber-400 to-yellow-300 text-stone-950 border-amber-500';
                         } else if (diff <= -3) {
-                          celebLabel = '🦅 알바트로스 (-3)!';
+                          celebLabel = isJapanese ? '🦅 アルバトロス (-3)!' : '🦅 알바트로스 (-3)!';
                           celebClass = 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white border-purple-400';
                         } else if (diff === -2) {
-                          celebLabel = '🦅 이글 (-2)!';
+                          celebLabel = isJapanese ? '🦅 イーグル (-2)!' : '🦅 이글 (-2)!';
                           celebClass = 'bg-gradient-to-r from-amber-500 to-orange-500 text-white border-amber-300';
                         } else if (diff === -1) {
-                          celebLabel = '🐦 버디 (-1)!';
+                          celebLabel = isJapanese ? '🐦 バーディー (-1)!' : '🐦 버디 (-1)!';
                           celebClass = 'bg-gradient-to-r from-sky-500 to-blue-600 text-white border-sky-300';
                         }
                         if (!celebLabel) return null;
@@ -3679,7 +3682,7 @@ export default function RoundPlayPage() {
                               }}
                               className="bg-black/20 hover:bg-black/35 text-white px-2 py-0.5 rounded-lg text-[10px] font-black cursor-pointer"
                             >
-                              📸 기념 촬영
+                              {isJapanese ? '📸 記念撮影' : '📸 기념 촬영'}
                             </button>
                           </div>
                         );
@@ -3687,12 +3690,12 @@ export default function RoundPlayPage() {
 
                       {/* 퍼트(Putt) 수 칩: [0] [1] [2(기본)] [3] [4+] */}
                       <div className="flex items-center justify-between gap-1.5">
-                        <span className="text-[11px] font-black text-stone-600 shrink-0">퍼트</span>
+                        <span className="text-[11px] font-black text-stone-600 shrink-0">{isJapanese ? 'パット' : '퍼트'}</span>
                         <div className="grid grid-cols-5 gap-1 flex-1">
                           {[
                             { val: 0, label: '0' },
                             { val: 1, label: '1' },
-                            { val: 2, label: '2(기본)' },
+                            { val: 2, label: isJapanese ? '2(基本)' : '2(기본)' },
                             { val: 3, label: '3' },
                             { val: 4, label: '4+' },
                           ].map((pt) => {
@@ -3719,7 +3722,7 @@ export default function RoundPlayPage() {
 
                       {/* 티샷 결과 칩 */}
                       <div className="flex items-center justify-between gap-1.5">
-                        <span className="text-[11px] font-black text-stone-600 shrink-0">티샷</span>
+                        <span className="text-[11px] font-black text-stone-600 shrink-0">{isJapanese ? 'ティーショット' : '티샷'}</span>
                         <div className="grid grid-cols-4 gap-1 flex-1">
                           {TEE_SHOT_OPTIONS.map((ts) => {
                             const curTs = player.teeShots?.[actualHoleNumber];
@@ -3736,7 +3739,7 @@ export default function RoundPlayPage() {
                                     : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
                                 }`}
                               >
-                                {ts.short}
+                                {isJapanese ? ts.shortJa : ts.short}
                               </button>
                             );
                           })}
