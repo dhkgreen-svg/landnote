@@ -141,14 +141,6 @@ function drawBaseCourseDiagram(
     ctx.moveTo(teeCenterX, h * 0.84);
     ctx.quadraticCurveTo(teeCenterX, bendY, greenCx, greenCy);
     ctx.stroke();
-
-    // Bend point (IP) subtle marker
-    const ipX = 0.25 * teeCenterX + 0.5 * teeCenterX + 0.25 * greenCx;
-    const ipY = 0.25 * (h * 0.84) + 0.5 * bendY + 0.25 * greenCy;
-    ctx.fillStyle = 'rgba(253, 224, 71, 0.9)';
-    ctx.beginPath();
-    ctx.arc(ipX, ipY, 4.5, 0, Math.PI * 2);
-    ctx.fill();
     ctx.restore();
   }
 
@@ -365,6 +357,8 @@ export function YardageBookModal({
 }: YardageBookModalProps) {
   const [autoCloseRemaining, setAutoCloseRemaining] = useState<number>(autoCloseSeconds);
   const [autoClosePaused, setAutoClosePaused] = useState<boolean>(false);
+  const [hasUnsavedEdits, setHasUnsavedEdits] = useState<boolean>(false);
+  const [showCloseGuard, setShowCloseGuard] = useState<boolean>(false);
 
   useEffect(() => {
     if (!isOpen || autoCloseSeconds <= 0) {
@@ -429,6 +423,8 @@ export function YardageBookModal({
   const [stamps, setStamps] = useState<YardageStamp[]>([]);
   const [historyStack, setHistoryStack] = useState<('STROKE' | 'STAMP')[]>([]);
   const isDrawingRef = useRef<boolean>(false);
+  const draggingStampIdRef = useRef<string | null>(null);
+  const [isDraggingStamp, setIsDraggingStamp] = useState<boolean>(false);
   const currentStrokeRef = useRef<{ x: number; y: number }[]>([]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
@@ -452,6 +448,8 @@ export function YardageBookModal({
     setOcrStatusMsg(null);
     setActiveTool('VIEW');
     setObPolyPoints([]);
+    setHasUnsavedEdits(false);
+    setShowCloseGuard(false);
     scrollBodyRef.current?.scrollTo({ top: 0 });
     setAutoOpenInRound(YardageBookStorage.getAutoOpenInRound());
     setAutoCloseTimerSec(YardageBookStorage.getAutoCloseSeconds());
@@ -645,7 +643,31 @@ export function YardageBookModal({
         const px = sp.x * w;
         const py = sp.y * h;
         ctx.save();
-        if (sp.type === 'PUTT_SPOT' || sp.type === 'TEE_TARGET' || sp.type === 'OBSTACLE') {
+        if (sp.type === 'OBSTACLE') {
+          // Distinct amber/orange warning triangle (▲) for obstacles
+          const r = 13;
+          ctx.beginPath();
+          ctx.moveTo(px, py - r);
+          ctx.lineTo(px + r * 0.96, py + r * 0.78);
+          ctx.lineTo(px - r * 0.96, py + r * 0.78);
+          ctx.closePath();
+          ctx.lineJoin = 'round';
+          ctx.fillStyle = '#F59E0B';
+          ctx.fill();
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+          ctx.strokeStyle = '#1C1917';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.font = '11px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('🌳', px, py + 2.5);
+          ctx.restore();
+          return;
+        }
+        if (sp.type === 'PUTT_SPOT' || sp.type === 'TEE_TARGET') {
           // Icon-only circular marker (ball size)
           const radius = sp.type === 'TEE_TARGET' ? 10 : 12;
           ctx.fillStyle = meta.badgeColor;
@@ -658,7 +680,7 @@ export function YardageBookModal({
           ctx.font = sp.type === 'TEE_TARGET' ? '11px sans-serif' : '13px sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(sp.type === 'TEE_TARGET' ? '🎯' : sp.type === 'OBSTACLE' ? '🌳' : '⛳', px, py + 1);
+          ctx.fillText(sp.type === 'TEE_TARGET' ? '🎯' : '⛳', px, py + 1);
           ctx.restore();
           return;
         }
@@ -701,9 +723,20 @@ export function YardageBookModal({
   };
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (activeTool === 'VIEW') return;
-    e.preventDefault();
     const pt = getNormalizedCoords(e);
+    if (activeTool === 'VIEW') {
+      const hit = [...stamps]
+        .reverse()
+        .find((sp) => Math.hypot(pt.x - sp.x, pt.y - sp.y) <= 0.085);
+      if (hit) {
+        e.preventDefault();
+        draggingStampIdRef.current = hit.id;
+        setIsDraggingStamp(true);
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      }
+      return;
+    }
+    e.preventDefault();
 
     if (activeTool === 'OB_POLY') {
       setObPolyPoints((prev) => [...prev, pt]);
@@ -721,7 +754,9 @@ export function YardageBookModal({
       setStamps(nextStamps);
       setHistoryStack((prev) => [...prev, 'STAMP']);
       setActiveTool('VIEW');
-    setObPolyPoints([]); // 스탬프도 1회 배치 후 자동 잠금
+    setObPolyPoints([]);
+    setHasUnsavedEdits(false);
+    setShowCloseGuard(false); // 스탬프도 1회 배치 후 자동 잠금
       return;
     }
 
@@ -732,6 +767,15 @@ export function YardageBookModal({
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (draggingStampIdRef.current) {
+      e.preventDefault();
+      const pt = getNormalizedCoords(e);
+      const targetId = draggingStampIdRef.current;
+      setStamps((prev) =>
+        prev.map((sp) => (sp.id === targetId ? { ...sp, x: pt.x, y: pt.y } : sp))
+      );
+      return;
+    }
     if (!isDrawingRef.current || (activeTool !== 'PEN' && activeTool !== 'OB_LINE')) return;
     e.preventDefault();
     const pt = getNormalizedCoords(e);
@@ -740,6 +784,11 @@ export function YardageBookModal({
   };
 
   const handleCanvasPointerUp = () => {
+    if (draggingStampIdRef.current) {
+      draggingStampIdRef.current = null;
+      setIsDraggingStamp(false);
+      return;
+    }
     if (!isDrawingRef.current) return;
     isDrawingRef.current = false;
     const pts = currentStrokeRef.current;
@@ -754,7 +803,9 @@ export function YardageBookModal({
       setStrokes(nextStrokes);
       setHistoryStack((prev) => [...prev, 'STROKE']);
       setActiveTool('VIEW');
-    setObPolyPoints([]); // 🌟 [대표님 지시]: 1회 그리기 완료 후 즉시 잠금('VIEW')으로 복귀!
+    setObPolyPoints([]);
+    setHasUnsavedEdits(false);
+    setShowCloseGuard(false); // 🌟 [대표님 지시]: 1회 그리기 완료 후 즉시 잠금('VIEW')으로 복귀!
     }
   };
 
@@ -951,13 +1002,24 @@ export function YardageBookModal({
     onClose();
   };
 
-  useBackHandler(isOpen, onClose);
+  const requestSafeClose = () => {
+    if (hasUnsavedEdits) {
+      setShowCloseGuard(true);
+      return;
+    }
+    onClose();
+  };
+
+  useBackHandler(isOpen, requestSafeClose);
 
   if (!isOpen) return null;
 
   return (
     <div
       data-testid="yardage-book-modal"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) requestSafeClose();
+      }}
       className="fixed inset-0 z-[75] bg-black/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 animate-fadeIn"
     >
       <div
@@ -965,9 +1027,13 @@ export function YardageBookModal({
         onPointerDownCapture={(e) => {
           if ((e.target as HTMLElement | null)?.closest('[data-testid="btn-yardage-timer-pause"]')) return;
           if (autoCloseSeconds > 0 && !autoClosePaused) setAutoClosePaused(true);
+          if ((e.target as HTMLElement | null)?.closest('[data-testid="yardage-scroll-body"]')) {
+            setHasUnsavedEdits(true);
+          }
         }}
         onInputCapture={() => {
           if (autoCloseSeconds > 0 && !autoClosePaused) setAutoClosePaused(true);
+          setHasUnsavedEdits(true);
         }}
       >
         {/* 상단 단일 줄 헤더: [홀/파/거리] + [대형 타이머] + [정지 / 끄기] */}
@@ -1015,36 +1081,66 @@ export function YardageBookModal({
               type="button"
               data-testid="btn-yardage-header-confirm-close"
               onClick={() => {
-                const isModified =
-                  hasExistingNote ||
-                  strokes.length > 0 ||
-                  stamps.length > 0 ||
-                  memo.trim() !== '' ||
-                  holeShape !== 'STRAIGHT' ||
-                  greenAngle !== 0 ||
-                  backSpace !== '여유' ||
-                  sideSpace !== '여유' ||
-                  aimingPoint !== '깃대' ||
-                  customAiming.trim() !== '' ||
-                  targetScore !== '파 세이브(3~4타)' ||
-                  targetDistance !== initialSwingRef.current ||
-                  Boolean(paperNotePhotoUrl);
-                if (isModified) {
-                  persistCurrentNote();
-                }
+                persistCurrentNote();
+                setHasUnsavedEdits(false);
                 onClose();
               }}
-              aria-label="끄기"
-              className="px-2.5 py-2 rounded-xl bg-stone-800 hover:bg-stone-700 text-white font-black text-xs shadow-md border border-white/25 flex items-center gap-1 cursor-pointer active:scale-95 transition shrink-0 whitespace-nowrap"
+              aria-label="임시저장 후 닫기"
+              className="px-3.5 py-2.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-stone-950 font-black text-sm shadow-lg border-2 border-yellow-200 flex items-center gap-1 cursor-pointer active:scale-95 transition shrink-0 whitespace-nowrap"
             >
-              <X className="w-3.5 h-3.5 stroke-[3]" />
-              <span>{isJapanese ? '閉じる' : '끄기'}</span>
+              <Check className="w-4 h-4 stroke-[3]" />
+              <span>{isJapanese ? '一時保存' : '임시저장'}</span>
             </button>
           </div>
         </div>
 
+        {/* 수정 중 실수 닫힘 방지 확인 바 */}
+        {showCloseGuard && (
+          <div
+            data-testid="yardage-unsaved-guard"
+            className="px-3.5 py-2.5 bg-amber-50 border-b-2 border-amber-400 flex flex-wrap items-center justify-between gap-2 shrink-0"
+          >
+            <span className="text-xs font-black text-amber-950">
+              {isJapanese ? '⚠️ 編集中の内容があります' : '⚠️ 수정 중인 내용이 있습니다'}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleSave}
+                className="px-2.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-black cursor-pointer"
+              >
+                {isJapanese ? '💾 保存して閉じる' : '💾 저장 후 닫기'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCloseGuard(false);
+                  onClose();
+                }}
+                className="px-2.5 py-1.5 rounded-xl bg-stone-200 hover:bg-stone-300 text-stone-800 text-[11px] font-black cursor-pointer"
+              >
+                {isJapanese ? '保存せず閉じる' : '저장 안 하고 닫기'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCloseGuard(false)}
+                className="px-2.5 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-900 text-[11px] font-black cursor-pointer"
+              >
+                {isJapanese ? '編集を続ける' : '계속 수정'}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* 스크롤 본문 */}
-        <div ref={scrollBodyRef} className="p-3.5 sm:p-4 overflow-y-auto space-y-3.5 flex-1">
+        <div
+          ref={scrollBodyRef}
+          data-testid="yardage-scroll-body"
+          onScrollCapture={() => {
+            if (autoCloseSeconds > 0 && !autoClosePaused) setAutoClosePaused(true);
+          }}
+          className="p-3.5 sm:p-4 overflow-y-auto space-y-3.5 flex-1"
+        >
           {/* ② 중앙 인터랙티브 코스 도면 (손가락 드로잉 & 스탬프) */}
           <div className="bg-stone-900 text-white rounded-2xl p-3 space-y-2 border border-stone-700">
             <div className="flex items-center justify-between gap-2">
@@ -1230,13 +1326,20 @@ export function YardageBookModal({
                   onPointerMove={handleCanvasPointerMove}
                   onPointerUp={handleCanvasPointerUp}
                   onPointerCancel={handleCanvasPointerUp}
-                  style={{ touchAction: activeTool === 'VIEW' ? 'pan-y' : 'none' }}
+                  style={{ touchAction: isDraggingStamp || activeTool !== 'VIEW' ? 'none' : 'pan-y' }}
                   className={`w-full h-auto block ${
-                    activeTool === 'VIEW' ? 'cursor-default' : 'cursor-crosshair'
+                    isDraggingStamp ? 'cursor-grabbing' : activeTool === 'VIEW' ? 'cursor-grab' : 'cursor-crosshair'
                   }`}
                 />
               </div>
             </div>
+            {stamps.length > 0 && activeTool === 'VIEW' && (
+              <div className="text-[10px] text-emerald-200/80 font-bold text-right">
+                {isJapanese
+                  ? '💡 配置したアイコンはドラッグして位置を移動できます'
+                  : '💡 배치한 표식(티샷위치·장애물·OB 등)은 눌러서 끌어 이동할 수 있습니다'}
+              </div>
+            )}
 
             {/* [일반골프 전용] 티샷 추천 클럽 · 코스 형태 · 내 골프백 비거리 추천 · 그린 스피드 · 핀 위치 */}
             {sportType === 'GOLF' && (
@@ -1872,7 +1975,7 @@ export function YardageBookModal({
           <div className="pt-1 pb-8 flex items-center gap-1.5">
             <button
               type="button"
-              onClick={onClose}
+              onClick={requestSafeClose}
               className="px-3 py-3 rounded-2xl bg-stone-100 hover:bg-stone-200 border border-stone-300 font-black text-xs text-stone-700 cursor-pointer shrink-0"
             >
               닫기
