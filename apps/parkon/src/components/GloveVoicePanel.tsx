@@ -1,13 +1,14 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, RotateCcw, Volume2 } from 'lucide-react';
+import { Mic, MicOff, RotateCcw, Settings, Volume2, VolumeX, X } from 'lucide-react';
 import {
   pickBestVoiceCommand,
   VoiceCommandResult,
   VoicePlayerRef,
 } from '@/lib/voiceScoringParser';
 import { requestWakeLock } from '@/lib/storage';
+import { useBackHandler } from '@/lib/backNavigation';
 
 interface GloveVoicePanelProps {
   enabled: boolean;
@@ -46,7 +47,33 @@ export function GloveVoicePanel({
   onPromptPlayerChange,
 }: GloveVoicePanelProps) {
   const [supported, setSupported] = useState(true);
-  const [holeAnnounceEnabled, setHoleAnnounceEnabled] = useState(true);
+  const [voiceMuted, setVoiceMuted] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        return localStorage.getItem('parkon_hybrid_voice_muted_v1') === '1';
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  });
+  const [showSoundSettingsModal, setShowSoundSettingsModal] = useState<boolean>(false);
+  useBackHandler(showSoundSettingsModal, () => setShowSoundSettingsModal(false));
+
+  const voiceMutedRef = useRef(voiceMuted);
+  useEffect(() => {
+    voiceMutedRef.current = voiceMuted;
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('parkon_hybrid_voice_muted_v1', voiceMuted ? '1' : '0');
+        if (voiceMuted && 'speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+        }
+      } catch {}
+    }
+  }, [voiceMuted]);
+
+  const [holeAnnounceEnabled] = useState(true);
   const [isListening, setIsListening] = useState(false);
   const [heardText, setHeardText] = useState('');
   const [statusPrompt, setStatusPrompt] = useState('');
@@ -271,8 +298,9 @@ export function GloveVoicePanel({
     }
     const mySpeechId = ++speechSessionIdRef.current;
 
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      if (enabledRef.current) startRecognitionNow();
+    if (voiceMutedRef.current || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      isSpeakingRef.current = false;
+      if (enabledRef.current && !voiceMutedRef.current) startRecognitionNow();
       return;
     }
 
@@ -575,12 +603,12 @@ export function GloveVoicePanel({
       // 홀 이동 시에는 마이크를 켜지 않고 안내만 1회 송출 (점보 버튼 터치 시 마이크 ON)
       const isHoleTransition = prevActiveHoleRef.current !== null && prevActiveHoleRef.current !== actualHoleNumber;
       prevActiveHoleRef.current = actualHoleNumber;
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      const prefix = isHoleTransition ? '다음 홀은 ' : '';
+      const cleanMsg = `${prefix}${holeLabel}입니다.`.replace(/([A-Z])-/g, '$1 ');
+      setStatusPrompt(cleanMsg);
+      if (!voiceMutedRef.current && typeof window !== 'undefined' && 'speechSynthesis' in window) {
         try {
           window.speechSynthesis.cancel();
-          const prefix = isHoleTransition ? '다음 홀은 ' : '';
-          const cleanMsg = `${prefix}${holeLabel}입니다.`.replace(/([A-Z])-/g, '$1 ');
-          setStatusPrompt(cleanMsg);
           const utter = new SpeechSynthesisUtterance(toTtsSpokenHole(cleanMsg));
           utter.lang = 'ko-KR';
           utter.rate = 1.05;
@@ -624,55 +652,109 @@ export function GloveVoicePanel({
     }
   }, [enabled, actualHoleNumber, holeLabel, holeAnnounceEnabled]);
 
-  if (!isLeader || !supported) return null;
+  if (!isLeader || !supported || !enabled) return null;
 
-  if (!enabled) {
-    return (
-      <div className="flex items-center gap-1.5 w-full">
-        <button
-          type="button"
-          data-testid="btn-glove-voice-toggle"
-          onClick={() => onToggle(true)}
-          className="flex-1 min-w-0 py-2.5 px-3 rounded-2xl bg-gradient-to-r from-indigo-900 via-purple-900 to-indigo-950 hover:from-indigo-800 hover:to-purple-900 text-white border border-indigo-400/50 shadow-sm flex items-center justify-between gap-2 transition active:scale-[0.99] cursor-pointer"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-7 h-7 rounded-xl bg-amber-400 text-stone-950 flex items-center justify-center shrink-0">
-              <Mic className="w-4 h-4 stroke-[2.5]" />
-            </span>
-            <div className="text-left min-w-0">
-              <p className="text-xs font-black leading-tight truncate">
-                🎙️ 장갑 모드 켜기 (말로 타수 입력)
-              </p>
-              <p className="text-[10px] text-indigo-200 font-semibold truncate">
-                {holeAnnounceEnabled
-                  ? '홀 이동 시 자동 음성 안내 켜짐 · 말로 입력하려면 켜기'
-                  : '안드로이드 최적화 · 1번 터치로 9홀까지 말로 진행'}
-              </p>
+  const soundSettingsModal = showSoundSettingsModal ? (
+    <div
+      data-testid="modal-hybrid-sound-settings"
+      className="fixed inset-0 z-[110] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+      onClick={() => setShowSoundSettingsModal(false)}
+    >
+      <div
+        className="bg-white rounded-3xl w-full max-w-sm shadow-2xl border border-stone-200 overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="bg-gradient-to-r from-emerald-800 to-teal-900 text-white p-4 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Settings className="w-5 h-5 text-amber-300" />
+            <div>
+              <h4 className="font-black text-sm">음성 안내 · 무음 모드 설정</h4>
+              <p className="text-[11px] text-emerald-200">라운드 중 소리 사용 여부를 선택하세요</p>
             </div>
           </div>
-          <span className="text-[11px] font-black bg-amber-400 text-stone-950 px-2.5 py-1 rounded-xl shrink-0">
-            켜기
-          </span>
-        </button>
-        <button
-          type="button"
-          data-testid="btn-hole-announce-toggle"
-          onClick={() => setHoleAnnounceEnabled((prev) => !prev)}
-          title={holeAnnounceEnabled ? '홀 이동 음성 안내 끄기' : '홀 이동 음성 안내 켜기'}
-          className={`py-2.5 px-2.5 rounded-2xl border shadow-sm text-xs font-black shrink-0 transition active:scale-95 cursor-pointer flex flex-col items-center justify-center ${
-            holeAnnounceEnabled
-              ? 'bg-emerald-800 text-white border-emerald-500'
-              : 'bg-stone-200 text-stone-600 border-stone-300'
-          }`}
-        >
-          <Volume2 className="w-4 h-4" />
-          <span className="text-[9px] leading-none mt-0.5">
-            {holeAnnounceEnabled ? '홀안내' : '무음'}
-          </span>
-        </button>
+          <button
+            type="button"
+            onClick={() => setShowSoundSettingsModal(false)}
+            className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-4 space-y-2.5">
+          <button
+            type="button"
+            data-testid="btn-sound-mode-voice"
+            onClick={() => {
+              setVoiceMuted(false);
+              setShowSoundSettingsModal(false);
+            }}
+            className={`w-full p-3.5 rounded-2xl border-2 text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+              !voiceMuted
+                ? 'bg-emerald-50 border-emerald-500 ring-2 ring-emerald-500/20'
+                : 'bg-white border-stone-200 hover:bg-stone-50'
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <span className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                <Volume2 className="w-5 h-5" />
+              </span>
+              <div>
+                <div className="text-sm font-black text-stone-900">🔊 음성 안내 켜기 (기본)</div>
+                <div className="text-[11px] text-stone-500 font-semibold">
+                  홀 이동 안내 · 선수 호명 · 음성/터치 동시 입력
+                </div>
+              </div>
+            </div>
+            {!voiceMuted && (
+              <span className="text-[10px] font-black bg-emerald-600 text-white px-2 py-0.5 rounded-full shrink-0">
+                사용 중
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            data-testid="btn-sound-mode-mute"
+            onClick={() => {
+              setVoiceMuted(true);
+              setShowSoundSettingsModal(false);
+            }}
+            className={`w-full p-3.5 rounded-2xl border-2 text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+              voiceMuted
+                ? 'bg-amber-50 border-amber-500 ring-2 ring-amber-500/20'
+                : 'bg-white border-stone-200 hover:bg-stone-50'
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <span className="w-10 h-10 rounded-xl bg-stone-800 text-amber-300 flex items-center justify-center shrink-0">
+                <VolumeX className="w-5 h-5" />
+              </span>
+              <div>
+                <div className="text-sm font-black text-stone-900">🔇 무음 모드 (조용한 라운드)</div>
+                <div className="text-[11px] text-stone-500 font-semibold">
+                  음성 소리 없이 화면 원형 안내와 터치로만 조용히 진행
+                </div>
+              </div>
+            </div>
+            {voiceMuted && (
+              <span className="text-[10px] font-black bg-amber-500 text-stone-950 px-2 py-0.5 rounded-full shrink-0">
+                사용 중
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowSoundSettingsModal(false)}
+            className="w-full py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 text-xs font-black cursor-pointer"
+          >
+            닫기
+          </button>
+        </div>
       </div>
-    );
-  }
+    </div>
+  ) : null;
 
   if (!isScoringStarted) {
     const cleanHoleDisplay = holeLabel.replace(/([A-Z])-/g, '$1 ');
@@ -710,17 +792,34 @@ export function GloveVoicePanel({
 
         <div className="flex flex-col items-center gap-2 text-center">
           <span className="text-[11px] font-bold text-emerald-200/80">
-            💤 이동 중 마이크 꺼짐 (배터리·오작동 0%)
+            {voiceMuted ? '🔇 무음 모드 실행 중 (소리 없음)' : '💤 이동 중 마이크 꺼짐 (배터리·오작동 0%)'}
           </span>
-          <button
-            type="button"
-            data-testid="btn-glove-voice-stop"
-            onClick={() => onToggle(false)}
-            className="px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white/90 text-xs font-black border border-white/20 cursor-pointer transition active:scale-95"
-          >
-            일반 모드만 쓰기 (원 끄기)
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="btn-idle-mute-toggle"
+              onClick={() => setVoiceMuted((prev) => !prev)}
+              className={`px-3.5 py-2 rounded-full text-xs font-black border cursor-pointer transition active:scale-95 flex items-center gap-1.5 ${
+                voiceMuted
+                  ? 'bg-amber-400 text-stone-950 border-amber-300 shadow-sm'
+                  : 'bg-white/15 hover:bg-white/25 text-white/95 border-white/25'
+              }`}
+            >
+              {voiceMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+              <span>{voiceMuted ? '무음 모드 ON' : '음성 안내 ON'}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="btn-idle-sound-settings"
+              onClick={() => setShowSoundSettingsModal(true)}
+              className="px-3.5 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white/95 text-xs font-black border border-white/25 cursor-pointer transition active:scale-95 flex items-center gap-1"
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span>설정</span>
+            </button>
+          </div>
         </div>
+        {soundSettingsModal}
       </div>
     );
   }
@@ -743,7 +842,11 @@ export function GloveVoicePanel({
           </span>
           <div className="min-w-0">
             <p className="text-xs font-black text-amber-300 truncate">
-              {isListening
+              {voiceMuted
+                ? awaitingNextHole
+                  ? '🔇 무음 · 아래 확인 버튼으로 다음 홀 이동'
+                  : '🔇 무음 모드 · 터치로 타수 입력'
+                : isListening
                 ? awaitingNextHole
                   ? '🎙️ 맞으면 "확인"이라고 말씀하세요'
                   : '🎙️ 듣는 중... 숫자(타수)로 말씀하세요'
@@ -791,6 +894,18 @@ export function GloveVoicePanel({
           </button>
           <button
             type="button"
+            data-testid="btn-active-sound-settings"
+            onClick={() => setShowSoundSettingsModal(true)}
+            className={`px-2 py-1 rounded-lg text-[10px] font-black flex items-center gap-1 cursor-pointer ${
+              voiceMuted ? 'bg-amber-400 text-stone-950' : 'bg-white/15 hover:bg-white/25 text-white'
+            }`}
+            title="음성 안내 / 무음 모드 설정"
+          >
+            {voiceMuted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+            <span>{voiceMuted ? '무음' : '음성'}</span>
+          </button>
+          <button
+            type="button"
             data-testid="btn-glove-voice-pause"
             onClick={() => {
               speechSessionIdRef.current++;
@@ -811,6 +926,7 @@ export function GloveVoicePanel({
           인식됨: &ldquo;{heardText}&rdquo;
         </div>
       )}
+      {soundSettingsModal}
     </div>
   );
 }
