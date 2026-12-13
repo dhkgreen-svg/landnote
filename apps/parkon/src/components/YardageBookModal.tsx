@@ -810,14 +810,30 @@ export function YardageBookModal({
   };
 
   const finishObPoly = () => {
-    if (obPolyPoints.length >= 2) {
+    if (obPolyPoints.length === 1) {
+      const pt = obPolyPoints[0];
+      const newStamp: YardageStamp = {
+        id: `st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        type: 'OB',
+        x: pt.x,
+        y: pt.y,
+      };
+      const nextStamps = [...stamps, newStamp];
+      setStamps(nextStamps);
+      setHistoryStack((prev) => [...prev, 'STAMP']);
+      persistCurrentNote(strokes, nextStamps);
+      setHasUnsavedEdits(false);
+    } else if (obPolyPoints.length >= 2) {
       const newStroke: YardageStroke = {
         points: obPolyPoints,
         color: '#EF4444',
         kind: 'OB_LINE',
       };
-      setStrokes((prev) => [...prev, newStroke]);
+      const nextStrokes = [...strokes, newStroke];
+      setStrokes(nextStrokes);
       setHistoryStack((prev) => [...prev, 'STROKE']);
+      persistCurrentNote(nextStrokes, stamps);
+      setHasUnsavedEdits(false);
     }
     setObPolyPoints([]);
     setActiveTool('VIEW');
@@ -923,7 +939,9 @@ export function YardageBookModal({
     recognition.start();
   };
 
-  const persistCurrentNote = () => {
+  const persistCurrentNote = (overrideStrokes?: YardageStroke[], overrideStamps?: YardageStamp[]) => {
+    const finalStrokes = overrideStrokes ?? strokes;
+    const finalStamps = overrideStamps ?? stamps;
     const drawingDataUrl = canvasRef.current?.toDataURL('image/png') || '';
     const finalAiming = customAiming.trim() ? customAiming.trim() : aimingPoint;
     const note: YardageHoleNote = {
@@ -953,8 +971,8 @@ export function YardageBookModal({
       greenAngle,
       doglegAngle: holeShape !== 'STRAIGHT' ? doglegAngle : undefined,
       doglegBendPoint: holeShape !== 'STRAIGHT' ? doglegBendPoint : undefined,
-      strokes,
-      stamps,
+      strokes: finalStrokes,
+      stamps: finalStamps,
       drawingDataUrl,
       paperNotePhotoUrl,
       visibility: 'PRIVATE',
@@ -1085,11 +1103,11 @@ export function YardageBookModal({
                 setHasUnsavedEdits(false);
                 onClose();
               }}
-              aria-label="임시저장 후 닫기"
-              className="px-3.5 py-2.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-stone-950 font-black text-sm shadow-lg border-2 border-yellow-200 flex items-center gap-1 cursor-pointer active:scale-95 transition shrink-0 whitespace-nowrap"
+              aria-label="확인 및 닫기"
+              className="px-3.5 py-2.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-stone-950 font-black text-xs sm:text-sm shadow-lg border-2 border-yellow-200 flex items-center gap-1 cursor-pointer active:scale-95 transition shrink-0 whitespace-nowrap"
             >
               <Check className="w-4 h-4 stroke-[3]" />
-              <span>{isJapanese ? '一時保存' : '임시저장'}</span>
+              <span>{isJapanese ? '確認して閉じる' : '확인 및 닫기'}</span>
             </button>
           </div>
         </div>
@@ -1264,14 +1282,14 @@ export function YardageBookModal({
                     {isJapanese ? '✏️ 線で描く' : '✏️ 손으로 선 그리기'}
                   </button>
                 </div>
-                {activeTool === 'OB_POLY' && obPolyPoints.length >= 2 && (
+                {activeTool === 'OB_POLY' && obPolyPoints.length >= 1 && (
                   <button
                     type="button"
                     data-testid="btn-ob-poly-finish"
                     onClick={finishObPoly}
                     className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-white text-[10px] font-black cursor-pointer shrink-0 shadow-xs"
                   >
-                    ✓ {isJapanese ? '接続完了' : '연결 완료'}
+                    ✓ {isJapanese ? '確認' : '확인'}
                   </button>
                 )}
               </div>
