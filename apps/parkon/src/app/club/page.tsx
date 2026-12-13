@@ -182,6 +182,17 @@ export default function ClubGatheringHomePage() {
 
   // 클럽 환경 설정(톱니바퀴) 모달 및 안전 탈퇴/삭제 2중 확인 모달 상태
   const [clubSettingModal, setClubSettingModal] = useState<ParkGolfClub | null>(null);
+  const [isEditingClubInfo, setIsEditingClubInfo] = useState<boolean>(false);
+  const [editClubName, setEditClubName] = useState<string>('');
+  const [editClubRegion, setEditClubRegion] = useState<string>('');
+  const [editClubHomeCourseId, setEditClubHomeCourseId] = useState<string>('');
+  const [editClubHomeCourseName, setEditClubHomeCourseName] = useState<string>('');
+  const [editClubContactPhone, setEditClubContactPhone] = useState<string>('');
+  const [editClubDescription, setEditClubDescription] = useState<string>('');
+  useBackHandler(Boolean(clubSettingModal), () => {
+    setClubSettingModal(null);
+    setIsEditingClubInfo(false);
+  });
   const [confirmLeaveTarget, setConfirmLeaveTarget] = useState<ParkGolfClub | null>(null);
   const [confirmDeleteClubTarget, setConfirmDeleteClubTarget] = useState<ParkGolfClub | null>(null);
   const [memberRemoveTarget, setMemberRemoveTarget] = useState<{ clubId: string; clubName: string; memberId: string; memberName: string } | null>(null);
@@ -8924,7 +8935,10 @@ ${shareUrl}`;
               </div>
               <button
                 type="button"
-                onClick={() => setClubSettingModal(null)}
+                onClick={() => {
+                  setClubSettingModal(null);
+                  setIsEditingClubInfo(false);
+                }}
                 className="text-stone-400 hover:text-white p-1 rounded-lg cursor-pointer transition"
               >
                 <X className="w-5 h-5" />
@@ -8932,32 +8946,174 @@ ${shareUrl}`;
             </div>
 
             <div className="p-4 space-y-4 max-h-[75vh] overflow-y-auto text-xs text-stone-800">
-              {/* 1. 클럽 제원 및 기본 정보 표 */}
+              {/* 1. 클럽 제원 및 기본 정보 표 (이름·홈구장·지역·연락처·소개 수정 가능) */}
               <div className="bg-stone-50 rounded-2xl p-3.5 border border-stone-200 space-y-2.5">
-                <div className="text-xs font-black text-stone-900 flex items-center gap-1.5 border-b border-stone-200 pb-2">
-                  <span>📋</span>
-                  <span>{isJapanese ? 'クラブ基本情報表' : '클럽 기본 제원 표'}</span>
+                <div className="text-xs font-black text-stone-900 flex items-center justify-between gap-1.5 border-b border-stone-200 pb-2">
+                  <span className="flex items-center gap-1.5">
+                    <span>📋</span>
+                    <span>{isJapanese ? 'クラブ基本情報表' : '클럽 기본 제원 표'}</span>
+                  </span>
+                  {isClubExecutive(clubSettingModal) && !isEditingClubInfo && (
+                    <button
+                      type="button"
+                      data-testid="btn-edit-club-basic-info"
+                      onClick={() => {
+                        setEditClubName(clubSettingModal.name || '');
+                        setEditClubRegion(clubSettingModal.region || '');
+                        setEditClubHomeCourseId(clubSettingModal.homeCourseId || '');
+                        setEditClubHomeCourseName(clubSettingModal.homeCourseName || '');
+                        setEditClubContactPhone(clubSettingModal.contactPhone || '');
+                        setEditClubDescription(clubSettingModal.description || '');
+                        setIsEditingClubInfo(true);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black cursor-pointer transition active:scale-95"
+                    >
+                      ✏️ 정보 수정
+                    </button>
+                  )}
                 </div>
-                <div className="grid grid-cols-2 gap-2 text-[11px]">
-                  <div className="p-2 rounded-xl bg-white border border-stone-200/80">
-                    <span className="text-stone-400 font-bold block text-[10px]">{isJapanese ? '所属クラブ' : '소속 클럽'}</span>
-                    <span className="font-black text-stone-800 truncate block">{clubSettingModal.name}</span>
+
+                {isEditingClubInfo ? (
+                  <div className="space-y-2.5 text-xs">
+                    <div>
+                      <label className="text-[11px] font-black text-stone-700 block mb-1">클럽 이름 *</label>
+                      <input
+                        type="text"
+                        data-testid="input-edit-club-name"
+                        value={editClubName}
+                        onChange={(e) => setEditClubName(e.target.value)}
+                        placeholder="클럽 이름 입력"
+                        className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-stone-900 font-bold focus:outline-hidden focus:border-emerald-600"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-[11px] font-black text-stone-700 block mb-1">활동 지역</label>
+                        <input
+                          type="text"
+                          data-testid="input-edit-club-region"
+                          value={editClubRegion}
+                          onChange={(e) => setEditClubRegion(e.target.value)}
+                          placeholder="예: 경북 구미"
+                          className="w-full px-2.5 py-2 rounded-xl border border-stone-300 bg-white text-stone-900 font-bold focus:outline-hidden focus:border-emerald-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] font-black text-stone-700 block mb-1">문의 연락처</label>
+                        <input
+                          type="text"
+                          data-testid="input-edit-club-phone"
+                          value={editClubContactPhone}
+                          onChange={(e) => setEditClubContactPhone(e.target.value)}
+                          placeholder="010-0000-0000"
+                          className="w-full px-2.5 py-2 rounded-xl border border-stone-300 bg-white text-stone-900 font-bold focus:outline-hidden focus:border-emerald-600"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-black text-stone-700 block mb-1">홈 구장 선택 / 직접 입력</label>
+                      <select
+                        value={editClubHomeCourseId}
+                        onChange={(e) => {
+                          const cid = e.target.value;
+                          setEditClubHomeCourseId(cid);
+                          const found = allCourses.find((c) => c.id === cid);
+                          if (found) setEditClubHomeCourseName(found.name);
+                        }}
+                        className="w-full px-2.5 py-2 rounded-xl border border-stone-300 bg-white text-stone-900 font-bold mb-1.5 focus:outline-hidden focus:border-emerald-600"
+                      >
+                        <option value="">-- 등록된 구장에서 선택 --</option>
+                        {allCourses
+                          .filter((c) => (clubSettingModal.sportType === 'GOLF' ? c.sportType === 'GOLF' : c.sportType !== 'GOLF'))
+                          .map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} ({c.region})
+                            </option>
+                          ))}
+                      </select>
+                      <input
+                        type="text"
+                        data-testid="input-edit-club-homecourse"
+                        value={editClubHomeCourseName}
+                        onChange={(e) => setEditClubHomeCourseName(e.target.value)}
+                        placeholder="홈 구장 이름 직접 입력"
+                        className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-stone-900 font-bold focus:outline-hidden focus:border-emerald-600"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-black text-stone-700 block mb-1">클럽 소개글</label>
+                      <textarea
+                        rows={2}
+                        data-testid="input-edit-club-desc"
+                        value={editClubDescription}
+                        onChange={(e) => setEditClubDescription(e.target.value)}
+                        placeholder="클럽 소개, 모임 일정 등을 입력하세요"
+                        className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-stone-900 font-medium focus:outline-hidden focus:border-emerald-600 resize-none"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setIsEditingClubInfo(false)}
+                        className="flex-1 py-2 rounded-xl bg-stone-200 hover:bg-stone-300 text-stone-800 font-black cursor-pointer"
+                      >
+                        취소
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="btn-save-club-basic-info"
+                        onClick={() => {
+                          if (!editClubName.trim()) {
+                            showToast('⚠️ 클럽 이름을 입력해 주세요.');
+                            return;
+                          }
+                          const updated = ClubStorage.updateClubBasicInfo(clubSettingModal.id, {
+                            name: editClubName.trim(),
+                            region: editClubRegion.trim(),
+                            homeCourseId: editClubHomeCourseId || clubSettingModal.homeCourseId,
+                            homeCourseName: editClubHomeCourseName.trim() || clubSettingModal.homeCourseName,
+                            contactPhone: editClubContactPhone.trim(),
+                            description: editClubDescription.trim(),
+                          });
+                          if (updated) {
+                            setClubSettingModal({ ...updated });
+                            refreshAllData();
+                            setIsEditingClubInfo(false);
+                            showToast(`✅ '${updated.name}' 클럽 정보가 수정되었습니다.`);
+                          }
+                        }}
+                        className="flex-[2] py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black shadow-sm cursor-pointer"
+                      >
+                        💾 저장하기
+                      </button>
+                    </div>
                   </div>
-                  <div className="p-2 rounded-xl bg-white border border-stone-200/80">
-                    <span className="text-stone-400 font-bold block text-[10px]">{isJapanese ? 'ホームコース' : '홈 구장'}</span>
-                    <span className="font-black text-stone-800 truncate block">{clubSettingModal.homeCourseName}</span>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2 text-[11px]">
+                    <div className="p-2 rounded-xl bg-white border border-stone-200/80">
+                      <span className="text-stone-400 font-bold block text-[10px]">{isJapanese ? '所属クラブ' : '소속 클럽'}</span>
+                      <span className="font-black text-stone-800 truncate block">{clubSettingModal.name}</span>
+                    </div>
+                    <div className="p-2 rounded-xl bg-white border border-stone-200/80">
+                      <span className="text-stone-400 font-bold block text-[10px]">{isJapanese ? 'ホームコース' : '홈 구장'}</span>
+                      <span className="font-black text-stone-800 truncate block">{clubSettingModal.homeCourseName}</span>
+                    </div>
+                    <div className="p-2 rounded-xl bg-white border border-stone-200/80">
+                      <span className="text-stone-400 font-bold block text-[10px]">{isJapanese ? '会長 / 総務' : '회장 / 총무'}</span>
+                      <span className="font-bold text-stone-700 truncate block">
+                        {clubSettingModal.presidentName || (isJapanese ? '未指定' : '미지정')} / {clubSettingModal.managerName || (isJapanese ? '未指定' : '미지정')}
+                      </span>
+                    </div>
+                    <div className="p-2 rounded-xl bg-white border border-stone-200/80">
+                      <span className="text-stone-400 font-bold block text-[10px]">{isJapanese ? '登録会員' : '등록 회원'}</span>
+                      <span className="font-black text-emerald-700 block">{clubSettingModal.memberCount}{isJapanese ? '名' : '명'}</span>
+                    </div>
                   </div>
-                  <div className="p-2 rounded-xl bg-white border border-stone-200/80">
-                    <span className="text-stone-400 font-bold block text-[10px]">{isJapanese ? '会長 / 総務' : '회장 / 총무'}</span>
-                    <span className="font-bold text-stone-700 truncate block">
-                      {clubSettingModal.presidentName || (isJapanese ? '未指定' : '미지정')} / {clubSettingModal.managerName || (isJapanese ? '未指定' : '미지정')}
-                    </span>
-                  </div>
-                  <div className="p-2 rounded-xl bg-white border border-stone-200/80">
-                    <span className="text-stone-400 font-bold block text-[10px]">{isJapanese ? '登録会員' : '등록 회원'}</span>
-                    <span className="font-black text-emerald-700 block">{clubSettingModal.memberCount}{isJapanese ? '名' : '명'}</span>
-                  </div>
-                </div>
+                )}
               </div>
 
               {/* 2. 클럽 알림 및 기능 설정표 */}

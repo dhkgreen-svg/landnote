@@ -2887,6 +2887,50 @@ ${link}`;
     }
   },
 
+  // 클럽 기본 정보 수정 (이름·지역·홈구장·소개글·연락처)
+  updateClubBasicInfo(
+    clubId: string,
+    patch: {
+      name?: string;
+      region?: string;
+      homeCourseId?: string;
+      homeCourseName?: string;
+      description?: string;
+      contactPhone?: string;
+    }
+  ): ParkGolfClub | null {
+    if (typeof window === 'undefined') return null;
+    try {
+      const list = this.getAllClubs();
+      const idx = list.findIndex((c) => c.id === clubId);
+      if (idx === -1) return null;
+      const prev = list[idx];
+      const nextName = patch.name !== undefined && patch.name.trim() ? patch.name.trim() : prev.name;
+      const updated: ParkGolfClub = {
+        ...prev,
+        name: nextName,
+        region: patch.region !== undefined ? patch.region.trim() : prev.region,
+        homeCourseId: patch.homeCourseId !== undefined ? patch.homeCourseId : prev.homeCourseId,
+        homeCourseName:
+          patch.homeCourseName !== undefined && patch.homeCourseName.trim()
+            ? patch.homeCourseName.trim()
+            : prev.homeCourseName,
+        description: patch.description !== undefined ? patch.description.trim() : prev.description,
+        contactPhone: patch.contactPhone !== undefined ? patch.contactPhone.trim() : prev.contactPhone,
+        chronicles: Array.isArray(prev.chronicles)
+          ? prev.chronicles.map((ch) => ({ ...ch, clubName: nextName }))
+          : prev.chronicles,
+      };
+      list[idx] = updated;
+      localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(list));
+      triggerCloudClubSync();
+      return updated;
+    } catch (e) {
+      console.error('Failed to update club basic info:', e);
+      return null;
+    }
+  },
+
   createClub(clubData: {
     name: string;
     sportType?: 'PARK' | 'GOLF';
