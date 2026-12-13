@@ -4304,17 +4304,27 @@ export default function HomePage() {
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-fadeIn">
           <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl border border-stone-200 overflow-hidden flex flex-col max-h-[85vh]">
             {/* Header */}
-            <div className="bg-gradient-to-r from-emerald-800 to-emerald-950 text-white p-4 flex items-center justify-between shrink-0">
+            <div className={`text-white p-4 flex items-center justify-between shrink-0 ${
+              sportMode === 'GOLF'
+                ? 'bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900'
+                : 'bg-gradient-to-r from-emerald-800 to-emerald-950'
+            }`}>
               <div className="flex items-center gap-2">
-                <span className="text-xl">⛳</span>
+                <span className="text-xl">{sportMode === 'GOLF' ? '🏌️' : '⛳'}</span>
                 <div>
                   <h3 className="font-black text-base leading-tight">
-                    {isJapanese ? 'マイホームコース選択 & 管理' : '내 홈구장 선택 & 관리'}
+                    {isJapanese
+                      ? 'マイホームコース選択 & 管理'
+                      : sportMode === 'GOLF'
+                      ? '내 일반골프(CC) 홈구장 선택 & 관리'
+                      : '내 파크골프 홈구장 선택 & 관리'}
                   </h3>
-                  <p className="text-[11px] text-emerald-200 font-medium">
+                  <p className={`text-[11px] font-medium ${sportMode === 'GOLF' ? 'text-sky-200' : 'text-emerald-200'}`}>
                     {isJapanese
                       ? 'ホームコースを追加・管理し、ワンタッチでラウンド開始'
-                      : '홈구장을 추가·관리하고, 원하는 구장으로 바로 라운드를 시작하세요'}
+                      : sportMode === 'GOLF'
+                      ? '일반골프(필드 CC) 홈구장만 별도로 추가·관리합니다'
+                      : '파크골프 홈구장만 별도로 추가·관리합니다'}
                   </p>
                 </div>
               </div>
@@ -4338,7 +4348,13 @@ export default function HomePage() {
                   type="text"
                   value={homeModalSearch}
                   onChange={(e) => setHomeModalSearch(e.target.value)}
-                  placeholder={isJapanese ? 'コース名・地名を入力して検索' : '지명이나 골프장 이름을 입력하세요'}
+                  placeholder={
+                    isJapanese
+                      ? 'コース名・地名を入力して検索'
+                      : sportMode === 'GOLF'
+                      ? '일반골프장(CC) 이름이나 지명을 입력하세요'
+                      : '파크골프장 이름이나 지명을 입력하세요'
+                  }
                   className="w-full bg-white text-stone-900 pl-9 pr-9 py-2.5 rounded-xl text-xs sm:text-sm border-2 border-emerald-500/60 focus:outline-hidden focus:border-emerald-600 font-bold placeholder:text-stone-400 shadow-inner"
                   autoFocus
                 />
@@ -4357,8 +4373,12 @@ export default function HomePage() {
             {/* Modal Body: 미검색 상태(내 홈구장 목록 관리) vs 검색 상태(새 구장 추가) */}
             {!homeModalSearch.trim() ? (
               (() => {
+                const modeCourses =
+                  sportMode === 'GOLF'
+                    ? courses.filter((c) => c.sportType === 'GOLF')
+                    : courses.filter((c) => c.sportType !== 'GOLF');
                 const currentNormId = homeCourse ? ParkOnStorage.normalizeCourseId(homeCourse.id) : '';
-                const myHomeCourses = courses.filter((c) => {
+                const myHomeCourses = modeCourses.filter((c) => {
                   const norm = ParkOnStorage.normalizeCourseId(c.id);
                   const isCurrent = currentNormId && norm === currentNormId;
                   const isFav = favoriteHomeCourseIds.some((f) => ParkOnStorage.normalizeCourseId(f) === norm);

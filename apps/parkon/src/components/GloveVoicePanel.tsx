@@ -423,7 +423,7 @@ export function GloveVoicePanel({
         const readback = p.activePlayers
           .map((pl) => `${pl.name} ${enteredScoresRef.current[pl.id] ?? ''}타`)
           .join(', ');
-        speakAndResume(`${readback}, 맞습니까? 터치나 말로 확인해 주세요.`);
+        speakAndResume(`${readback}, 맞습니까?`);
       } else {
         const summary = cmd.entries.map((e) => `${e.playerName} ${e.strokes}타`).join(', ');
         const nextIdx = Math.min(p.activePlayers.length - 1, p.promptIndex + cmd.entries.length);
@@ -460,7 +460,7 @@ export function GloveVoicePanel({
         const readback = p.activePlayers
           .map((pl) => `${pl.name} ${enteredScoresRef.current[pl.id] ?? ''}타`)
           .join(', ');
-        speakAndResume(`${readback}, 맞습니까? 터치나 말로 확인해 주세요.`);
+        speakAndResume(`${readback}, 맞습니까?`);
       }
       return;
     }
@@ -488,7 +488,7 @@ export function GloveVoicePanel({
     setHeardText('');
     const first = p.activePlayers[0];
     const cleanHole = p.holeLabel.replace(/([A-Z])-/g, '$1 ');
-    speakAndResume(`${cleanHole}입니다. 터치나 음성으로 입력하세요. ${first ? `${first.name}님?` : '몇 타?'}`);
+    speakAndResume(`${cleanHole}입니다. ${first ? `${first.name}님?` : '몇 타?'}`);
   };
 
   // 현재 호명 대상 선수 또는 확인 대기 상태를 부모 스코어보드에 실시간 전달 (카드 하이라이트용)
@@ -534,7 +534,7 @@ export function GloveVoicePanel({
         const readback = p.activePlayers
           .map((pl) => `${pl.name} ${enteredScoresRef.current[pl.id] ?? ''}타`)
           .join(', ');
-        speakAndResume(`${readback}, 맞습니까? 터치나 말로 확인해 주세요.`);
+        speakAndResume(`${readback}, 맞습니까?`);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
