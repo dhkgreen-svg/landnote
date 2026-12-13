@@ -652,7 +652,7 @@ export function GloveVoicePanel({
     }
   }, [enabled, actualHoleNumber, holeLabel, holeAnnounceEnabled]);
 
-  if (!isLeader || !supported || !enabled) return null;
+  if (!isLeader || !enabled) return null;
 
   const soundSettingsModal = showSoundSettingsModal ? (
     <div
@@ -792,21 +792,25 @@ export function GloveVoicePanel({
 
         <div className="flex flex-col items-center gap-2 text-center">
           <span className="text-[11px] font-bold text-emerald-200/80">
-            {voiceMuted ? '🔇 무음 모드 실행 중 (소리 없음)' : '💤 이동 중 마이크 꺼짐 (배터리·오작동 0%)'}
+            {voiceMuted
+              ? '🔇 무음 모드 실행 중 (소리 없음)'
+              : supported
+              ? '💤 이동 중 마이크 꺼짐 (배터리·오작동 0%)'
+              : '👆 터치해 해당 홀 스코어를 바로 입력하세요'}
           </span>
           <div className="flex items-center gap-2">
             <button
               type="button"
               data-testid="btn-idle-mute-toggle"
               onClick={() => setVoiceMuted((prev) => !prev)}
-              className={`px-3.5 py-2 rounded-full text-xs font-black border cursor-pointer transition active:scale-95 flex items-center gap-1.5 ${
+              className={`px-4 py-2 rounded-full text-xs font-black border cursor-pointer transition active:scale-95 flex items-center gap-1.5 ${
                 voiceMuted
                   ? 'bg-amber-400 text-stone-950 border-amber-300 shadow-sm'
                   : 'bg-white/15 hover:bg-white/25 text-white/95 border-white/25'
               }`}
             >
               {voiceMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-              <span>{voiceMuted ? '무음 모드 ON' : '음성 안내 ON'}</span>
+              <span>{voiceMuted ? '무음 해제 (음성 켜기)' : '🔇 무음 모드'}</span>
             </button>
             <button
               type="button"
