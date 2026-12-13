@@ -2,7 +2,7 @@
 
 export interface YardageStamp {
   id: string;
-  type: 'OB' | 'BUNKER' | 'TEE_TARGET' | 'PUTT_SPOT' | 'SLOPE_LEFT' | 'SLOPE_RIGHT';
+  type: 'OB' | 'BUNKER' | 'TEE_TARGET' | 'PUTT_SPOT' | 'SLOPE_LEFT' | 'SLOPE_RIGHT' | 'OBSTACLE';
   x: number; // normalized 0..1 relative to canvas width
   y: number; // normalized 0..1 relative to canvas height
 }
@@ -10,6 +10,7 @@ export interface YardageStamp {
 export interface YardageStroke {
   points: { x: number; y: number }[]; // normalized 0..1
   color?: string;
+  kind?: 'TRAJECTORY' | 'OB_LINE';
 }
 
 export type YardageHoleShape = 'STRAIGHT' | 'DOGLEG_LEFT' | 'DOGLEG_RIGHT';
@@ -39,6 +40,8 @@ export interface YardageHoleNote {
   pinPosition?: 'FRONT' | 'MIDDLE' | 'BACK'; // [일반골프] 핀 위치 (앞핀/중핀/뒤핀)
   sportType?: 'PARK' | 'GOLF';
   greenAngle?: number;
+  doglegAngle?: number;
+  doglegBendPoint?: 'EARLY' | 'MID' | 'LATE';
   strokes: YardageStroke[];
   stamps: YardageStamp[];
   drawingDataUrl: string;
