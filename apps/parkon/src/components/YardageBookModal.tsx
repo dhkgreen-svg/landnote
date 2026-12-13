@@ -1043,64 +1043,6 @@ export function YardageBookModal({
           </div>
         </div>
 
-        {/* 비게임 연속 편집용 코스 & 홀 퀵 점프 네비게이션 */}
-        {availableCourses && availableCourses.length > 0 && onSelectHole && (
-          <div className="px-3 py-2 bg-emerald-950/95 border-b border-emerald-800 shrink-0 space-y-1.5" data-testid="yardage-continuous-nav">
-            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-              {availableCourses.map((letter) => (
-                <button
-                  key={letter}
-                  type="button"
-                  data-testid={`yardage-nav-course-${letter}`}
-                  onClick={() => {
-                    persistCurrentNote();
-                    onSelectHole(letter, 1);
-                  }}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-black shrink-0 cursor-pointer transition ${
-                    courseLetter === letter
-                      ? 'bg-amber-400 text-stone-950 shadow-xs'
-                      : 'bg-emerald-900/70 text-emerald-200 hover:bg-emerald-800'
-                  }`}
-                >
-                  {sportType === 'GOLF'
-                    ? (letter === 'A' ? 'OUT (1~9H)' : letter === 'B' ? 'IN (10~18H)' : `${letter}코스`)
-                    : `${letter}코스`}
-                </button>
-              ))}
-            </div>
-            <div className="grid grid-cols-9 gap-1">
-              {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((hNum) => {
-                const noteId = buildYardageNoteId(courseId, courseLetter, hNum);
-                const isSaved = savedHoleIds ? savedHoleIds.has(noteId) : YardageBookStorage.hasNote(courseId, courseLetter, hNum);
-                const isCurrent = holeInCourse === hNum;
-                return (
-                  <button
-                    key={hNum}
-                    type="button"
-                    data-testid={`yardage-nav-hole-${hNum}`}
-                    onClick={() => {
-                      persistCurrentNote();
-                      onSelectHole(courseLetter, hNum);
-                    }}
-                    className={`relative py-1 rounded-lg text-[11px] font-black cursor-pointer transition ${
-                      isCurrent
-                        ? 'bg-white text-emerald-950 ring-2 ring-amber-400'
-                        : isSaved
-                          ? 'bg-emerald-700/80 text-white hover:bg-emerald-600'
-                          : 'bg-emerald-900/50 text-emerald-200 hover:bg-emerald-800'
-                    }`}
-                  >
-                    {hNum}
-                    {isSaved && (
-                      <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-400 border border-emerald-950" />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
         {/* 스크롤 본문 */}
         <div ref={scrollBodyRef} className="p-3.5 sm:p-4 overflow-y-auto space-y-3.5 flex-1">
           {/* ② 중앙 인터랙티브 코스 도면 (손가락 드로잉 & 스탬프) */}
