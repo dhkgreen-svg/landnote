@@ -16,6 +16,7 @@ import { CourseRestaurantList } from '@/components/CourseRestaurantList';
 import { CourseSpecVerifyModal } from '@/components/CourseSpecVerifyModal';
 import { submitCourseSpecVerification } from '@/lib/courseSpecClient';
 import { getCourseSpecBadge, resolveCourseSpecStatus } from '@/lib/courseSpecShared';
+import { fetchCourseMasterOta, type CourseMasterOtaState } from '@/lib/aiFleetTelemetry';
 import { RestaurantStorage } from '@/lib/restaurantStorage';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 import {
@@ -92,6 +93,7 @@ export function CourseDetailModal({ course, onClose, onSaved }: CourseDetailModa
   const [showPhotoSection, setShowPhotoSection] = useState<boolean>(false);
   const [showSpecVerifyModal, setShowSpecVerifyModal] = useState<boolean>(false);
   const [specVerifyToast, setSpecVerifyToast] = useState<string | null>(null);
+  const [otaMaster, setOtaMaster] = useState<CourseMasterOtaState | null>(null);
   const [yardageTargetHole, setYardageTargetHole] = useState<{
     courseLetter: string;
     holeInCourse: number;
@@ -132,6 +134,25 @@ export function CourseDetailModal({ course, onClose, onSaved }: CourseDetailModa
     setEditedCourseCount(nextCnt);
     setEditedHoles(syncedHoles);
     setCurrentCourseIdx(0);
+
+    fetchCourseMasterOta(course.id).then((ota) => {
+      if (!ota) return;
+      setOtaMaster(ota);
+      if (Array.isArray(ota.holesMetadata) && ota.holesMetadata.length > 0) {
+        setEditedHoles((prev) =>
+          prev.map((h) => {
+            const match = ota.holesMetadata?.find((om) => Number(om.hole) === Number(h.hole));
+            if (!match) return h;
+            return {
+              ...h,
+              par: (match.par as 3 | 4 | 5) || h.par,
+              distanceMeter: match.distanceMeter || h.distanceMeter,
+              isVerified: true,
+            };
+          })
+        );
+      }
+    }).catch(() => {});
   }, [course.id]);
 
   useEffect(() => {
@@ -544,6 +565,30 @@ export function CourseDetailModal({ course, onClose, onSaved }: CourseDetailModa
           {specVerifyToast && (
             <div className="rounded-xl px-3 py-2 bg-emerald-900 text-white text-[11px] font-black">
               {specVerifyToast}
+            </div>
+          )}
+          {otaMaster && (otaMaster.todayCondition || (otaMaster.smartCaddyTips && Object.keys(otaMaster.smartCaddyTips).length > 0)) && (
+            <div
+              data-testid="course-ota-smart-caddy-banner"
+              className="rounded-xl px-3 py-2 bg-gradient-to-r from-sky-950 to-emerald-950 text-white border border-sky-400/50 space-y-1 shadow-xs"
+            >
+              <div className="flex items-center justify-between gap-2 text-[11px] font-black text-sky-200">
+                <span>🤖 AI 스마트 캐디 공략 팁 (OTA v{otaMaster.otaVersion})</span>
+                <span className="px-1.5 py-0.2 rounded-full bg-sky-500/20 border border-sky-400/40 text-[9.5px]">실시간 반영됨</span>
+              </div>
+              {otaMaster.todayCondition && (
+                <div className="text-[11px] text-amber-200 font-bold">
+                  🌱 오늘의 구장 상태: {otaMaster.todayCondition.summary}
+                </div>
+              )}
+              {otaMaster.smartCaddyTips && Object.keys(otaMaster.smartCaddyTips).length > 0 && (
+                <div className="text-[10.5px] text-emerald-100/90 leading-snug">
+                  {Object.values(otaMaster.smartCaddyTips)
+                    .slice(0, 2)
+                    .map((t) => `${t.hole}홀: ${t.summaryTip}`)
+                    .join(' / ')}
+                </div>
+              )}
             </div>
           )}
           <div className="grid grid-cols-2 gap-1.5 p-1 bg-stone-200/90 rounded-2xl">

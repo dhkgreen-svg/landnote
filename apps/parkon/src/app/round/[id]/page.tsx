@@ -31,6 +31,7 @@ import { DiamondTierBadge } from '@/components/DiamondTierBadge';
 import { RoundExceptionModals } from '@/components/RoundExceptionModals';
 import { WatchConnectModal } from '@/components/WatchConnectModal';
 import { GloveVoicePanel } from '@/components/GloveVoicePanel';
+import { emitAiTelemetry } from '@/lib/aiFleetTelemetry';
 
 export default function RoundPlayPage() {
   const params = useParams();
@@ -2409,6 +2410,32 @@ export default function RoundPlayPage() {
     // 확인 안 누르고 종료한 현재 홀은 '입구에서 포기/중단'한 것이므로 절대 포함하지 않음!
     const currentConfirmed = session.confirmedHoles ? [...session.confirmedHoles] : [];
 
+    // 라운드 종료 시 1회 일괄 텔레메트리 배치 전송 (홀 이동마다 호출하지 않아 API 트래픽 90%+ 절감)
+    if (course && currentConfirmed.length > 0) {
+      const selfP = session.players.find((p) => p.isSelf) || session.players[0];
+      const holeStats = currentConfirmed.map((actH) => {
+        const bH = ((Number(actH) - 1) % 1000) + 1;
+        const hMeta = activeHolesMetadata.find((m) => Number(m.hole) === bH);
+        const parVal = Number(hMeta?.par) || 3;
+        const obCnt = selfP?.obCount?.[actH] || 0;
+        return {
+          holeNumber: bH,
+          par: parVal,
+          strokes: selfP?.scores?.[actH] || parVal,
+          obCount: obCnt,
+          hasOb: obCnt > 0,
+          teeShotResult: selfP?.teeShots?.[actH],
+        };
+      });
+      emitAiTelemetry({
+        sportType: isRegularGolfSession(session, course) ? 'GOLF' : 'PARK',
+        eventType: 'HOLE_STRATEGY_STATS',
+        courseId: course.id,
+        courseName: course.name,
+        payload: { holeStats },
+      }).catch(() => {});
+    }
+
     const unplayedHoles = (session.selectedHoleNumbers || []).filter(
       (hNum) => !currentConfirmed.includes(hNum)
     );
@@ -2645,6 +2672,21 @@ export default function RoundPlayPage() {
       holesMetadata: updatedMetadata,
       source: 'TEEBOX',
       contributorName: contributor,
+    }).catch(() => {});
+
+    // AI 플릿 텔레메트리 큐 적재 (종목/티박스/홀 제원)
+    emitAiTelemetry({
+      sportType: isRegularGolfSession(session, updatedCourse) ? 'GOLF' : 'PARK',
+      eventType: 'COURSE_SPEC_CHANGE',
+      courseId: updatedCourse.id,
+      courseName: updatedCourse.name,
+      payload: {
+        holeNumber: targetHoleNum,
+        par: validatedPar,
+        distanceMeter: validatedDist,
+        teeBox: session.teeBox || undefined,
+        totalCourses: calculatedTotalCourses,
+      },
     }).catch(() => {});
 
     // 2. 누적 타수 및 파 차이 즉시 재계산

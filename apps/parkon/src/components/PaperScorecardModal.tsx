@@ -26,6 +26,7 @@ import { CompanionStorage } from '@/lib/companionStorage';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { useBackHandler } from '@/lib/backNavigation';
 import { useSportMode } from '@/lib/sportMode';
+import { emitAiTelemetry } from '@/lib/aiFleetTelemetry';
 
 export interface PaperScorecardModalProps {
   isOpen: boolean;
@@ -537,6 +538,16 @@ export function PaperScorecardModal({
     };
 
     ParkOnStorage.saveCompletedRound(newRound);
+    emitAiTelemetry({
+      sportType: sportMode === 'GOLF' ? 'GOLF' : 'PARK',
+      eventType: 'OCR_CORRECTION',
+      courseId: newRound.courseId,
+      courseName: newRound.courseName,
+      payload: {
+        templateType: sportMode === 'GOLF' ? 'GOLF_SCORECARD' : 'PARK_PAPER_CARD',
+        correctedCellCount: grp.players.length,
+      },
+    }).catch(() => {});
     setMergeToast('🎉 종이 스코어카드 사후 사진 등록 완료! 개인 연대기 및 공식 완주 횟수(+1)에 즉시 반영되었습니다.');
     onMergedSuccess?.(newRound);
     setTimeout(() => {

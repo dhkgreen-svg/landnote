@@ -231,14 +231,14 @@ export const YardageBookStorage = {
   },
 
   getAutoCloseSeconds(): number {
-    if (typeof window === 'undefined') return 30;
+    if (typeof window === 'undefined') return 45;
     try {
       const raw = localStorage.getItem(YARDAGE_AUTO_CLOSE_SEC_KEY);
-      if (raw === null) return 30;
+      if (raw === null) return 45;
       const num = Number(raw);
-      return [0, 10, 15, 30].includes(num) ? num : 30;
+      return [0, 15, 30, 45].includes(num) ? num : 45;
     } catch {
-      return 30;
+      return 45;
     }
   },
 

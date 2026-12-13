@@ -1,7 +1,15 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { X, Settings, Check, Sparkles, HelpCircle, Globe } from 'lucide-react';
+import { X, Settings, Check, Sparkles, HelpCircle, Globe, Radio, Award } from 'lucide-react';
+import {
+  getLocalAiScanCredits,
+  getLocalRewardNotifications,
+  isTelemetryOptIn,
+  setTelemetryOptIn,
+  syncAiScanCreditsFromServer,
+  type AiRewardNotification,
+} from '@/lib/aiFleetTelemetry';
 import { HoleDisplayMode, HoleTransitionPopup, RoundSettings } from '@/types/parkon';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { GeoCountryService, ServiceCountry } from '@/lib/geoCountryService';
@@ -34,6 +42,9 @@ export function RoundSettingsModal({
   const { language, setLanguage, isJapanese, isEnglish } = useTranslation();
   const [holeDisplayMode, setHoleDisplayMode] = useState<HoleDisplayMode>('PAR');
   const [holeTransitionPopup, setHoleTransitionPopup] = useState<HoleTransitionPopup>('OFF');
+  const [aiOptIn, setAiOptIn] = useState<boolean>(true);
+  const [aiCredits, setAiCredits] = useState<number>(0);
+  const [rewardNotifs, setRewardNotifs] = useState<AiRewardNotification[]>([]);
 
   // 모달 열릴 때 최신 저장값 로드
   useEffect(() => {
@@ -41,6 +52,13 @@ export function RoundSettingsModal({
       const current = getStoredRoundSettings();
       setHoleDisplayMode(current.holeDisplayMode);
       setHoleTransitionPopup(current.holeTransitionPopup);
+      setAiOptIn(isTelemetryOptIn());
+      setAiCredits(getLocalAiScanCredits());
+      setRewardNotifs(getLocalRewardNotifications());
+      syncAiScanCreditsFromServer().then((res) => {
+        setAiCredits(res.credits);
+        setRewardNotifs(res.notifications);
+      }).catch(() => {});
     }
   }, [isOpen]);
 
@@ -376,6 +394,62 @@ export function RoundSettingsModal({
               </p>
             )}
           </div>
+        </div>
+
+        {/* 4. AI 플릿 데이터 익명 제공(Opt-in) & 무료 AI 스캔권 */}
+        <div
+          data-testid="ai-telemetry-optin-card"
+          className="p-3 rounded-2xl bg-gradient-to-br from-sky-950/70 to-stone-900 border border-sky-500/40 space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Radio className="w-4 h-4 text-sky-400 shrink-0" />
+              <span className="text-xs font-black text-sky-200 leading-snug">
+                {isJapanese
+                  ? '📡 コース情報・AI攻略改善データ匿名提供'
+                  : '📡 구장 정보 및 AI 공략 개선 데이터 익명 제공'}
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={aiOptIn}
+              data-testid="toggle-ai-telemetry-optin"
+              onClick={() => {
+                const next = !aiOptIn;
+                setAiOptIn(next);
+                setTelemetryOptIn(next);
+              }}
+              className={`w-11 h-6 rounded-full p-0.5 transition cursor-pointer shrink-0 ${
+                aiOptIn ? 'bg-sky-500' : 'bg-stone-700'
+              }`}
+            >
+              <div
+                className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
+                  aiOptIn ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="text-stone-400 leading-snug">
+              {isJapanese
+                ? '※ 非公開メモ原文は絶対送信されず、数値統計のみ匿名収集されます。'
+                : '※ 비공개 메모 원문은 절대 전송되지 않으며 수치 통계만 비식별 수집됩니다.'}
+            </span>
+            <span
+              data-testid="badge-ai-scan-credits"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/40 font-black whitespace-nowrap shrink-0"
+            >
+              <Award className="w-3 h-3" />
+              <span>{isJapanese ? `貢献 ${aiCredits}件` : `기여 ${aiCredits}건`}</span>
+            </span>
+          </div>
+          {rewardNotifs.length > 0 && (
+            <div className="px-2.5 py-1.5 rounded-xl bg-emerald-950/70 border border-emerald-500/30 text-[10.5px] text-emerald-200 font-bold">
+              🎁 {rewardNotifs[0].message}
+            </div>
+          )}
         </div>
 
         {/* 4. 조별 라운드 규칙 안내 */}

@@ -24,6 +24,7 @@ import {
   YardageStroke,
   buildYardageNoteId,
 } from '@/lib/yardageBookStorage';
+import { emitAiTelemetry } from '@/lib/aiFleetTelemetry';
 import {
   MyBagStorage,
   GolfBagClub,
@@ -388,7 +389,7 @@ export function YardageBookModal({
   const [memo, setMemo] = useState<string>('');
   const [visibility, setVisibility] = useState<'PRIVATE' | 'CLUB_SHARED'>('PRIVATE');
   const [autoOpenInRound, setAutoOpenInRound] = useState<boolean>(false);
-  const [autoCloseTimerSec, setAutoCloseTimerSec] = useState<number>(30);
+  const [autoCloseTimerSec, setAutoCloseTimerSec] = useState<number>(45);
   const [paperNotePhotoUrl, setPaperNotePhotoUrl] = useState<string | undefined>(undefined);
 
   // Drawing & Stamp states (기본값 'VIEW' = 실수 그리기 방지, [궤적 펜] 눌렀을 때만 1회 그리기 후 자동 해제)
@@ -778,6 +779,22 @@ export function YardageBookModal({
     };
     YardageBookStorage.saveNote(note);
     setHasExistingNote(true);
+    // 비공개 메모(memo) 원문과 손글씨 사진은 절대 전송하지 않고 수치화된 공략 통계만 익명 추출
+    emitAiTelemetry({
+      sportType: sportType === 'GOLF' ? 'GOLF' : 'PARK',
+      eventType: 'HOLE_STRATEGY_STATS',
+      courseId,
+      courseName,
+      payload: {
+        holeNumber,
+        par,
+        targetDistance: targetDistance || officialDistance || undefined,
+        holeShape,
+        backSpace,
+        sideSpace,
+        hasHazardStamp: stamps.some((s) => s.type === 'OB'),
+      },
+    }).catch(() => {});
     if (onSaved) onSaved(note);
     return note;
   };
@@ -813,7 +830,8 @@ export function YardageBookModal({
     >
       <div
         className="bg-white text-stone-900 rounded-3xl w-full max-w-lg max-h-[94vh] flex flex-col shadow-2xl border-2 border-emerald-500 overflow-hidden"
-        onPointerDownCapture={() => {
+        onPointerDownCapture={(e) => {
+          if ((e.target as HTMLElement | null)?.closest('[data-testid="yardage-timer-bar"]')) return;
           if (autoCloseSeconds > 0 && !autoClosePaused) setAutoClosePaused(true);
         }}
         onInputCapture={() => {
@@ -826,14 +844,6 @@ export function YardageBookModal({
             <span className="px-3 py-1.5 rounded-xl bg-yellow-400 text-stone-950 text-xs sm:text-sm font-black shadow-xs truncate">
               {courseLetter}-{holeInCourse}{isJapanese ? '番' : '홀'} · Par {par} · {isJapanese ? '公式' : '공식'} {officialDistance && officialDistance > 0 ? `${officialDistance}m` : '__m'}
             </span>
-            {autoCloseSeconds > 0 && !autoClosePaused && autoCloseRemaining > 0 && (
-              <span
-                data-testid="yardage-autoclose-badge"
-                className="px-2 py-1 rounded-lg bg-white/15 border border-white/25 text-amber-200 text-[10px] sm:text-[11px] font-black whitespace-nowrap shrink-0"
-              >
-                ⏱️ {autoCloseRemaining}{isJapanese ? '秒後' : '초'}
-              </span>
-            )}
           </div>
           <button
             type="button"
@@ -865,6 +875,41 @@ export function YardageBookModal({
             <span>{isJapanese ? '確認して閉じる' : '확인 및 닫기'}</span>
           </button>
         </div>
+
+        {/* 대형 카운트다운 타이머 + 시간정지 버튼 바 */}
+        {autoCloseSeconds > 0 && (
+          <div
+            data-testid="yardage-timer-bar"
+            className="px-3.5 py-2 bg-emerald-900 border-b border-emerald-700/80 text-white flex items-center justify-between gap-2 shrink-0"
+          >
+            <div className="flex-1 flex items-center justify-center sm:justify-start gap-2 min-w-0 bg-black/25 rounded-xl px-3 py-1.5 border border-white/15">
+              <span className="text-xl sm:text-2xl leading-none shrink-0">⏱️</span>
+              <span
+                data-testid="yardage-autoclose-badge"
+                className={`text-xl sm:text-2xl font-black tracking-tight tabular-nums leading-none truncate ${
+                  autoClosePaused ? 'text-amber-200/85' : 'text-yellow-300'
+                }`}
+              >
+                {autoClosePaused
+                  ? (isJapanese ? `停止中 (${autoCloseRemaining}秒)` : `정지됨 (${autoCloseRemaining}초)`)
+                  : (isJapanese ? `${autoCloseRemaining}秒後に切替` : `${autoCloseRemaining}초 후 전환`)}
+              </span>
+            </div>
+            <button
+              type="button"
+              data-testid="btn-yardage-timer-pause"
+              onClick={() => setAutoClosePaused((prev) => !prev)}
+              className={`px-3.5 py-2 rounded-xl font-black text-xs sm:text-sm border-2 shadow-md transition active:scale-95 cursor-pointer shrink-0 flex items-center gap-1 ${
+                autoClosePaused
+                  ? 'bg-emerald-500 hover:bg-emerald-400 text-white border-emerald-300'
+                  : 'bg-rose-500 hover:bg-rose-400 text-white border-rose-300'
+              }`}
+            >
+              <span>{autoClosePaused ? '▶️' : '⏸️'}</span>
+              <span>{autoClosePaused ? (isJapanese ? '再開' : '다시 시작') : (isJapanese ? '時間停止' : '시간정지')}</span>
+            </button>
+          </div>
+        )}
 
         {/* 비게임 연속 편집용 코스 & 홀 퀵 점프 네비게이션 */}
         {availableCourses && availableCourses.length > 0 && onSelectHole && (
@@ -1579,9 +1624,9 @@ export function YardageBookModal({
               </span>
               <div className="flex items-center gap-1">
                 {[
-                  { sec: 10, label: isJapanese ? '10秒' : '10초' },
                   { sec: 15, label: isJapanese ? '15秒' : '15초' },
                   { sec: 30, label: isJapanese ? '30秒' : '30초' },
+                  { sec: 45, label: isJapanese ? '45秒' : '45초' },
                   { sec: 0, label: isJapanese ? 'OFF' : '끄기' },
                 ].map((opt) => {
                   const active = autoCloseTimerSec === opt.sec;

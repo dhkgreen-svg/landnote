@@ -5,6 +5,8 @@ import { X, Check, AlertTriangle } from 'lucide-react';
 import { ParkOnStorage } from '@/lib/storage';
 import { CourseSpecialReport } from '@/types/parkon';
 import { useBackHandler } from '@/lib/backNavigation';
+import { emitAiTelemetry } from '@/lib/aiFleetTelemetry';
+import { getSportMode } from '@/lib/sportMode';
 
 interface CourseSpecialNoticeModalProps {
   courseId: string;
@@ -89,6 +91,18 @@ export function CourseSpecialNoticeModal({
         memo: memo.trim(),
         reporterName,
       });
+
+      emitAiTelemetry({
+        sportType: getSportMode(),
+        eventType: 'FIELD_CONDITION_REPORT',
+        courseId,
+        courseName,
+        payload: {
+          conditionStatus: selectedType,
+          summary: memo.trim() || selectedType,
+          hasPhoto: false,
+        },
+      }).catch(() => {});
 
       onReportAdded(newReport);
       onClose();

@@ -531,6 +531,13 @@ export default function AdminDashboardPage() {
 
           {/* Action Buttons right aligned on the same row */}
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <Link
+              href="/admin/ai-fleet"
+              className="py-1 px-2 sm:px-2.5 bg-sky-500/80 hover:bg-sky-400 border border-sky-300/60 rounded-xl text-[11px] sm:text-xs font-black flex items-center justify-center gap-1 transition-colors backdrop-blur-sm whitespace-nowrap text-white shadow-sm"
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>AI 플릿 OTA</span>
+            </Link>
             <button
               onClick={() => fetchMetrics(pin, false, true)}
               disabled={isLoading}
