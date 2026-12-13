@@ -283,6 +283,7 @@ export default function RoundPlayPage() {
   // 🌟 [대표님 지시]: 홀 변경 시 불편한 1.5초 플로팅 안내 팝업은 전면 제거하고,
   // 상단 [파3 / 파4 / 파5] 바 전체가 3회 깜빡(깜빡·깜빡·깜빡)인 뒤 현재 파(예: 파4 노란색)로 고정되어 원터치 즉시 설정되도록 구현!
   const [showYardageBookModal, setShowYardageBookModal] = useState<boolean>(false);
+  const [yardageAutoOpened, setYardageAutoOpened] = useState<boolean>(false);
 
   // 스마트폰 뒤로가기: 열린 경기 팝업부터 닫고, 팝업이 없을 땐 안전 종료 확인창 띄우기
   useBackHandler(true, () => setShowExitConfirm(true));
@@ -360,6 +361,7 @@ export default function RoundPlayPage() {
         YardageBookStorage.hasNote(course.id, cLetter, hInC)
       ) {
         lastAutoOpenedYardageHoleRef.current = holeKey;
+        setYardageAutoOpened(true);
         setShowYardageBookModal(true);
       }
     }
@@ -2920,6 +2922,7 @@ export default function RoundPlayPage() {
           setVoicePromptPlayerId(pid);
           setVoiceAwaitingConfirm(awaiting);
         }}
+        suppressIdleOverlay={holeStep === 'TEE_SHOT' || showYardageBookModal}
       />
 
       {/* ========================================================================= */}
@@ -2989,7 +2992,7 @@ export default function RoundPlayPage() {
                     <button
                       type="button"
                       data-testid="btn-round-pretee-yardage"
-                      onClick={() => setShowYardageBookModal(true)}
+                      onClick={() => { setYardageAutoOpened(false); setShowYardageBookModal(true); }}
                       className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black border cursor-pointer transition active:scale-95 ${
                         hasNote
                           ? 'bg-amber-400 text-stone-950 border-yellow-200 shadow-md'
@@ -3213,7 +3216,7 @@ export default function RoundPlayPage() {
                   <button
                     type="button"
                     data-testid="btn-round-scoring-yardage"
-                    onClick={() => setShowYardageBookModal(true)}
+                    onClick={() => { setYardageAutoOpened(false); setShowYardageBookModal(true); }}
                     className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-black border cursor-pointer transition active:scale-95 shrink-0 ${
                       hasNote
                         ? 'bg-amber-400 text-stone-950 border-yellow-200 shadow-sm'
@@ -6024,7 +6027,25 @@ export default function RoundPlayPage() {
       {/* 대표님 원칙 1단계: 라운드 중 상시 플로팅 카메라 (FAB) & 실시간 필드 워터마크 인증샷 */}
       <YardageBookModal
         isOpen={showYardageBookModal}
-        onClose={() => setShowYardageBookModal(false)}
+        onClose={() => {
+          setShowYardageBookModal(false);
+          setYardageAutoOpened(false);
+        }}
+        onAutoClose={() => {
+          setShowYardageBookModal(false);
+          setYardageAutoOpened(false);
+          if (holeStep === 'TEE_SHOT' && session) {
+            setHoleStep('SCORING');
+            updateSession({
+              ...session,
+              holeStep: 'SCORING',
+              status: 'IN_PROGRESS',
+              updatedAt: new Date().toISOString(),
+            });
+          }
+        }}
+        autoCloseSeconds={yardageAutoOpened ? YardageBookStorage.getAutoCloseSeconds() : 0}
+        isJapanese={isJapanese}
         courseId={course.id}
         courseName={course.name}
         courseLetter={courseLetter}

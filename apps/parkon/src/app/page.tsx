@@ -4760,9 +4760,6 @@ export default function HomePage() {
                       {individualScoreboardTarget.courseName.replace('파크골프장', '').trim() || individualScoreboardTarget.courseName}
                     </span>
                   </div>
-                  <p className="text-[11px] text-emerald-200/90 mt-0.5">
-                    {isJapanese ? 'リアルタイム入力または画像で入力を選択してください' : '실시간 입력 또는 이미지로 입력하기를 선택하세요'}
-                  </p>
                 </div>
               </div>
               <button
@@ -4775,95 +4772,37 @@ export default function HomePage() {
               </button>
             </div>
 
-            {/* Body: 2-Track Cards */}
-            <div className="p-4 sm:p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h4 className="font-black text-sm text-stone-900 flex items-center gap-1.5 whitespace-nowrap">
-                  <span className="text-emerald-700">✨</span>
-                  <span>{isJapanese ? '記録方式を選択' : isEnglish ? 'Select Entry Mode' : '기록 방식 선택'}</span>
-                </h4>
-                <span className="text-[10.5px] bg-stone-100 text-stone-600 px-2.5 py-0.5 rounded-full font-black border border-stone-200 whitespace-nowrap shrink-0">
-                  {isJapanese ? '2トラック区分' : '2가지 방식 구분'}
-                </span>
-              </div>
-
-              {/* 트랙 ① 실시간 입력하기 */}
-              <div
-                data-testid="track-individual-realtime"
-                className="rounded-2xl border-2 border-amber-300/90 bg-gradient-to-br from-amber-50/90 via-white to-orange-50/50 p-3.5 space-y-2.5 shadow-2xs"
+            {/* Body: 심플 2버튼 (큰 실시간 바로가기 + 중앙 반크기 옅은 이미지 입력) */}
+            <div className="p-5 sm:p-6 flex flex-col items-center gap-3.5">
+              {/* 1) 메인 버튼: 크게 */}
+              <button
+                type="button"
+                data-testid="btn-individual-realtime"
+                onClick={() => {
+                  const targetId = individualScoreboardTarget.courseId;
+                  setIndividualScoreboardTarget(null);
+                  router.push(`/round/new?courseId=${encodeURIComponent(targetId)}`);
+                }}
+                className="w-full py-4 px-5 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-500 hover:to-teal-600 active:scale-[0.98] text-white font-black text-base sm:text-lg flex items-center justify-center gap-2.5 transition cursor-pointer shadow-lg border-2 border-emerald-400/60"
               >
-                <div className="flex items-center justify-between gap-1.5 flex-wrap">
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500 text-stone-950 text-[11px] font-black shadow-2xs whitespace-nowrap shrink-0">
-                    <span>①</span>
-                    <span>{isJapanese ? 'リアルタイム入力' : isEnglish ? 'Live Input' : '실시간 입력하기'}</span>
-                  </span>
-                  <span className="text-[10.5px] font-bold text-amber-900/85 whitespace-nowrap">
-                    {isJapanese ? '現場ラウンド・ホール別記録' : '현장 라운드 · 홀별 실시간 기록'}
-                  </span>
-                </div>
-                <p className="text-[11px] text-stone-700 leading-relaxed font-medium">
-                  {isJapanese
-                    ? '同伴者を設定して1番ホールからリアルタイムに打数を入力し、公式スコアボードを自動保存します。'
-                    : '동반자를 설정하고 1홀부터 실시간 타수를 입력하며 동반자 폰과 동기화 · 공식 스코어보드를 저장합니다.'}
-                </p>
-                <button
-                  type="button"
-                  data-testid="btn-individual-realtime"
-                  onClick={() => {
-                    const targetId = individualScoreboardTarget.courseId;
-                    setIndividualScoreboardTarget(null);
-                    router.push(`/round/new?courseId=${encodeURIComponent(targetId)}`);
-                  }}
-                  className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 active:scale-[0.98] text-stone-950 font-black text-xs sm:text-sm flex items-center justify-between gap-2 transition cursor-pointer shadow-xs border border-amber-600/30"
-                >
-                  <span className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-base leading-none shrink-0">⛳</span>
-                    <span className="truncate">{isJapanese ? 'リアルタイム入力を開始' : isEnglish ? 'Start Live Round' : '실시간 스코어 입력하기'}</span>
-                  </span>
-                  <span className="text-[10.5px] bg-stone-950 text-amber-300 px-2.5 py-0.5 rounded-lg shrink-0 font-black whitespace-nowrap">
-                    {isJapanese ? '開始 ▶' : '시작 ▶'}
-                  </span>
-                </button>
-              </div>
+                <span className="text-xl leading-none shrink-0">⛳</span>
+                <span>{isJapanese ? 'スコアカード入力へすぐ移動' : isEnglish ? 'Go to Scorecard Input' : '스코어카드입력 바로가기'}</span>
+              </button>
 
-              {/* 트랙 ② 이미지로 입력하기 */}
-              <div
-                data-testid="track-individual-image"
-                className="rounded-2xl border-2 border-emerald-500/80 bg-gradient-to-br from-emerald-950 via-teal-950 to-emerald-900 p-3.5 space-y-2.5 shadow-md text-white"
+              {/* 2) 보조 버튼: 옅은색 · 반 정도 크기 · 중앙 배치 */}
+              <button
+                type="button"
+                data-testid="btn-individual-image-ocr"
+                onClick={() => {
+                  const targetName = individualScoreboardTarget.courseName;
+                  setIndividualScoreboardTarget(null);
+                  setIndividualImageModalCourse(targetName);
+                }}
+                className="w-[62%] min-w-[200px] py-2.5 px-3.5 rounded-xl bg-stone-100 hover:bg-stone-200/80 active:scale-[0.98] text-stone-600 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition cursor-pointer border border-stone-200/90 shadow-2xs"
               >
-                <div className="flex items-center justify-between gap-1.5 flex-wrap">
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-400 text-stone-950 text-[11px] font-black shadow-2xs whitespace-nowrap shrink-0">
-                    <span>②</span>
-                    <span>{isJapanese ? '画像で入力する' : isEnglish ? 'Enter via Photo' : '이미지로 입력하기'}</span>
-                  </span>
-                  <span className="text-[10.5px] font-extrabold text-emerald-200 whitespace-nowrap">
-                    {isJapanese ? '写真読取・年代記に即登録' : '사진 판독 · 연대기 즉시 등록'}
-                  </span>
-                </div>
-                <p className="text-[11px] text-emerald-100/90 leading-relaxed font-medium">
-                  {isJapanese
-                    ? '紙のスコアカードを撮影するだけでAI自動読取 ➔ 公式スコアボード(1080×1440)を生成しマイ年代記へ即登録します。'
-                    : '종이 스코어카드 사진만 찍으면 AI 자동 판독 ➔ 공식 스코어보드(1080×1440) 생성 및 내 연대기에 즉시 등록됩니다.'}
-                </p>
-                <button
-                  type="button"
-                  data-testid="btn-individual-image-ocr"
-                  onClick={() => {
-                    const targetName = individualScoreboardTarget.courseName;
-                    setIndividualScoreboardTarget(null);
-                    setIndividualImageModalCourse(targetName);
-                  }}
-                  className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400 hover:from-amber-300 hover:to-yellow-200 active:scale-[0.98] text-stone-950 font-black text-xs sm:text-sm flex items-center justify-between gap-2 transition cursor-pointer shadow-sm"
-                >
-                  <span className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-base leading-none shrink-0">📸</span>
-                    <span className="truncate">{isJapanese ? 'スコアカード画像で入力する' : isEnglish ? 'Enter via Scorecard Photo' : '스코어카드 이미지로 입력하기'}</span>
-                  </span>
-                  <span className="text-[10.5px] bg-stone-950 text-amber-300 px-2.5 py-0.5 rounded-lg shrink-0 font-black whitespace-nowrap">
-                    {isJapanese ? '開始 ▶' : '시작 ▶'}
-                  </span>
-                </button>
-              </div>
+                <span className="text-sm leading-none shrink-0">📸</span>
+                <span className="truncate">{isJapanese ? '画像で既存カードを入力' : isEnglish ? 'Enter Existing Card via Photo' : '이미지로 기존카드 입력하기'}</span>
+              </button>
             </div>
 
             {/* Footer */}

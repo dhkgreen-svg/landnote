@@ -28,6 +28,7 @@ interface GloveVoicePanelProps {
   onFinishRound: () => void;
   touchScoreSignal?: { playerId: string; strokes: number; seq: number } | null;
   onPromptPlayerChange?: (playerId: string | null, awaitingConfirm: boolean) => void;
+  suppressIdleOverlay?: boolean;
 }
 
 export function GloveVoicePanel({
@@ -47,6 +48,7 @@ export function GloveVoicePanel({
   onFinishRound,
   touchScoreSignal,
   onPromptPlayerChange,
+  suppressIdleOverlay = false,
 }: GloveVoicePanelProps) {
   const [supported, setSupported] = useState(true);
   const [voiceMuted, setVoiceMuted] = useState<boolean>(() => {
@@ -776,6 +778,7 @@ export function GloveVoicePanel({
   ) : null;
 
   if (!isScoringStarted) {
+    if (suppressIdleOverlay) return null;
     const cleanHoleDisplay = holeLabel.replace(/([A-Z])-/g, '$1 ');
     return (
       <div

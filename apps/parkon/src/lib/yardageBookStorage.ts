@@ -50,6 +50,7 @@ export interface YardageHoleNote {
 
 const YARDAGE_STORAGE_PREFIX = 'parkon_yardage_book_v1';
 const YARDAGE_AUTO_OPEN_KEY = 'parkon_yardage_auto_open_v1';
+const YARDAGE_AUTO_CLOSE_SEC_KEY = 'parkon_yardage_auto_close_sec_v1';
 const YARDAGE_DELETED_IDS_KEY = 'parkon_deleted_yardage_ids_v1';
 
 function getActiveOwnerKey(): string {
@@ -225,6 +226,26 @@ export const YardageBookStorage = {
     if (typeof window === 'undefined') return;
     try {
       localStorage.setItem(YARDAGE_AUTO_OPEN_KEY, enabled ? 'true' : 'false');
+      window.dispatchEvent(new Event('parkon_yardage_updated'));
+    } catch {}
+  },
+
+  getAutoCloseSeconds(): number {
+    if (typeof window === 'undefined') return 30;
+    try {
+      const raw = localStorage.getItem(YARDAGE_AUTO_CLOSE_SEC_KEY);
+      if (raw === null) return 30;
+      const num = Number(raw);
+      return [0, 10, 15, 30].includes(num) ? num : 30;
+    } catch {
+      return 30;
+    }
+  },
+
+  setAutoCloseSeconds(seconds: number): void {
+    if (typeof window === 'undefined') return;
+    try {
+      localStorage.setItem(YARDAGE_AUTO_CLOSE_SEC_KEY, String(seconds));
       window.dispatchEvent(new Event('parkon_yardage_updated'));
     } catch {}
   },
