@@ -412,6 +412,7 @@ export default function RulesPage() {
   if (sportMode === 'GOLF') {
     return (
       <GolfOfficialRulesView
+        isJapanese={isJp}
         onBack={() => {
           if (typeof window !== 'undefined' && window.history.length > 1) {
             router.back();

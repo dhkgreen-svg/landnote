@@ -112,7 +112,7 @@ export function Footer() {
                 rel="noopener noreferrer"
                 className="underline text-stone-700 hover:text-emerald-700 font-bold inline-flex items-center gap-0.5"
               >
-                Google 광고 설정
+                {isJapanese ? 'Google 広告設定' : 'Google 광고 설정'}
                 <ExternalLink className="w-2.5 h-2.5" />
               </a>
               {isJapanese ? 'で無効化できます。' : '에서 맞춤 설정을 변경할 수 있습니다.'}
@@ -134,7 +134,9 @@ export function Footer() {
             </Link>
           </div>
           <p className="mt-0.5">
-            전국 파크골프장 신규 등록 및 정보 수정 제보: contact@parkgolfallinone.com
+            {isJapanese
+              ? 'ゴルフ場の新規登録・情報修正のご連絡: contact@parkgolfallinone.com'
+              : '전국 파크골프장 신규 등록 및 정보 수정 제보: contact@parkgolfallinone.com'}
           </p>
         </div>
       </div>

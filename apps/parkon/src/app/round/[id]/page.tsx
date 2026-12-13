@@ -2892,32 +2892,35 @@ export default function RoundPlayPage() {
       )}
 
 
-      {/* 🎙️ 안드로이드 장갑 모드 (말로 타수 입력 - TEE_SHOT/SCORING 전환 시에도 언마운트 없이 유지) */}
-      {!isJapanese && (
-        <GloveVoicePanel
-          enabled={gloveVoiceEnabled}
-          onToggle={setGloveVoiceEnabled}
-          holeStep={holeStep}
-          actualHoleNumber={actualHoleNumber}
-          holeLabel={`${courseLetter} ${holeInCourse}번 홀`}
-          currentPar={currentPar}
-          isLeader={isFirstHole || isCurrentUserLeader}
-          activePlayers={session.players
-            .filter((p) => !p.isOut && !restingPlayerIds.includes(p.id))
-            .map((p) => ({ id: p.id, name: p.name }))}
-          countingMode={countingMode}
-          onUpdatePar={(pVal) => handleSaveHoleSpec(pVal, Number(holeMetadata.distanceMeter) || 0, true)}
-          onConfirmTeeShot={handleVoiceConfirmTeeShot}
-          onSetPlayerScore={handleVoiceSetPlayerScore}
-          onNextHole={handleNextHole}
-          onFinishRound={handleFinishRound}
-          touchScoreSignal={touchScoreSignal}
-          onPromptPlayerChange={(pid, awaiting) => {
-            setVoicePromptPlayerId(pid);
-            setVoiceAwaitingConfirm(awaiting);
-          }}
-        />
-      )}
+      {/* 🎙️ 하이브리드 원형 대기 + 터치/음성 동시 입력 (한국어/일본어 + 파크/일반골프 공통 적용) */}
+      <GloveVoicePanel
+        enabled={gloveVoiceEnabled}
+        onToggle={setGloveVoiceEnabled}
+        isJapanese={isJapanese}
+        holeStep={holeStep}
+        actualHoleNumber={actualHoleNumber}
+        holeLabel={
+          isRegularGolfSession(session)
+            ? `${actualHoleNumber <= 9 ? 'OUT' : 'IN'} ${actualHoleNumber}${isJapanese ? '番ホール' : '번 홀'}`
+            : `${courseLetter} ${holeInCourse}${isJapanese ? '番ホール' : '번 홀'}`
+        }
+        currentPar={currentPar}
+        isLeader={isFirstHole || isCurrentUserLeader}
+        activePlayers={session.players
+          .filter((p) => !p.isOut && !restingPlayerIds.includes(p.id))
+          .map((p) => ({ id: p.id, name: p.name }))}
+        countingMode={countingMode}
+        onUpdatePar={(pVal) => handleSaveHoleSpec(pVal, Number(holeMetadata.distanceMeter) || 0, true)}
+        onConfirmTeeShot={handleVoiceConfirmTeeShot}
+        onSetPlayerScore={handleVoiceSetPlayerScore}
+        onNextHole={handleNextHole}
+        onFinishRound={handleFinishRound}
+        touchScoreSignal={touchScoreSignal}
+        onPromptPlayerChange={(pid, awaiting) => {
+          setVoicePromptPlayerId(pid);
+          setVoiceAwaitingConfirm(awaiting);
+        }}
+      />
 
       {/* ========================================================================= */}
       {/* ⛳ [5대 마스터 아키텍처 1단계]: 티샷 전 [코스 안내 대형 전광판 & 제원 확인] */}
@@ -3468,7 +3471,7 @@ export default function RoundPlayPage() {
 
                       {isVoiceTurn && (
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-400 text-stone-950 font-black animate-pulse">
-                          🎙️ 지금 차례
+                          {isJapanese ? '🎙️ 入力中' : '🎙️ 지금 차례'}
                         </span>
                       )}
 
@@ -3783,7 +3786,7 @@ export default function RoundPlayPage() {
               <span>
                 {isCurrentUserLeader
                   ? (voiceAwaitingConfirm
-                      ? '확인 (다음 홀)'
+                      ? (isJapanese ? '確定 (次へ)' : '확인 (다음 홀)')
                       : confirmedFeedback
                       ? (isJapanese ? '保存完了！' : isEnglish ? 'Saved!' : '저장 완료!')
                       : (isJapanese ? '確認 (保存)' : isEnglish ? 'Save Score' : '확인 (저장)'))

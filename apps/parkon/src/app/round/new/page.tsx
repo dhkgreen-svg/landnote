@@ -1147,7 +1147,9 @@ function NewRoundForm() {
                     {dual.flag && <span className="shrink-0">{dual.flag}</span>}
                     <span className="truncate">{dual.primary}</span>
                     <span className="text-[10px] font-bold text-emerald-700 bg-white/90 border border-emerald-200 px-1.5 py-0.2 rounded shrink-0">
-                      총 {currentCourse.totalHoles || numCourses * 9}홀
+                      {isJapanese
+                        ? `全${currentCourse.totalHoles || numCourses * 9}ホール`
+                        : `총 ${currentCourse.totalHoles || numCourses * 9}홀`}
                     </span>
                   </div>
                   {dual.showSecondary && dual.secondary && (

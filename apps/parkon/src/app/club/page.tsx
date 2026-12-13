@@ -2224,7 +2224,7 @@ ${shareUrl}`;
           >
             <span>
               {sportMode === 'GOLF'
-                ? '🏌️ 일반골프 동호회 전용 공간 (파크골프 클럽 자동 분리)'
+                ? (isJapanese ? '🏌️ 一般ゴルフ クラブ専用スペース (パークゴルフと自動分離)' : '🏌️ 일반골프 동호회 전용 공간 (파크골프 클럽 자동 분리)')
                 : '⛳ 파크골프 동호회 전용 공간 (일반골프 클럽 자동 분리)'}
             </span>
             <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/15">

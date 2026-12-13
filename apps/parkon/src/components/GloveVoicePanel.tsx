@@ -13,6 +13,7 @@ import { useBackHandler } from '@/lib/backNavigation';
 interface GloveVoicePanelProps {
   enabled: boolean;
   onToggle: (next: boolean) => void;
+  isJapanese?: boolean;
   holeStep: 'TEE_SHOT' | 'SCORING';
   actualHoleNumber: number;
   holeLabel: string;
@@ -32,6 +33,7 @@ interface GloveVoicePanelProps {
 export function GloveVoicePanel({
   enabled,
   onToggle,
+  isJapanese = false,
   holeStep,
   actualHoleNumber,
   holeLabel,
@@ -164,7 +166,7 @@ export function GloveVoicePanel({
 
     try {
       const rec = new SR();
-      rec.lang = 'ko-KR';
+      rec.lang = isJapanese ? 'ja-JP' : 'ko-KR';
       rec.continuous = false; // Android Chrome works most reliably with single-utterance restart
       rec.interimResults = true;
       rec.maxAlternatives = 5;
@@ -265,11 +267,14 @@ export function GloveVoicePanel({
   };
 
   const toTtsSpokenHole = (text: string) => {
+    if (isJapanese) return text;
     const courseNames: Record<string, string> = {
       A: '에이',
       B: '비',
       C: '씨',
       D: '디',
+      OUT: '아웃',
+      IN: '인',
     };
     const sinoNums: Record<string, string> = {
       '1': '일',
@@ -282,11 +287,13 @@ export function GloveVoicePanel({
       '8': '팔',
       '9': '구',
     };
-    return text.replace(/([A-D])\s*-?\s*([1-9])번/g, (_, c, n) => {
-      const cSpoken = courseNames[c] || c;
-      const nSpoken = sinoNums[n] || n;
-      return `${cSpoken} ${nSpoken}번`;
-    });
+    return text
+      .replace(/\b(OUT|IN)\s*/g, (_, side) => `${courseNames[side] || side} `)
+      .replace(/([A-D])\s*-?\s*([1-9])번/g, (_, c, n) => {
+        const cSpoken = courseNames[c] || c;
+        const nSpoken = sinoNums[n] || n;
+        return `${cSpoken} ${nSpoken}번`;
+      });
   };
 
   const speakAndResume = (message: string) => {
@@ -311,7 +318,7 @@ export function GloveVoicePanel({
       window.speechSynthesis.cancel();
       const spokenMsg = toTtsSpokenHole(cleanMsg);
       const utter = new SpeechSynthesisUtterance(spokenMsg);
-      utter.lang = 'ko-KR';
+      utter.lang = isJapanese ? 'ja-JP' : 'ko-KR';
       utter.rate = 1.05;
 
       let resumed = false;
@@ -449,9 +456,9 @@ export function GloveVoicePanel({
       if (cmd.entries.length >= p.activePlayers.length) {
         setAwaitingNextHole(true);
         const readback = p.activePlayers
-          .map((pl) => `${pl.name} ${enteredScoresRef.current[pl.id] ?? ''}타`)
+          .map((pl) => `${pl.name} ${enteredScoresRef.current[pl.id] ?? ''}${isJapanese ? '打' : '타'}`)
           .join(', ');
-        speakAndResume(`${readback}, 맞습니까?`);
+        speakAndResume(isJapanese ? `${readback}、よろしいですか？` : `${readback}, 맞습니까?`);
       } else {
         const summary = cmd.entries.map((e) => `${e.playerName} ${e.strokes}타`).join(', ');
         const nextIdx = Math.min(p.activePlayers.length - 1, p.promptIndex + cmd.entries.length);
@@ -482,13 +489,17 @@ export function GloveVoicePanel({
         setPromptIndex(nextIdx);
         setAwaitingNextHole(false);
         const nextP = p.activePlayers[nextIdx];
-        speakAndResume(`${cmd.strokes}타${obNote}, ${nextP.name}님?`);
+        speakAndResume(
+          isJapanese
+            ? `${cmd.strokes}打${cmd.hasOb ? ' OB込み' : ''}、${nextP.name}さん？`
+            : `${cmd.strokes}타${obNote}, ${nextP.name}님?`
+        );
       } else {
         setAwaitingNextHole(true);
         const readback = p.activePlayers
-          .map((pl) => `${pl.name} ${enteredScoresRef.current[pl.id] ?? ''}타`)
+          .map((pl) => `${pl.name} ${enteredScoresRef.current[pl.id] ?? ''}${isJapanese ? '打' : '타'}`)
           .join(', ');
-        speakAndResume(`${readback}, 맞습니까?`);
+        speakAndResume(isJapanese ? `${readback}、よろしいですか？` : `${readback}, 맞습니까?`);
       }
       return;
     }
@@ -516,7 +527,11 @@ export function GloveVoicePanel({
     setHeardText('');
     const first = p.activePlayers[0];
     const cleanHole = p.holeLabel.replace(/([A-Z])-/g, '$1 ');
-    speakAndResume(`${cleanHole}입니다. ${first ? `${first.name}님?` : '몇 타?'}`);
+    speakAndResume(
+      isJapanese
+        ? `${cleanHole}です。${first ? `${first.name}さん？` : '何打ですか？'}`
+        : `${cleanHole}입니다. ${first ? `${first.name}님?` : '몇 타?'}`
+    );
   };
 
   // 현재 호명 대상 선수 또는 확인 대기 상태를 부모 스코어보드에 실시간 전달 (카드 하이라이트용)
@@ -556,13 +571,17 @@ export function GloveVoicePanel({
         setPromptIndex(nextIdx);
         setAwaitingNextHole(false);
         const nextP = p.activePlayers[nextIdx];
-        speakAndResume(`${touchScoreSignal.strokes}타, ${nextP.name}님?`);
+        speakAndResume(
+          isJapanese
+            ? `${touchScoreSignal.strokes}打、${nextP.name}さん？`
+            : `${touchScoreSignal.strokes}타, ${nextP.name}님?`
+        );
       } else {
         setAwaitingNextHole(true);
         const readback = p.activePlayers
-          .map((pl) => `${pl.name} ${enteredScoresRef.current[pl.id] ?? ''}타`)
+          .map((pl) => `${pl.name} ${enteredScoresRef.current[pl.id] ?? ''}${isJapanese ? '打' : '타'}`)
           .join(', ');
-        speakAndResume(`${readback}, 맞습니까?`);
+        speakAndResume(isJapanese ? `${readback}、よろしいですか？` : `${readback}, 맞습니까?`);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -603,14 +622,14 @@ export function GloveVoicePanel({
       // 홀 이동 시에는 마이크를 켜지 않고 안내만 1회 송출 (점보 버튼 터치 시 마이크 ON)
       const isHoleTransition = prevActiveHoleRef.current !== null && prevActiveHoleRef.current !== actualHoleNumber;
       prevActiveHoleRef.current = actualHoleNumber;
-      const prefix = isHoleTransition ? '다음 홀은 ' : '';
-      const cleanMsg = `${prefix}${holeLabel}입니다.`.replace(/([A-Z])-/g, '$1 ');
+      const prefix = isHoleTransition ? (isJapanese ? '次のホールは ' : '다음 홀은 ') : '';
+      const cleanMsg = `${prefix}${holeLabel}${isJapanese ? 'です。' : '입니다.'}`.replace(/([A-Z])-/g, '$1 ');
       setStatusPrompt(cleanMsg);
       if (!voiceMutedRef.current && typeof window !== 'undefined' && 'speechSynthesis' in window) {
         try {
           window.speechSynthesis.cancel();
           const utter = new SpeechSynthesisUtterance(toTtsSpokenHole(cleanMsg));
-          utter.lang = 'ko-KR';
+          utter.lang = isJapanese ? 'ja-JP' : 'ko-KR';
           utter.rate = 1.05;
           window.speechSynthesis.speak(utter);
         } catch {
@@ -642,7 +661,7 @@ export function GloveVoicePanel({
           window.speechSynthesis.cancel();
           const spoken = toTtsSpokenHole(`다음 홀은 ${holeLabel}입니다.`);
           const utter = new SpeechSynthesisUtterance(spoken);
-          utter.lang = 'ko-KR';
+          utter.lang = isJapanese ? 'ja-JP' : 'ko-KR';
           utter.rate = 1.05;
           window.speechSynthesis.speak(utter);
         } catch {
@@ -668,8 +687,8 @@ export function GloveVoicePanel({
           <div className="flex items-center gap-2">
             <Settings className="w-5 h-5 text-amber-300" />
             <div>
-              <h4 className="font-black text-sm">음성 안내 · 무음 모드 설정</h4>
-              <p className="text-[11px] text-emerald-200">라운드 중 소리 사용 여부를 선택하세요</p>
+              <h4 className="font-black text-sm">{isJapanese ? '音声案内・サイレント設定' : '음성 안내 · 무음 모드 설정'}</h4>
+              <p className="text-[11px] text-emerald-200">{isJapanese ? 'ラウンド中の音声案内を選択してください' : '라운드 중 소리 사용 여부를 선택하세요'}</p>
             </div>
           </div>
           <button
@@ -700,15 +719,15 @@ export function GloveVoicePanel({
                 <Volume2 className="w-5 h-5" />
               </span>
               <div>
-                <div className="text-sm font-black text-stone-900">🔊 음성 안내 켜기 (기본)</div>
+                <div className="text-sm font-black text-stone-900">{isJapanese ? '🔊 音声案内ON (標準)' : '🔊 음성 안내 켜기 (기본)'}</div>
                 <div className="text-[11px] text-stone-500 font-semibold">
-                  홀 이동 안내 · 선수 호명 · 음성/터치 동시 입력
+                  {isJapanese ? 'ホール移動案内・選手呼出・音声/タッチ同時入力' : '홀 이동 안내 · 선수 호명 · 음성/터치 동시 입력'}
                 </div>
               </div>
             </div>
             {!voiceMuted && (
               <span className="text-[10px] font-black bg-emerald-600 text-white px-2 py-0.5 rounded-full shrink-0">
-                사용 중
+                {isJapanese ? '使用中' : '사용 중'}
               </span>
             )}
           </button>
@@ -731,15 +750,15 @@ export function GloveVoicePanel({
                 <VolumeX className="w-5 h-5" />
               </span>
               <div>
-                <div className="text-sm font-black text-stone-900">🔇 무음 모드 (조용한 라운드)</div>
+                <div className="text-sm font-black text-stone-900">{isJapanese ? '🔇 サイレントモード' : '🔇 무음 모드 (조용한 라운드)'}</div>
                 <div className="text-[11px] text-stone-500 font-semibold">
-                  음성 소리 없이 화면 원형 안내와 터치로만 조용히 진행
+                  {isJapanese ? '音声なしで画面円形案内とタッチのみで静かに進行' : '음성 소리 없이 화면 원형 안내와 터치로만 조용히 진행'}
                 </div>
               </div>
             </div>
             {voiceMuted && (
               <span className="text-[10px] font-black bg-amber-500 text-stone-950 px-2 py-0.5 rounded-full shrink-0">
-                사용 중
+                {isJapanese ? '使用中' : '사용 중'}
               </span>
             )}
           </button>
@@ -749,7 +768,7 @@ export function GloveVoicePanel({
             onClick={() => setShowSoundSettingsModal(false)}
             className="w-full py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 text-xs font-black cursor-pointer"
           >
-            닫기
+            {isJapanese ? '閉じる' : '닫기'}
           </button>
         </div>
       </div>
@@ -764,7 +783,7 @@ export function GloveVoicePanel({
         className="fixed inset-0 z-[85] bg-emerald-950/88 backdrop-blur-sm flex flex-col items-center justify-center p-4 gap-5 animate-fadeIn"
       >
         <div className="px-4 py-1.5 rounded-full bg-white/15 border border-white/25 text-emerald-100 text-xs sm:text-sm font-black tracking-tight shadow-sm">
-          🎙️ 터치 · 음성 하이브리드 입력 대기
+          {isJapanese ? '🎙️ タッチ・音声 ハイブリッド待機' : '🎙️ 터치 · 음성 하이브리드 입력 대기'}
         </div>
 
         <button
@@ -783,20 +802,20 @@ export function GloveVoicePanel({
             <Mic className="w-8 h-8 sm:w-9 sm:h-9 stroke-[2.75]" />
           </span>
           <span className="text-xl sm:text-2xl font-black tracking-tight text-amber-300 leading-tight">
-            터치해 입력하세요
+            {isJapanese ? 'タッチして入力' : '터치해 입력하세요'}
           </span>
           <span className="text-[11px] sm:text-xs font-bold text-emerald-50/90 leading-snug">
-            턱·코·장갑으로도 툭 터치 가능
+            {isJapanese ? '手袋・あご・鼻でもタッチ可能' : '턱·코·장갑으로도 툭 터치 가능'}
           </span>
         </button>
 
         <div className="flex flex-col items-center gap-2 text-center">
           <span className="text-[11px] font-bold text-emerald-200/80">
             {voiceMuted
-              ? '🔇 무음 모드 실행 중 (소리 없음)'
+              ? (isJapanese ? '🔇 サイレント実行中 (音声なし)' : '🔇 무음 모드 실행 중 (소리 없음)')
               : supported
-              ? '💤 이동 중 마이크 꺼짐 (배터리·오작동 0%)'
-              : '👆 터치해 해당 홀 스코어를 바로 입력하세요'}
+              ? (isJapanese ? '💤 移動中はマイクOFF (省電力)' : '💤 이동 중 마이크 꺼짐 (배터리·오작동 0%)')
+              : (isJapanese ? '👆 タッチしてスコアを入力してください' : '👆 터치해 해당 홀 스코어를 바로 입력하세요')}
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -810,7 +829,11 @@ export function GloveVoicePanel({
               }`}
             >
               {voiceMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-              <span>{voiceMuted ? '무음 해제 (음성 켜기)' : '🔇 무음 모드'}</span>
+              <span>
+                {voiceMuted
+                  ? (isJapanese ? 'サイレント解除 (音声ON)' : '무음 해제 (음성 켜기)')
+                  : (isJapanese ? '🔇 サイレントモード' : '🔇 무음 모드')}
+              </span>
             </button>
             <button
               type="button"
@@ -819,7 +842,7 @@ export function GloveVoicePanel({
               className="px-3.5 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white/95 text-xs font-black border border-white/25 cursor-pointer transition active:scale-95 flex items-center gap-1"
             >
               <Settings className="w-3.5 h-3.5" />
-              <span>설정</span>
+              <span>{isJapanese ? '設定' : '설정'}</span>
             </button>
           </div>
         </div>
@@ -848,13 +871,13 @@ export function GloveVoicePanel({
             <p className="text-xs font-black text-amber-300 truncate">
               {voiceMuted
                 ? awaitingNextHole
-                  ? '🔇 무음 · 아래 확인 버튼으로 다음 홀 이동'
-                  : '🔇 무음 모드 · 터치로 타수 입력'
+                  ? (isJapanese ? '🔇 サイレント · 確定ボタンで次へ' : '🔇 무음 · 아래 확인 버튼으로 다음 홀 이동')
+                  : (isJapanese ? '🔇 サイレント · タッチで打数入力' : '🔇 무음 모드 · 터치로 타수 입력')
                 : isListening
                 ? awaitingNextHole
-                  ? '🎙️ 맞으면 "확인"이라고 말씀하세요'
-                  : '🎙️ 듣는 중... 숫자(타수)로 말씀하세요'
-                : '🔊 음성 안내 중...'}
+                  ? (isJapanese ? '🎙️ 合っていれば「確認」または「はい」' : '🎙️ 맞으면 "확인"이라고 말씀하세요')
+                  : (isJapanese ? '🎙️ 聞き取り中... 数字で話してください' : '🎙️ 듣는 중... 숫자(타수)로 말씀하세요')
+                : (isJapanese ? '🔊 音声案内中...' : '🔊 음성 안내 중...')}
             </p>
             <p className="text-[11px] font-bold text-white truncate">
               {statusPrompt || '대기 중'}
@@ -875,7 +898,7 @@ export function GloveVoicePanel({
               }}
               className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-stone-950 text-[11px] font-black shadow-sm cursor-pointer active:scale-95 transition"
             >
-              ✅ 확인·다음홀
+              ✅ {isJapanese ? '確定・次へ' : '확인·다음홀'}
             </button>
           )}
           <button
@@ -894,7 +917,7 @@ export function GloveVoicePanel({
             title="이전 선수 다시 입력"
           >
             <RotateCcw className="w-3 h-3" />
-            <span>다시</span>
+            <span>{isJapanese ? '戻る' : '다시'}</span>
           </button>
           <button
             type="button"
@@ -903,10 +926,10 @@ export function GloveVoicePanel({
             className={`px-2 py-1 rounded-lg text-[10px] font-black flex items-center gap-1 cursor-pointer ${
               voiceMuted ? 'bg-amber-400 text-stone-950' : 'bg-white/15 hover:bg-white/25 text-white'
             }`}
-            title="음성 안내 / 무음 모드 설정"
+            title={isJapanese ? '音声案内 / サイレント設定' : '음성 안내 / 무음 모드 설정'}
           >
             {voiceMuted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
-            <span>{voiceMuted ? '무음' : '음성'}</span>
+            <span>{voiceMuted ? (isJapanese ? '無音' : '무음') : (isJapanese ? '音声' : '음성')}</span>
           </button>
           <button
             type="button"
@@ -920,7 +943,7 @@ export function GloveVoicePanel({
             className="px-2.5 py-1 rounded-lg bg-stone-700 hover:bg-stone-600 text-white text-[10px] font-black flex items-center gap-1 cursor-pointer"
           >
             <MicOff className="w-3 h-3" />
-            <span>대기</span>
+            <span>{isJapanese ? '待機' : '대기'}</span>
           </button>
         </div>
       </div>

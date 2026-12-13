@@ -1460,7 +1460,7 @@ export default function HomePage() {
           }`}
         >
           <span>⛳</span>
-          <span>파크골프</span>
+          <span>{isJapanese ? 'パークゴルフ' : '파크골프'}</span>
         </button>
         <button
           type="button"
@@ -1468,8 +1468,11 @@ export default function HomePage() {
           onClick={() => {
             setSportModeState('GOLF');
             const all = ParkOnStorage.getAllCourses();
-            const golfDefault = all.find((c) => c.sportType === 'GOLF') || DEFAULT_GOLF_COURSES[0];
-            if (golfDefault && homeCourse?.sportType !== 'GOLF') {
+            const golfDefault =
+              all.find((c) => c.sportType === 'GOLF' && (isJapanese ? c.country === 'JP' : c.country !== 'JP')) ||
+              all.find((c) => c.sportType === 'GOLF') ||
+              DEFAULT_GOLF_COURSES[0];
+            if (golfDefault && (homeCourse?.sportType !== 'GOLF' || (isJapanese && homeCourse?.country !== 'JP'))) {
               setHomeCourse(golfDefault);
               ParkOnStorage.setHomeCourseId(golfDefault.id);
             }
@@ -1481,7 +1484,7 @@ export default function HomePage() {
           }`}
         >
           <span>🏌️</span>
-          <span>일반골프 (필드·스크린)</span>
+          <span>{isJapanese ? '一般ゴルフ' : '일반골프 (필드·스크린)'}</span>
         </button>
       </div>
 
@@ -1504,7 +1507,7 @@ export default function HomePage() {
               <span className="text-sm">{sportMode === 'GOLF' ? '🏌️' : '⛳'}</span>
               <span>
                 {sportMode === 'GOLF'
-                  ? '일반골프 (OUT 1~9 / IN 10~18 · Par 72)'
+                  ? (isJapanese ? '一般ゴルフ (OUT 1~9 / IN 10~18 · Par 72)' : '일반골프 (OUT 1~9 / IN 10~18 · Par 72)')
                   : isJapanese ? '今日のラウンドコース' : isEnglish ? 'Today’s Course' : '오늘의 라운드 구장'}
               </span>
             </div>
@@ -1761,7 +1764,7 @@ export default function HomePage() {
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="relative w-12 h-12 rounded-xl overflow-hidden shadow-xs border-2 border-amber-300 shrink-0 bg-gradient-to-br from-amber-300 via-amber-400 to-yellow-500 flex flex-col items-center justify-center group-hover:scale-105 transition-transform">
             <span className="text-lg leading-none">📸</span>
-            <span className="text-[9px] font-black text-stone-950 mt-0.5 leading-none">1위~N위</span>
+            <span className="text-[9px] font-black text-stone-950 mt-0.5 leading-none">{isJapanese ? '順位表' : '1위~N위'}</span>
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
@@ -2100,7 +2103,7 @@ export default function HomePage() {
                           : 'text-stone-600 hover:bg-white/70'
                       }`}
                     >
-                      ⛳ 파크골프
+                      {isJapanese ? '⛳ パーク골프' : '⛳ 파크골프'}
                     </button>
                     <button
                       type="button"
@@ -2112,7 +2115,7 @@ export default function HomePage() {
                           : 'text-stone-600 hover:bg-white/70'
                       }`}
                     >
-                      🏌️ 일반골프
+                      {isJapanese ? '🏌️ 一般ゴルフ' : '🏌️ 일반골프'}
                     </button>
                   </div>
 
@@ -4373,10 +4376,11 @@ export default function HomePage() {
             {/* Modal Body: 미검색 상태(내 홈구장 목록 관리) vs 검색 상태(새 구장 추가) */}
             {!homeModalSearch.trim() ? (
               (() => {
-                const modeCourses =
-                  sportMode === 'GOLF'
-                    ? courses.filter((c) => c.sportType === 'GOLF')
-                    : courses.filter((c) => c.sportType !== 'GOLF');
+                const modeCourses = courses.filter((c) => {
+                  const sportMatch = sportMode === 'GOLF' ? c.sportType === 'GOLF' : c.sportType !== 'GOLF';
+                  const countryMatch = isJapanese ? c.country === 'JP' : c.country !== 'JP';
+                  return sportMatch && countryMatch;
+                });
                 const currentNormId = homeCourse ? ParkOnStorage.normalizeCourseId(homeCourse.id) : '';
                 const myHomeCourses = modeCourses.filter((c) => {
                   const norm = ParkOnStorage.normalizeCourseId(c.id);
@@ -4505,10 +4509,11 @@ export default function HomePage() {
                   ...favoriteHomeCourseIds.map((id) => ParkOnStorage.normalizeCourseId(id)),
                 ]);
 
-                const modeCourses =
-                  sportMode === 'GOLF'
-                    ? courses.filter((c) => c.sportType === 'GOLF')
-                    : courses.filter((c) => c.sportType !== 'GOLF');
+                const modeCourses = courses.filter((c) => {
+                  const sportMatch = sportMode === 'GOLF' ? c.sportType === 'GOLF' : c.sportType !== 'GOLF';
+                  const countryMatch = isJapanese ? c.country === 'JP' : c.country !== 'JP';
+                  return sportMatch && countryMatch;
+                });
                 const searchResults = modeCourses.filter((c) => {
                   const q = homeModalSearch.trim().toLowerCase();
                   const noSpaceQ = q.replace(/\s+/g, '');

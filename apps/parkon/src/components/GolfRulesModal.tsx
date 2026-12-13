@@ -9,6 +9,53 @@ interface GolfRulesModalProps {
   onClose: () => void;
 }
 
+export const GOLF_RULE_SECTIONS_JA = [
+  {
+    id: 'OB',
+    badge: 'OB / 紛失球 · 暫定球',
+    title: '白杭 (OB) & 紛失球 · ローカルルール2罰打',
+    summary: '暫定球宣言後の打ち直し(1罰打)または特設ティ(前進4打)・ローカルルール適用',
+    bullets: [
+      'ティーショットがOBまたは紛失の恐れがある場合は、必ず同伴者に「暫定球を打ちます」と宣言してからプレーします。',
+      '多くのゴルフ場のローカルルール(特設ティ): 前進4打(1罰打＋距離損失)で進行するか、E-5ローカルルールにより2罰打でフェアウェイへドロップできます。',
+    ],
+  },
+  {
+    id: 'PENALTY',
+    badge: '赤・黄杭 (ペナルティ)',
+    title: 'ウォーターハザード · ペナルティエリア 1罰打救済',
+    summary: '球が最後に境界を横切った地点を基準に1罰打で救済',
+    bullets: [
+      '黄杭(一般ペナルティエリア): ① 元の位置から打ち直し、② 最終交差地点とホールを結ぶ後方線上に無制限ドロップ。',
+      '赤杭(ラテラル・ペナルティエリア): 上記2つに加え、③ 最終交差地点からホールに近づかない2クラブ以内にドロップ可能。',
+      'ペナルティエリア内でも、ルースインペディメント(落ち葉・小石)の除去やソール(地面にクラブを置くこと)が認められています。',
+    ],
+  },
+  {
+    id: 'UNPLAYABLE',
+    badge: 'アンプレヤブル (1罰打)',
+    title: '打てない球の3つの救済オプション',
+    summary: 'ペナルティエリア以外の林・木・ブッシュ内でプレーヤー自身が宣言 (1罰打)',
+    bullets: [
+      '① 直前にストロークした元の位置に戻って打ち直す (ストロークと距離の救済)',
+      '② 球とホールを結ぶ後方線上に距離無制限でドロップ',
+      '③ 現在の球の位置からホールに近づかない2クラブ以内にドロップ (バンカー内はバンカー内、2罰打でバンカー外後方線上に可能)',
+    ],
+  },
+  {
+    id: 'GREEN_BUNKER',
+    badge: 'グリーン · バンカー · OK',
+    title: 'グリーン上の修理・バンカー必須ルール',
+    summary: 'マーク後のピックアップ、スパイクマーク修理、ピンを挿したままのパット可',
+    bullets: [
+      'グリーン上ではスパイク跡やボールマークなどほとんどの損傷を修理できます。',
+      '旗竿(ピン)を挿したままパットして当たっても無罰です。',
+      'パッティング中に偶然自分の球に触れたり同伴者の球に当たっても、ストロークプレーでは無罰で元の位置に戻します。',
+      '親睦ラウンドのOK(コンシード): 事前合意に基づきパターグリップ除くシャフト長または1クラブ以内を目安にします。',
+    ],
+  },
+];
+
 export const GOLF_RULE_SECTIONS = [
   {
     id: 'OB',
@@ -141,9 +188,10 @@ export function GolfRulesModal({ isOpen, onClose }: GolfRulesModalProps) {
   );
 }
 
-export function GolfOfficialRulesView({ onBack }: { onBack?: () => void }) {
+export function GolfOfficialRulesView({ onBack, isJapanese = false }: { onBack?: () => void; isJapanese?: boolean }) {
   const [activeTab, setActiveTab] = useState<string>('OB');
-  const current = GOLF_RULE_SECTIONS.find((s) => s.id === activeTab) || GOLF_RULE_SECTIONS[0];
+  const sections = isJapanese ? GOLF_RULE_SECTIONS_JA : GOLF_RULE_SECTIONS;
+  const current = sections.find((s) => s.id === activeTab) || sections[0];
 
   return (
     <div className="min-h-screen bg-slate-950 text-white p-4 pb-20" data-testid="golf-official-rules-page">
@@ -155,30 +203,32 @@ export function GolfOfficialRulesView({ onBack }: { onBack?: () => void }) {
               onClick={onBack}
               className="text-xs font-black text-teal-300 hover:text-white cursor-pointer"
             >
-              ← 이전으로
+              {isJapanese ? '← 戻る' : '← 이전으로'}
             </button>
           ) : (
             <a href="/" className="text-xs font-black text-teal-300 hover:text-white">
-              ← 홈으로
+              {isJapanese ? '← ホームへ' : '← 홈으로'}
             </a>
           )}
           <span className="text-[11px] font-black text-teal-200 bg-teal-500/20 px-2.5 py-0.5 rounded-full border border-teal-400/40">
-            R&amp;A · 대한골프협회(KGA) 공식 규칙
+            {isJapanese ? 'R&A · 日本ゴルフ協会(JGA) 公式ルール' : 'R&A · 대한골프협회(KGA) 공식 규칙'}
           </span>
         </div>
 
         <div className="bg-gradient-to-br from-slate-900 via-teal-950 to-slate-900 rounded-2xl p-4 border border-teal-500/40 shadow-lg space-y-1">
           <h1 className="text-lg font-black text-white flex items-center gap-2">
             <BookOpen className="w-5 h-5 text-teal-300" />
-            <span>일반골프 협회 공식 경기 규칙</span>
+            <span>{isJapanese ? '一般ゴルフ 公式競技ルール' : '일반골프 협회 공식 경기 규칙'}</span>
           </h1>
           <p className="text-xs text-teal-200/80 font-bold">
-            R&amp;A · 대한골프협회(KGA) 기준 (일반골프 모드에서는 파크골프 규칙이 표시되지 않습니다)
+            {isJapanese
+              ? 'R&A · 日本ゴルフ協会(JGA) 基準 (一般ゴルフモードではパークゴルフルールは表示されません)'
+              : 'R&A · 대한골프협회(KGA) 기준 (일반골프 모드에서는 파크골프 규칙이 표시되지 않습니다)'}
           </p>
         </div>
 
         <div className="grid grid-cols-2 gap-1.5">
-          {GOLF_RULE_SECTIONS.map((sec) => (
+          {sections.map((sec) => (
             <button
               key={sec.id}
               type="button"

@@ -31,6 +31,9 @@ interface GolfSeed {
   name: string;
   region: string;
   address: string;
+  country?: 'KR' | 'JP';
+  regionJa?: string;
+  addressJa?: string;
   totalHoles?: number;
   aliases?: string[];
 }
@@ -111,21 +114,76 @@ const REGULAR_GOLF_SEEDS: GolfSeed[] = [
   { id: 'golf-kr-pinx', name: '핀크스GC', region: '제주 서귀포시', address: '제주특별자치도 서귀포시 안덕면 산록남로 863', totalHoles: 27, aliases: ['핀크스'] },
   { id: 'golf-kr-ora', name: '오라CC', region: '제주 제주시', address: '제주특별자치도 제주시 오라남로 130-16', totalHoles: 36, aliases: ['오라컨트리클럽'] },
   { id: 'golf-kr-teddyvalley', name: '테디밸리 골프&리조트', region: '제주 서귀포시', address: '제주특별자치도 서귀포시 안덕면 한창로 365', aliases: ['테디밸리'] },
+
+  // =========================================================================
+  // 🇯🇵 일본 전국 주요 일반골프장 (도쿄·간토 / 시즈오카·주부 / 간사이 / 홋카이도 / 규슈 / 오키나와)
+  // =========================================================================
+  // 간토 (도쿄 · 사이타마 · 가나가와 · 치바 · 이바라키 · 도치기)
+  { id: 'golf-jp-kasumigaseki', name: '霞ヶ関カンツリー倶楽部', country: 'JP', region: '埼玉県 川越市', regionJa: '埼玉県 川越市', address: '埼玉県川越市笠幡3398', addressJa: '埼玉県川越市笠幡3398', totalHoles: 36, aliases: ['카스미가세키', '霞ヶ関CC', 'Kasumigaseki'] },
+  { id: 'golf-jp-tokyogc', name: '東京ゴルフ倶楽部', country: 'JP', region: '埼玉県 狭山市', regionJa: '埼玉県 狭山市', address: '埼玉県狭山市柏原1984', addressJa: '埼玉県狭山市柏原1984', aliases: ['도쿄골프클럽', '東京GC', 'Tokyo Golf Club'] },
+  { id: 'golf-jp-koganei', name: '小金井カントリー倶楽部', country: 'JP', region: '東京都 小平市', regionJa: '東京都 小平市', address: '東京都小平市御幸町331', addressJa: '東京都小平市御幸町331', aliases: ['고가네이CC', '小金井CC'] },
+  { id: 'golf-jp-tokyo-yomiuri', name: '東京よみうりカントリークラブ', country: 'JP', region: '東京都 稲城市', regionJa: '東京都 稲城市', address: '東京都稲城市坂浜685', addressJa: '東京都稲城市坂浜685', aliases: ['요미우리CC', '東京よみうり'] },
+  { id: 'golf-jp-hodogaya', name: '程ヶ谷カントリー倶楽部', country: 'JP', region: '神奈川県 横浜市', regionJa: '神奈川県 横浜市', address: '神奈川県横浜市旭区上川井町1324', addressJa: '神奈川県横浜市旭区上川井町1324', aliases: ['호도가야CC', '程ヶ谷CC'] },
+  { id: 'golf-jp-abiko', name: '我孫子ゴルフ倶楽部', country: 'JP', region: '千葉県 我孫子市', regionJa: '千葉県 我孫子市', address: '千葉県我孫子市岡発戸1110', addressJa: '千葉県我孫子市岡発戸1110', aliases: ['아비코GC', '我孫子GC'] },
+  { id: 'golf-jp-sodegaura', name: '袖ヶ浦カンツリークラブ', country: 'JP', region: '千葉県 千葉市', regionJa: '千葉県 千葉市', address: '千葉県千葉市緑区辺田町567', addressJa: '千葉県千葉市緑区辺田町567', totalHoles: 36, aliases: ['소데가우라CC', '袖ヶ浦CC'] },
+  { id: 'golf-jp-caledonian', name: 'カレドニアン・ゴルフクラブ', country: 'JP', region: '千葉県 山武郡', regionJa: '千葉県 山武郡', address: '千葉県山武郡横芝光町長倉1658', addressJa: '千葉県山武郡横芝光町長倉1658', aliases: ['칼레도니안GC', 'カレドニアン'] },
+  { id: 'golf-jp-oarai', name: '大洗ゴルフ倶楽部', country: 'JP', region: '茨城県 東茨城郡', regionJa: '茨城県 東茨城郡', address: '茨城県東茨城郡大洗町磯浜町8231-1', addressJa: '茨城県東茨城郡大洗町磯浜町8231-1', aliases: ['오아라이GC', '大洗GC'] },
+  { id: 'golf-jp-shishido', name: '宍戸ヒルズカントリークラブ', country: 'JP', region: '茨城県 笠間市', regionJa: '茨城県 笠間市', address: '茨城県笠間市南小泉1340', addressJa: '茨城県笠間市南小泉1340', totalHoles: 36, aliases: ['시시도힐스CC', '宍戸ヒルズ'] },
+  { id: 'golf-jp-nikko', name: '日光カンツリー倶楽部', country: 'JP', region: '栃木県 日光市', regionJa: '栃木県 日光市', address: '栃木県日光市所野2833', addressJa: '栃木県日光市所野2833', aliases: ['닛코CC', '日光CC'] },
+  { id: 'golf-jp-taiheiyo-karuizawa', name: '軽井沢72ゴルフ', country: 'JP', region: '長野県 北佐久郡', regionJa: '長野県 北佐久郡', address: '長野県北佐久郡軽井沢町発地南軽井沢', addressJa: '長野県北佐久郡軽井沢町発地南軽井沢', totalHoles: 108, aliases: ['카루이자와72', '軽井沢72'] },
+
+  // 주부 · 시즈오카 · 아이치 (후지산 · 나고야권)
+  { id: 'golf-jp-kawana', name: '川奈ホテルゴルフコース (富士コース)', country: 'JP', region: '静岡県 伊東市', regionJa: '静岡県 伊東市', address: '静岡県伊東市川奈1459', addressJa: '静岡県伊東市川奈1459', totalHoles: 36, aliases: ['카와나GC', '川奈ホテル', 'Kawana'] },
+  { id: 'golf-jp-taiheiyo-gotemba', name: '太平洋クラブ 御殿場コース', country: 'JP', region: '静岡県 御殿場市', regionJa: '静岡県 御殿場市', address: '静岡県御殿場市板妻941-1', addressJa: '静岡県御殿場市板妻941-1', aliases: ['다이헤이요 고텐바', '太平洋御殿場', 'Gotemba'] },
+  { id: 'golf-jp-fujizakura', name: '富士桜カントリー倶楽部', country: 'JP', region: '山梨県 南都留郡', regionJa: '山梨県 南都留郡', address: '山梨県南都留郡富士河口湖町小立7187-4', addressJa: '山梨県南都留郡富士河口湖町小立7187-4', aliases: ['후지자쿠라CC', '富士桜CC'] },
+  { id: 'golf-jp-nagoya-wago', name: '名古屋ゴルフ倶楽部 和合コース', country: 'JP', region: '愛知県 愛知郡', regionJa: '愛知県 愛知郡', address: '愛知県愛知郡東郷町大字和合字ドンドロ35-1', addressJa: '愛知県愛知郡東郷町大字和合字ドンドロ35-1', aliases: ['나고야GC 와고', '名古屋GC', '和合'] },
+  { id: 'golf-jp-miyoshi', name: '三好カントリー倶楽部', country: 'JP', region: '愛知県 みよし市', regionJa: '愛知県 みよし市', address: '愛知県みよし市黒笹町三ヶ峯1271', addressJa: '愛知県みよし市黒笹町三ヶ峯1271', totalHoles: 36, aliases: ['미요시CC', '三好CC'] },
+
+  // 간사이 (오사카 · 효고 · 교토 · 나라 · 시가)
+  { id: 'golf-jp-hirono', name: '廣野ゴルフ倶楽部', country: 'JP', region: '兵庫県 三木市', regionJa: '兵庫県 三木市', address: '兵庫県三木市志染町広野7-3', addressJa: '兵庫県三木市志染町広野7-3', aliases: ['히로노GC', '廣野GC', 'Hirono'] },
+  { id: 'golf-jp-ono', name: '小野ゴルフ倶楽部', country: 'JP', region: '兵庫県 小野市', regionJa: '兵庫県 小野市', address: '兵庫県小野市来住町1225', addressJa: '兵庫県小野市来住町1225', aliases: ['오노GC', '小野GC'] },
+  { id: 'golf-jp-yokawa', name: 'よかわカントリークラブ', country: 'JP', region: '兵庫県 三木市', regionJa: '兵庫県 三木市', address: '兵庫県三木市吉川町米田165', addressJa: '兵庫県三木市吉川町米田165', totalHoles: 27, aliases: ['요카와CC', 'よかわCC'] },
+  { id: 'golf-jp-ibaraki', name: '茨木カンツリー倶楽部', country: 'JP', region: '大阪府 茨木市', regionJa: '大阪府 茨木市', address: '大阪府茨木市大字中穂積25', addressJa: '大阪府茨木市大字中穂積25', totalHoles: 36, aliases: ['이바라키CC', '茨木CC'] },
+  { id: 'golf-jp-izumigaoka', name: '泉ヶ丘カントリークラブ', country: 'JP', region: '大阪府 堺市', regionJa: '大阪府 堺市', address: '大阪府堺市南区豊田2990-226', addressJa: '大阪府堺市南区豊田2990-226', totalHoles: 27, aliases: ['이즈미가오카CC', '泉ヶ丘CC'] },
+  { id: 'golf-jp-kyoto-kamigamo', name: '京都ゴルフ倶楽部 (上賀茂)', country: 'JP', region: '京都府 京都市', regionJa: '京都府 京都市', address: '京都府京都市北区上賀茂本山', addressJa: '京都府京都市北区上賀茂本山', totalHoles: 36, aliases: ['교토GC', '京都GC'] },
+  { id: 'golf-jp-nara-kokusai', name: '奈良国際ゴルフ倶楽部', country: 'JP', region: '奈良県 奈良市', regionJa: '奈良県 奈良市', address: '奈良県奈良市宝来町1164', addressJa: '奈良県奈良市宝来町1164', aliases: ['나라국제GC', '奈良国際GC'] },
+  { id: 'golf-jp-biwako', name: '琵琶湖カントリー倶楽部', country: 'JP', region: '滋賀県 栗東市', regionJa: '滋賀県 栗東市', address: '滋賀県栗東市御園513', addressJa: '滋賀県栗東市御園513', totalHoles: 27, aliases: ['비와코CC', '琵琶湖CC'] },
+
+  // 홋카이도 (삿포로 · 치토세 · 오타루)
+  { id: 'golf-jp-sapporo-wattsu', name: '札幌ゴルフ倶楽部 輪厚コース', country: 'JP', region: '北海道 北広島市', regionJa: '北海道 北広島市', address: '北海道北広島市輪厚77', addressJa: '北海道北広島市輪厚77', aliases: ['삿포로GC 왓쓰', '札幌GC 輪厚', 'Sapporo GC'] },
+  { id: 'golf-jp-otaru', name: '小樽カントリー倶楽部', country: 'JP', region: '北海道 小樽市', regionJa: '北海道 小樽市', address: '北海道小樽市銭函3丁目73', addressJa: '北海道小樽市銭函3丁目73', totalHoles: 27, aliases: ['오타루CC', '小樽CC'] },
+  { id: 'golf-jp-hokkaido-classic', name: '北海道クラシックゴルフクラブ', country: 'JP', region: '北海道 勇払郡', regionJa: '北海道 勇払郡', address: '北海道勇払郡安平町早来富岡406', addressJa: '北海道勇払郡安平町早来富岡406', aliases: ['홋카이도 클래식GC', '北海道クラシック'] },
+  { id: 'golf-jp-rusutsu', name: 'ルスツリゾートゴルフ72', country: 'JP', region: '北海道 虻田郡', regionJa: '北海道 虻田郡', address: '北海道虻田郡留寿都村字泉川13', addressJa: '北海道虻田郡留寿都村字泉川13', totalHoles: 72, aliases: ['루스츠 골프', 'ルスツ'] },
+
+  // 규슈 · 오키나와 (후쿠오카 · 미야자키 · 가고시마 · 오키나와)
+  { id: 'golf-jp-koga', name: '古賀ゴルフ・クラブ', country: 'JP', region: '福岡県 古賀市', regionJa: '福岡県 古賀市', address: '福岡県古賀市鹿部1310-1', addressJa: '福岡県古賀市鹿部1310-1', aliases: ['코가GC', '古賀GC', 'Koga'] },
+  { id: 'golf-jp-keya', name: '芥屋ゴルフ倶楽部', country: 'JP', region: '福岡県 糸島市', regionJa: '福岡県 糸島市', address: '福岡県糸島市志摩芥屋1-1', addressJa: '福岡県糸島市志摩芥屋1-1', aliases: ['케야GC', '芥屋GC'] },
+  { id: 'golf-jp-fukuoka-wajiro', name: '福岡カンツリー倶楽部 和白コース', country: 'JP', region: '福岡県 福岡市', regionJa: '福岡県 福岡市', address: '福岡県福岡市東区大字上和白1318-1', addressJa: '福岡県福岡市東区大字上和白1318-1', aliases: ['후쿠오카CC 와지로', '福岡CC'] },
+  { id: 'golf-jp-phoenix', name: 'フェニックスカントリークラブ', country: 'JP', region: '宮崎県 宮崎市', regionJa: '宮崎県 宮崎市', address: '宮崎県宮崎市大字塩路字浜山3083', addressJa: '宮崎県宮崎市大字塩路字浜山3083', totalHoles: 27, aliases: ['피닉스CC', 'フェニックスCC', 'Phoenix'] },
+  { id: 'golf-jp-ibusuki', name: 'いぶすきゴルフクラブ', country: 'JP', region: '鹿児島県 指宿市', regionJa: '鹿児島県 指宿市', address: '鹿児島県指宿市開聞川尻6660', addressJa: '鹿児島県指宿市開聞川尻6660', aliases: ['이부스키GC', 'いぶすきGC'] },
+  { id: 'golf-jp-ryukyu', name: '琉球ゴルフ倶楽部', country: 'JP', region: '沖縄県 南城市', regionJa: '沖縄県 南城市', address: '沖縄県南城市玉城字親慶原1', addressJa: '沖縄県南城市玉城字親慶原1', totalHoles: 27, aliases: ['류큐GC', '琉球GC', 'Okinawa'] },
+  { id: 'golf-jp-kanucha', name: 'カヌチャゴルフコース', country: 'JP', region: '沖縄県 名護市', regionJa: '沖縄県 名護市', address: '沖縄県名護市字安部156-2', addressJa: '沖縄県名護市字安部156-2', aliases: ['카누차GC', 'カヌチャ'] },
 ];
 
 export const REGULAR_GOLF_COURSES: Course[] = REGULAR_GOLF_SEEDS.map((s) => {
   const holes = s.totalHoles || 18;
+  const isJp = s.country === 'JP';
   return {
     id: s.id,
     name: s.name,
+    country: s.country || 'KR',
     region: s.region,
+    regionJa: s.regionJa,
     address: s.address,
+    addressJa: s.addressJa,
     aliases: s.aliases,
     sportType: 'GOLF',
     totalCourses: Math.round(holes / 9),
     totalHoles: holes,
     isVerified: true,
-    description: `${s.region} · 총 ${holes}홀 정규 골프장 (OUT 1~9 / IN 10~18 · Par 72)`,
+    description: isJp
+      ? `${s.region} · 全${holes}ホール 正規ゴルフ場 (OUT 1~9 / IN 10~18 · Par 72)`
+      : `${s.region} · 총 ${holes}홀 정규 골프장 (OUT 1~9 / IN 10~18 · Par 72)`,
     holesMetadata: generateGolfHoles(holes),
   };
 });

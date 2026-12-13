@@ -96,13 +96,13 @@ export function extractStrokeNumber(
   // 3. 골프 용어 보조 매핑 (숫자 없이 용어만 말한 경우)
   if (/홀인원/.test(clean)) return 1;
   if (/알바트로스/.test(clean)) return Math.max(1, currentPar - 3);
-  if (/이글/.test(clean)) return Math.max(1, currentPar - 2);
-  if (/버디/.test(clean)) return Math.max(1, currentPar - 1);
-  if (/더블\s*보기|더블/.test(clean)) return currentPar + 2;
-  if (/트리플\s*보기|트리플/.test(clean)) return currentPar + 3;
-  if (/보기/.test(clean)) return currentPar + 1;
+  if (/이글|イーグル/.test(clean)) return Math.max(1, currentPar - 2);
+  if (/버디|バーディ/.test(clean)) return Math.max(1, currentPar - 1);
+  if (/더블\s*보기|더블|ダブルボギー|ダボ/.test(clean)) return currentPar + 2;
+  if (/트리플\s*보기|트리플|トリプルボギー/.test(clean)) return currentPar + 3;
+  if (/보기|ボギー/.test(clean)) return currentPar + 1;
   if (/양파|더블\s*파/.test(clean)) return currentPar * 2;
-  if (/(?:^|\s)파(?:\s|$|요|야|입니다)/.test(clean)) return currentPar;
+  if (/(?:^|\s)(?:파|パー)(?:\s|$|요|야|입니다|です)/.test(clean)) return currentPar;
 
   return null;
 }
@@ -161,7 +161,7 @@ export function parseKoreanVoiceScoreCommand(
   // 6. 티샷 시작 / 확인 ("맞아", "응", "네", "확인", "화긴", "오케이")
   if (
     /티샷\s*시작|출발|넘어가/.test(text) ||
-    /^(?:응|어|네|예|확인|화긴|화인|확연|맞아|맞아요|맞습니다|좋아|오케이|OK)$/i.test(text)
+    /^(?:응|어|네|예|확인|화긴|화인|확연|맞아|맞아요|맞습니다|좋아|오케이|OK|はい|うん|確認|オッケー|いいよ|よろしい)$/i.test(text)
   ) {
     return { type: 'CONFIRM_START' };
   }

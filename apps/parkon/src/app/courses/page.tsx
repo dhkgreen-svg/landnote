@@ -1314,10 +1314,11 @@ export default function CoursesPage() {
       {/* ⛳ [1단] 현재 선택 구장 정보 슬림 배너 (대표님 요청: 배지/검색버튼 제거, 슬림화) */}
       {/* ========================================================================= */}
       {(() => {
-        const modePool =
-          sportMode === 'GOLF'
-            ? courses.filter((c) => c.sportType === 'GOLF')
-            : courses.filter((c) => c.sportType !== 'GOLF');
+        const modePool = courses.filter((c) => {
+          const sportMatch = sportMode === 'GOLF' ? c.sportType === 'GOLF' : c.sportType !== 'GOLF';
+          const countryMatch = isJapanese ? c.country === 'JP' : c.country !== 'JP';
+          return sportMatch && countryMatch;
+        });
         const currentCourse =
           modePool.find((c) => c.id === selectedStoreCourseId) ||
           modePool.find((c) => c.id === homeCourseId) ||
