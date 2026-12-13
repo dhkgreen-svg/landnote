@@ -189,9 +189,13 @@ export default function ClubGatheringHomePage() {
   const [editClubHomeCourseName, setEditClubHomeCourseName] = useState<string>('');
   const [editClubContactPhone, setEditClubContactPhone] = useState<string>('');
   const [editClubDescription, setEditClubDescription] = useState<string>('');
+  const [showClubEditCourseSearchModal, setShowClubEditCourseSearchModal] = useState<boolean>(false);
+  const [clubEditCourseQuery, setClubEditCourseQuery] = useState<string>('');
+  useBackHandler(showClubEditCourseSearchModal, () => setShowClubEditCourseSearchModal(false));
   useBackHandler(Boolean(clubSettingModal), () => {
     setClubSettingModal(null);
     setIsEditingClubInfo(false);
+    setShowClubEditCourseSearchModal(false);
   });
   const [confirmLeaveTarget, setConfirmLeaveTarget] = useState<ParkGolfClub | null>(null);
   const [confirmDeleteClubTarget, setConfirmDeleteClubTarget] = useState<ParkGolfClub | null>(null);
@@ -9013,32 +9017,27 @@ ${shareUrl}`;
                     </div>
 
                     <div>
-                      <label className="text-[11px] font-black text-stone-700 block mb-1">홈 구장 선택 / 직접 입력</label>
-                      <select
-                        value={editClubHomeCourseId}
-                        onChange={(e) => {
-                          const cid = e.target.value;
-                          setEditClubHomeCourseId(cid);
-                          const found = allCourses.find((c) => c.id === cid);
-                          if (found) setEditClubHomeCourseName(found.name);
-                        }}
-                        className="w-full px-2.5 py-2 rounded-xl border border-stone-300 bg-white text-stone-900 font-bold mb-1.5 focus:outline-hidden focus:border-emerald-600"
-                      >
-                        <option value="">-- 등록된 구장에서 선택 --</option>
-                        {allCourses
-                          .filter((c) => (clubSettingModal.sportType === 'GOLF' ? c.sportType === 'GOLF' : c.sportType !== 'GOLF'))
-                          .map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name} ({c.region})
-                            </option>
-                          ))}
-                      </select>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[11px] font-black text-stone-700">홈 구장</label>
+                        <button
+                          type="button"
+                          data-testid="btn-open-club-edit-course-search"
+                          onClick={() => {
+                            setClubEditCourseQuery('');
+                            setShowClubEditCourseSearchModal(true);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer transition active:scale-95"
+                        >
+                          <Search className="w-3 h-3" />
+                          <span>구장 검색</span>
+                        </button>
+                      </div>
                       <input
                         type="text"
                         data-testid="input-edit-club-homecourse"
                         value={editClubHomeCourseName}
                         onChange={(e) => setEditClubHomeCourseName(e.target.value)}
-                        placeholder="홈 구장 이름 직접 입력"
+                        placeholder="구장 검색 버튼을 누르거나 직접 입력하세요"
                         className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-stone-900 font-bold focus:outline-hidden focus:border-emerald-600"
                       />
                     </div>
@@ -9245,6 +9244,127 @@ ${shareUrl}`;
           </div>
         </div>
       )}
+
+      {/* MODAL: 클럽 환경 설정 내 전용 구장 검색 팝업 */}
+      {showClubEditCourseSearchModal && clubSettingModal && (() => {
+        const modeCourses = allCourses.filter((c) =>
+          clubSettingModal.sportType === 'GOLF' ? c.sportType === 'GOLF' : c.sportType !== 'GOLF'
+        );
+        const q = clubEditCourseQuery.trim().toLowerCase();
+        const noSpaceQ = q.replace(/\s+/g, '');
+        const filtered = !q
+          ? modeCourses.slice(0, 40)
+          : modeCourses.filter((c) => {
+              const name = (c.name || '').toLowerCase();
+              const reg = (c.region || '').toLowerCase();
+              const addr = (c.address || '').toLowerCase();
+              return (
+                name.includes(q) ||
+                name.replace(/\s+/g, '').includes(noSpaceQ) ||
+                reg.includes(q) ||
+                addr.includes(q)
+              );
+            });
+
+        return (
+          <div
+            data-testid="modal-club-edit-course-search"
+            className="fixed inset-0 z-[120] bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-fadeIn"
+            onClick={() => setShowClubEditCourseSearchModal(false)}
+          >
+            <div
+              className="bg-white rounded-3xl w-full max-w-md shadow-2xl border border-stone-200 overflow-hidden flex flex-col max-h-[85vh]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="bg-gradient-to-r from-emerald-800 to-teal-900 text-white p-4 flex items-center justify-between shrink-0">
+                <div className="flex items-center gap-2">
+                  <Search className="w-5 h-5 text-amber-300" />
+                  <div>
+                    <h4 className="font-black text-sm">
+                      {clubSettingModal.sportType === 'GOLF' ? '일반골프(CC) 구장 검색' : '전국 파크골프장 검색'}
+                    </h4>
+                    <p className="text-[11px] text-emerald-200">터치하면 클럽 홈 구장에 바로 적용됩니다</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowClubEditCourseSearchModal(false)}
+                  className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-3 bg-stone-100 border-b border-stone-200 shrink-0">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-emerald-600 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    data-testid="input-club-edit-course-query"
+                    value={clubEditCourseQuery}
+                    onChange={(e) => setClubEditCourseQuery(e.target.value)}
+                    placeholder="지명이나 구장 이름을 입력하세요 (예: 구미, 동락, 해평)"
+                    className="w-full bg-white text-stone-900 pl-9 pr-8 py-2.5 rounded-xl text-xs sm:text-sm border-2 border-emerald-500/60 focus:outline-hidden focus:border-emerald-600 font-bold"
+                    autoFocus
+                  />
+                  {clubEditCourseQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setClubEditCourseQuery('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="p-3 space-y-1.5 overflow-y-auto flex-1">
+                {filtered.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-stone-500 font-bold">
+                    &lsquo;{clubEditCourseQuery}&rsquo; 검색 결과가 없습니다.
+                  </div>
+                ) : (
+                  filtered.slice(0, 50).map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      data-testid={`btn-select-club-edit-course-${c.id}`}
+                      onClick={() => {
+                        setEditClubHomeCourseId(c.id);
+                        setEditClubHomeCourseName(c.name);
+                        if (c.region) setEditClubRegion(c.region);
+                        setShowClubEditCourseSearchModal(false);
+                      }}
+                      className="w-full p-3 rounded-2xl border border-stone-200 hover:border-emerald-500 hover:bg-emerald-50/70 text-left flex items-center justify-between gap-2 transition cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-black text-stone-900 truncate">{c.name}</div>
+                        <div className="text-[11px] text-stone-500 font-semibold truncate">
+                          📍 {c.region} · {c.totalHoles || 18}홀
+                        </div>
+                      </div>
+                      <span className="text-[11px] font-black text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-lg shrink-0">
+                        선택
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+
+              <div className="p-3 border-t border-stone-200 bg-stone-50 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowClubEditCourseSearchModal(false)}
+                  className="w-full py-2.5 rounded-xl bg-stone-200 hover:bg-stone-300 text-stone-800 text-xs font-black cursor-pointer"
+                >
+                  ← 이전으로
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ========================================================================= */}
       {/* MODAL: 회원 탈퇴(보관소 이동) / 영구 삭제 선택 확인 팝업 */}
