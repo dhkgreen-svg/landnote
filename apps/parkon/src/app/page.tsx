@@ -4359,7 +4359,6 @@ export default function HomePage() {
                       : '파크골프장 이름이나 지명을 입력하세요'
                   }
                   className="w-full bg-white text-stone-900 pl-9 pr-9 py-2.5 rounded-xl text-xs sm:text-sm border-2 border-emerald-500/60 focus:outline-hidden focus:border-emerald-600 font-bold placeholder:text-stone-400 shadow-inner"
-                  autoFocus
                 />
                 {homeModalSearch && (
                   <button
