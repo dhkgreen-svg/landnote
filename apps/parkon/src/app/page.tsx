@@ -1453,12 +1453,18 @@ export default function HomePage() {
               }
             }
           }}
-          className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center gap-1.5 cursor-pointer ${
+          className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center gap-1.5 cursor-pointer relative ${
             sportMode === 'PARK'
-              ? 'bg-gradient-to-r from-emerald-600 to-emerald-700 text-white shadow-md'
-              : 'text-stone-600 hover:bg-stone-100'
+              ? 'bg-gradient-to-r from-emerald-600 to-emerald-700 text-white shadow-lg ring-2 ring-amber-300 animate-pulse'
+              : 'bg-stone-100/70 text-stone-400 hover:bg-stone-100 opacity-75'
           }`}
         >
+          {sportMode === 'PARK' && (
+            <span className="relative flex h-2.5 w-2.5 shrink-0">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-yellow-300 opacity-90" />
+              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-yellow-400" />
+            </span>
+          )}
           <span>⛳</span>
           <span>{isJapanese ? 'パークゴルフ' : '파크골프'}</span>
         </button>
@@ -1477,12 +1483,18 @@ export default function HomePage() {
               ParkOnStorage.setHomeCourseId(golfDefault.id);
             }
           }}
-          className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center gap-1.5 cursor-pointer ${
+          className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center gap-1.5 cursor-pointer relative ${
             sportMode === 'GOLF'
-              ? 'bg-gradient-to-r from-slate-900 via-teal-800 to-slate-900 text-white shadow-md ring-1 ring-teal-400/50'
-              : 'text-stone-600 hover:bg-stone-100'
+              ? 'bg-gradient-to-r from-slate-900 via-teal-800 to-slate-900 text-white shadow-lg ring-2 ring-amber-300 animate-pulse'
+              : 'bg-stone-100/70 text-stone-400 hover:bg-stone-100 opacity-75'
           }`}
         >
+          {sportMode === 'GOLF' && (
+            <span className="relative flex h-2.5 w-2.5 shrink-0">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-yellow-300 opacity-90" />
+              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-yellow-400" />
+            </span>
+          )}
           <span>🏌️</span>
           <span>{isJapanese ? '一般ゴルフ' : '일반골프 (필드·스크린)'}</span>
         </button>
