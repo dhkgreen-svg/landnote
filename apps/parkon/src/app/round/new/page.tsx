@@ -25,6 +25,8 @@ interface SetupPlayer {
   name: string;
   isLeader: boolean;
   isSelf: boolean;
+  teeBox?: GolfTeeBox;
+  handicap?: number;
 }
 
 interface CompanionSlotRowProps {
@@ -33,6 +35,11 @@ interface CompanionSlotRowProps {
   isLeader: boolean;
   isSelf: boolean;
   isJapanese: boolean;
+  isGolfMode?: boolean;
+  teeBox?: GolfTeeBox;
+  handicap?: number;
+  onChangeTeeBox?: (teeBox: GolfTeeBox) => void;
+  onChangeHandicap?: (handicap: number) => void;
   onCommit: (slotIndex: number, newName: string) => void;
   onSetLeader: (slotIndex: number) => void;
   onFocusChange?: (slotIndex: number, focused: boolean) => void;
@@ -44,6 +51,11 @@ const CompanionSlotRow = React.memo(function CompanionSlotRow({
   isLeader,
   isSelf,
   isJapanese,
+  isGolfMode = false,
+  teeBox = 'WHITE',
+  handicap = 0,
+  onChangeTeeBox,
+  onChangeHandicap,
   onCommit,
   onSetLeader,
   onFocusChange,
@@ -160,12 +172,13 @@ const CompanionSlotRow = React.memo(function CompanionSlotRow({
   return (
     <div
       key={`slot-companion-${slotIndex}`}
-      className={`p-2.5 rounded-xl border-2 transition flex items-center gap-2.5 ${
+      className={`p-2.5 rounded-xl border-2 transition space-y-2 ${
         isLeader
           ? 'bg-amber-50/90 border-amber-400 shadow-xs'
           : 'bg-stone-50 border-stone-200 hover:bg-stone-100/50'
       }`}
     >
+      <div className="flex items-center gap-2.5">
       <span
         className={`w-6 h-6 rounded-full flex items-center justify-center font-black text-xs shrink-0 ${
           isLeader
@@ -226,6 +239,72 @@ const CompanionSlotRow = React.memo(function CompanionSlotRow({
             : (isJapanese ? '代表選択' : '조장 선택')}
         </span>
       </button>
+      </div>
+      {isGolfMode && onChangeTeeBox && (
+        <div
+          data-testid={`player-teebox-row-${slotIndex}`}
+          className="flex items-center gap-1 pt-1.5 border-t border-stone-200/80"
+        >
+          <span className="text-[10px] font-black text-stone-500 shrink-0 mr-0.5">
+            {isJapanese ? 'ティー:' : '티:'}
+          </span>
+          <div className="grid grid-cols-5 gap-1 flex-1">
+            {TEE_BOX_OPTIONS.map((opt) => {
+              const active = teeBox === opt.id;
+              const compactName = isJapanese
+                ? opt.shortLabelJa.replace(/\(.*\)/, '')
+                : opt.shortLabel.replace(/\(.*\)/, '');
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={`player-${slotIndex}-teebox-${opt.id}`}
+                  onClick={() => onChangeTeeBox(opt.id)}
+                  className={`py-1 px-1 rounded-lg border text-[10px] font-black flex items-center justify-center gap-1 cursor-pointer transition active:scale-95 ${
+                    active
+                      ? 'bg-slate-900 text-white border-teal-400 ring-1 ring-teal-400/70 shadow-2xs'
+                      : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-100'
+                  }`}
+                >
+                  <span className={`w-2 h-2 rounded-full border shrink-0 ${opt.dotClass}`} />
+                  <span className="truncate">{compactName}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {isGolfMode && onChangeHandicap && (
+        <div
+          data-testid={`player-handicap-row-${slotIndex}`}
+          className="flex items-center justify-between gap-2 pt-1"
+        >
+          <span className="text-[10px] font-black text-stone-500">
+            {isJapanese ? 'ハンディキャップ (0=なし):' : '개인 핸디 (0=미적용):'}
+          </span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              data-testid={`player-${slotIndex}-handicap-minus`}
+              onClick={() => onChangeHandicap(Math.max(-10, handicap - 1))}
+              className="w-6 h-6 rounded-md bg-white border border-stone-300 text-stone-700 font-black text-xs cursor-pointer active:scale-95"
+            >
+              −
+            </button>
+            <span className="min-w-[34px] text-center text-xs font-black text-teal-800">
+              {handicap > 0 ? `+${handicap}` : handicap}
+            </span>
+            <button
+              type="button"
+              data-testid={`player-${slotIndex}-handicap-plus`}
+              onClick={() => onChangeHandicap(Math.min(36, handicap + 1))}
+              className="w-6 h-6 rounded-md bg-white border border-stone-300 text-stone-700 font-black text-xs cursor-pointer active:scale-95"
+            >
+              +
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 });
@@ -952,6 +1031,7 @@ function NewRoundForm() {
         obCount: {},
         totalStrokes: 0,
         totalParDiff: 0,
+        ...(isGolfMode ? { teeBox: p.teeBox || teeBox, handicap: p.handicap || 0 } : {}),
       };
     });
 
@@ -1231,6 +1311,19 @@ function NewRoundForm() {
               isLeader={player.isLeader}
               isSelf={player.isSelf}
               isJapanese={isJapanese}
+              isGolfMode={isGolfMode}
+              teeBox={player.teeBox || teeBox}
+              handicap={player.handicap || 0}
+              onChangeHandicap={(nextHd) => {
+                setPlayersList((prev) =>
+                  prev.map((pl, pIdx) => (pIdx === idx ? { ...pl, handicap: nextHd } : pl))
+                );
+              }}
+              onChangeTeeBox={(nextTb) => {
+                setPlayersList((prev) =>
+                  prev.map((pl, pIdx) => (pIdx === idx ? { ...pl, teeBox: nextTb } : pl))
+                );
+              }}
               onCommit={handleSlotCommit}
               onSetLeader={handleSetLeader}
               onFocusChange={handleSlotFocusChange}
@@ -1304,7 +1397,7 @@ function NewRoundForm() {
           <div className="flex items-center justify-between">
             <span className="text-sm font-black flex items-center gap-1.5 text-teal-200">
               <span>🏌️</span>
-              <span>{isJapanese ? 'ティーボックス選択 (通常ゴルフ 18H · Par 72)' : '티박스 선택 (일반골프 18홀 · Par 72)'}</span>
+              <span>{isJapanese ? 'ティーボックス一括設定 (個別変更可)' : '티박스 일괄 기본 설정 (선수별 개별 변경 가능)'}</span>
             </span>
             <span className="text-[11px] font-bold bg-teal-500/20 text-teal-200 px-2 py-0.5 rounded-full border border-teal-400/40">
               {(() => {
@@ -1321,7 +1414,7 @@ function NewRoundForm() {
                   key={opt.id}
                   type="button"
                   data-testid={`tee-box-${opt.id}`}
-                  onClick={() => setTeeBox(opt.id)}
+                  onClick={() => { setTeeBox(opt.id); setPlayersList((prev) => prev.map((pl) => ({ ...pl, teeBox: opt.id }))); }}
                   className={`py-2 px-1 rounded-xl border text-[11px] font-black transition flex flex-col items-center gap-1 cursor-pointer active:scale-95 ${
                     active
                       ? 'bg-teal-600 text-white border-teal-300 ring-2 ring-teal-300/60 shadow-md'

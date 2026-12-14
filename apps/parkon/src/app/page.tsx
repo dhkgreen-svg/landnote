@@ -1438,7 +1438,8 @@ export default function HomePage() {
       })()}
 
       {/* 1.5 최상단 듀얼 모드 스위처 (파크골프 ↔ 일반골프 필드·스크린) */}
-      <div className="bg-white/95 border border-stone-200 rounded-2xl p-1.5 shadow-sm grid grid-cols-2 gap-1.5" data-testid="dual-mode-switcher">
+      <style>{`@keyframes parkyTabBreath { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.07); } }`}</style>
+      <div className="bg-white/95 border border-stone-200 rounded-2xl p-1.5 shadow-sm grid grid-cols-2 gap-2" data-testid="dual-mode-switcher">
         <button
           type="button"
           data-testid="mode-switch-park"
@@ -1453,20 +1454,25 @@ export default function HomePage() {
               }
             }
           }}
-          className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center gap-1.5 cursor-pointer relative overflow-visible ${
+          className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center cursor-pointer relative overflow-visible ${
             sportMode === 'PARK'
-              ? 'bg-gradient-to-r from-emerald-600 to-emerald-700 text-white shadow-lg border-2 border-red-500 scale-[1.02]'
-              : 'bg-stone-100/70 text-stone-400 hover:bg-stone-100 opacity-75 border border-transparent'
+              ? 'bg-gradient-to-r from-emerald-600 to-emerald-700 text-white shadow-lg border-[3px] border-red-500 ring-2 ring-red-400/90'
+              : 'bg-stone-100/70 text-stone-400 hover:bg-stone-100 opacity-75 border border-stone-200'
           }`}
         >
           {sportMode === 'PARK' && (
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute -inset-0.5 rounded-xl border-2 border-red-400 shadow-[0_0_12px_rgba(239,68,68,0.85)] animate-pulse"
+              className="pointer-events-none absolute -inset-1 rounded-2xl border-2 border-red-400 shadow-[0_0_16px_rgba(239,68,68,0.9)] animate-pulse"
             />
           )}
-          <span className="relative z-10">⛳</span>
-          <span className="relative z-10">{isJapanese ? 'パークゴルフ' : '파크골프'}</span>
+          <span
+            className="relative z-10 inline-flex items-center gap-1.5"
+            style={sportMode === 'PARK' ? { animation: 'parkyTabBreath 2.8s ease-in-out infinite' } : undefined}
+          >
+            <span>⛳</span>
+            <span>{isJapanese ? 'パークゴルフ' : '파크골프'}</span>
+          </span>
         </button>
         <button
           type="button"
@@ -1483,20 +1489,25 @@ export default function HomePage() {
               ParkOnStorage.setHomeCourseId(golfDefault.id);
             }
           }}
-          className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center gap-1.5 cursor-pointer relative overflow-visible ${
+          className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center cursor-pointer relative overflow-visible ${
             sportMode === 'GOLF'
-              ? 'bg-gradient-to-r from-slate-900 via-teal-800 to-slate-900 text-white shadow-lg border-2 border-red-500 scale-[1.02]'
-              : 'bg-stone-100/70 text-stone-400 hover:bg-stone-100 opacity-75 border border-transparent'
+              ? 'bg-gradient-to-r from-slate-900 via-teal-800 to-slate-900 text-white shadow-lg border-[3px] border-red-500 ring-2 ring-red-400/90'
+              : 'bg-stone-100/70 text-stone-400 hover:bg-stone-100 opacity-75 border border-stone-200'
           }`}
         >
           {sportMode === 'GOLF' && (
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute -inset-0.5 rounded-xl border-2 border-red-400 shadow-[0_0_12px_rgba(239,68,68,0.85)] animate-pulse"
+              className="pointer-events-none absolute -inset-1 rounded-2xl border-2 border-red-400 shadow-[0_0_16px_rgba(239,68,68,0.9)] animate-pulse"
             />
           )}
-          <span className="relative z-10">🏌️</span>
-          <span className="relative z-10">{isJapanese ? '一般ゴルフ' : '일반골프 (필드·스크린)'}</span>
+          <span
+            className="relative z-10 inline-flex items-center gap-1.5"
+            style={sportMode === 'GOLF' ? { animation: 'parkyTabBreath 2.8s ease-in-out infinite' } : undefined}
+          >
+            <span>🏌️</span>
+            <span>{isJapanese ? '一般ゴルフ' : '일반골프 (필드·스크린)'}</span>
+          </span>
         </button>
       </div>
 

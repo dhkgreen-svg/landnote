@@ -3534,6 +3534,32 @@ export default function RoundPlayPage() {
                           {isJapanese ? '本人' : isEnglish ? 'Self' : '본인'}
                         </span>
                       )}
+
+                      {isRegularGolfSession(session, course) && (() => {
+                        const pTee = player.teeBox || session.teeBox || 'WHITE';
+                        const tbOpt = TEE_BOX_OPTIONS.find((t) => t.id === pTee) || TEE_BOX_OPTIONS[2];
+                        return (
+                          <button
+                            type="button"
+                            data-testid={`player-scoring-teebox-${player.id}`}
+                            onClick={() => {
+                              const idx = TEE_BOX_OPTIONS.findIndex((t) => t.id === pTee);
+                              const nextTb = TEE_BOX_OPTIONS[(idx + 1) % TEE_BOX_OPTIONS.length].id;
+                              const updatedPlayers = session.players.map((pl) =>
+                                pl.id === player.id ? { ...pl, teeBox: nextTb } : pl
+                              );
+                              updateSession({ ...session, players: updatedPlayers, updatedAt: new Date().toISOString() });
+                            }}
+                            title={isJapanese ? 'タップしてティーボックス変更' : '터치 시 이 선수의 티박스 변경'}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-black border bg-slate-900 text-white border-teal-400/50 cursor-pointer active:scale-95"
+                          >
+                            <span className={`w-2 h-2 rounded-full border ${tbOpt.dotClass}`} />
+                            <span>
+                              {(isJapanese ? tbOpt.shortLabelJa : tbOpt.shortLabel).replace(/\(.*\)/, '')}
+                            </span>
+                          </button>
+                        );
+                      })()}
                     </div>
 
                     <div className="flex items-center gap-1.5">

@@ -128,6 +128,8 @@ export interface RoundPlayer {
   obCount: Record<number, number>; // hole -> ob count
   putts?: Record<number, number>; // [일반골프] hole -> putts (0,1,2,3,4+)
   teeShots?: Record<number, GolfTeeShotResult>; // [일반골프] hole -> tee shot result
+  teeBox?: GolfTeeBox; // [일반골프] 선수별 개별 티박스 (BLACK/BLUE/WHITE/SILVER/RED)
+  handicap?: number; // [일반골프] 선수별 핸디캡 (0 기본, 네트 스코어 = 총타수 - 핸디)
   totalStrokes: number;
   totalParDiff: number;
 }

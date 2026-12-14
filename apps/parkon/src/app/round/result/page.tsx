@@ -838,6 +838,13 @@ function ResultContent() {
                       {player.realTotalStrokes}
                       <span className="text-xs text-stone-600 font-bold ml-0.5">{isEnglish ? '' : isJapanese ? '打' : '타'}</span>
                     </div>
+                    {session.sportType === 'GOLF' && typeof player.handicap === 'number' && player.handicap !== 0 && (
+                      <div className="text-[10.5px] font-black text-teal-700 mt-0.5">
+                        {isJapanese
+                          ? `ネット ${player.realTotalStrokes - player.handicap}打 (HDCP ${player.handicap > 0 ? `+${player.handicap}` : player.handicap})`
+                          : `네트 ${player.realTotalStrokes - player.handicap}타 (핸디 ${player.handicap > 0 ? `+${player.handicap}` : player.handicap})`}
+                      </div>
+                    )}
                     <div
                       className={`text-xs font-black ${
                         diff > 0
