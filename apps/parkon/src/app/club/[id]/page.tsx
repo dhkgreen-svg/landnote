@@ -261,6 +261,8 @@ function ClubRoomDetailContent() {
   // [대표님 지시] 200인 이상 대규모 대회 리더보드 검색 및 내 순위 바로가기 상태
   const [leaderboardSearch, setLeaderboardSearch] = useState<string>('');
   const [leaderboardFilter, setLeaderboardFilter] = useState<'ALL' | 'TOP10' | 'MY_GROUP'>('ALL');
+  const [divisionFilter, setDivisionFilter] = useState<'ALL' | 'MEN' | 'WOMEN' | 'SENIOR'>('ALL');
+  const [stageFilter, setStageFilter] = useState<string>('ALL');
   const [highlightedPlayerId, setHighlightedPlayerId] = useState<string | null>(null);
 
   // 👑 vs 👤 엄격한 권한(Role) 기반 단방향 자동 판정 (스위처 제거 완료)
@@ -2270,6 +2272,62 @@ ${origin}/club/${room.id}`;
             {/* 조 목록 렌더링 (showGroupResults가 true일 때 펼쳐짐) */}
             {showGroupResults && (
               <div className="p-3 border-t border-stone-200 bg-stone-50/40 space-y-3 animate-fadeIn">
+                {/* 대규모 예선·본선 스테이지 필터 & 본선 진출 확정 바 */}
+                {(() => {
+                  const stageSlots = Array.from(
+                    new Set(room.groups.map((g) => g.prelimSlot).filter((s): s is string => Boolean(s)))
+                  );
+                  if (stageSlots.length === 0 && room.tournamentFormat !== 'PRELIM_FINAL') return null;
+                  return (
+                    <div className="p-2.5 rounded-2xl bg-purple-50/80 border border-purple-200 space-y-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-1 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => setStageFilter('ALL')}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer transition ${
+                              stageFilter === 'ALL' ? 'bg-purple-700 text-white' : 'bg-white text-stone-700 border border-stone-200'
+                            }`}
+                          >
+                            전체 ({room.groups.length}조)
+                          </button>
+                          {stageSlots.map((slot) => (
+                            <button
+                              key={slot}
+                              type="button"
+                              onClick={() => setStageFilter(slot)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer transition ${
+                                stageFilter === slot ? 'bg-purple-700 text-white' : 'bg-white text-stone-700 border border-stone-200'
+                              }`}
+                            >
+                              {slot}
+                            </button>
+                          ))}
+                        </div>
+                        {isManager && (
+                          <button
+                            type="button"
+                            data-testid="btn-promote-prelim-to-final"
+                            onClick={() => {
+                              const res = ClubStorage.promotePrelimToFinal(room.id, room.advanceTopN || 4);
+                              if (!res.success || !res.room) {
+                                showToast('예선 타수 입력이 완료된 선수가 있어야 본선 진출 편성이 가능합니다.');
+                                return;
+                              }
+                              setRoom({ ...res.room });
+                              setStageFilter('🏆 본선');
+                              showToast(`🏆 예선 조별 상위 ${room.advanceTopN || 4}명 (총 ${res.promotedCount}명) 본선 조 편성이 완료되었습니다!`);
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-stone-950 font-black text-[11px] cursor-pointer shadow-2xs"
+                          >
+                            🏆 예선 상위 {room.advanceTopN || 4}명 본선 진출 확정
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 {room.groups.length === 0 ? (
                   <div className="text-center py-6 text-stone-400 text-xs font-bold">
                     {isJapanese
@@ -2277,7 +2335,9 @@ ${origin}/club/${room.id}`;
                       : '아직 편성된 조가 없습니다. 위의 [🎲 스마트 조 편성 룰 설정 & 자동 분배 실행] 버튼을 눌러 조를 배정해 주세요.'}
                   </div>
                 ) : (
-                  room.groups.map((group) => {
+                  room.groups
+                    .filter((g) => stageFilter === 'ALL' || g.prelimSlot === stageFilter)
+                    .map((group) => {
                     const hasScores = (group.totalScore || 0) > 0;
 
                     return (
@@ -2305,6 +2365,21 @@ ${origin}/club/${room.id}`;
 
                           {isManager && (
                             <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                data-testid={`btn-copy-referee-link-${group.groupNumber}`}
+                                onClick={() => {
+                                  const targetRoomId = group.linkedRoundRoomId || `club_${room.id}_g${group.groupNumber}`;
+                                  const refUrl = `${window.location.origin}/round/${targetRoomId}?referee=true`;
+                                  navigator.clipboard?.writeText(refUrl).catch(() => {});
+                                  showToast(`⚖️ ${group.name} 홀 전담 심판 링크가 복사되었습니다!`);
+                                }}
+                                className="bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-black px-2 py-1 rounded-xl flex items-center gap-1 transition active:scale-95 cursor-pointer"
+                                title="해당 조 홀 전담 심판 입력 링크 복사"
+                              >
+                                <span>⚖️</span>
+                                <span>{isJapanese ? '審判リンク' : '심판'}</span>
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => {
@@ -2750,13 +2825,59 @@ ${origin}/club/${room.id}`;
           {/* [대표님 지시] 200인 이상 대규모 대회 리더보드 검색 및 내 순위 원터치 점프 바 */}
           {(() => {
             const selfName = (ParkOnStorage.getUserDisplayName(room.clubId) || '').trim();
-            const myIndividual = displayIndividuals.find(
+            const playerMetaById = new Map<string, { gender?: 'M' | 'F'; isSenior?: boolean; birthDate?: string; clubName?: string }>();
+            const groupSlotByNum = new Map<number, string>();
+            (room.groups || []).forEach((g) => {
+              if (g.prelimSlot) groupSlotByNum.set(g.groupNumber, g.prelimSlot);
+              (g.players || []).forEach((gp) => {
+                playerMetaById.set(gp.id, {
+                  gender: gp.gender,
+                  isSenior: gp.isSenior,
+                  birthDate: gp.birthDate,
+                  clubName: gp.clubName,
+                });
+              });
+            });
+
+            const checkIsSenior = (pId: string, birthDate?: string) => {
+              const meta = playerMetaById.get(pId);
+              if (meta?.isSenior) return true;
+              const b = birthDate || meta?.birthDate;
+              if (!b) return false;
+              const m = String(b).match(/(19|20)\d{2}/);
+              if (!m) return false;
+              return new Date().getFullYear() - Number(m[0]) >= 65;
+            };
+
+            const divisionBaseList = displayIndividuals.filter((p) => {
+              if (stageFilter !== 'ALL') {
+                const slot = groupSlotByNum.get(p.groupNumber);
+                if (slot !== stageFilter) return false;
+              }
+              const meta = playerMetaById.get(p.playerId);
+              if (divisionFilter === 'MEN') return meta?.gender !== 'F';
+              if (divisionFilter === 'WOMEN') return meta?.gender === 'F';
+              if (divisionFilter === 'SENIOR') return checkIsSenior(p.playerId, p.birthDate);
+              return true;
+            });
+
+            const rankedDivisionList =
+              divisionFilter === 'ALL' && stageFilter === 'ALL'
+                ? divisionBaseList
+                : divisionBaseList.map((p, idx) => ({
+                    ...p,
+                    rank: p.totalStrokes > 0 ? idx + 1 : p.rank,
+                    displayRank: p.totalStrokes > 0 ? `${idx + 1}위` : '-',
+                    isCoRanked: false,
+                  }));
+
+            const myIndividual = rankedDivisionList.find(
               (p) =>
                 (selfName && p.playerName.includes(selfName)) ||
                 (selfName.length >= 2 && p.playerName.includes(selfName.slice(0, 2)))
             );
 
-            const filteredIndividuals = displayIndividuals.filter((p) => {
+            const filteredIndividuals = rankedDivisionList.filter((p) => {
               if (leaderboardFilter === 'TOP10' && p.rank > 10) return false;
               if (leaderboardFilter === 'MY_GROUP') {
                 if (!myIndividual) return true;
@@ -2764,9 +2885,11 @@ ${origin}/club/${room.id}`;
               }
               if (leaderboardSearch.trim()) {
                 const q = leaderboardSearch.toLowerCase().trim();
+                const meta = playerMetaById.get(p.playerId);
                 const matchName = p.playerName.toLowerCase().includes(q);
+                const matchClub = (meta?.clubName || '').toLowerCase().includes(q);
                 const matchGroup = `${p.groupNumber}조`.includes(q) || `${p.groupNumber}組`.includes(q) || `${p.groupNumber}` === q;
-                return matchName || matchGroup;
+                return matchName || matchClub || matchGroup;
               }
               return true;
             });
@@ -2849,6 +2972,57 @@ ${origin}/club/${room.id}`;
                     👥 {isJapanese ? '自組のみ' : '내 조 보기'}
                   </button>
                 </div>
+
+                {/* 부문별 실시간 순위 탭 (전체 / 남자부 / 여자부 / 시니어부) */}
+                <div className="grid grid-cols-4 gap-1 bg-emerald-50/80 p-1 rounded-xl border border-emerald-200">
+                  {[
+                    { key: 'ALL' as const, label: isJapanese ? '総合' : '전체' },
+                    { key: 'MEN' as const, label: isJapanese ? '男子部' : '👨 남자부' },
+                    { key: 'WOMEN' as const, label: isJapanese ? '女子部' : '👩 여자부' },
+                    { key: 'SENIOR' as const, label: isJapanese ? 'シニア部' : '👴 시니어부' },
+                  ].map((div) => (
+                    <button
+                      key={div.key}
+                      type="button"
+                      data-testid={`btn-division-${div.key}`}
+                      onClick={() => setDivisionFilter(div.key)}
+                      className={`py-1.5 text-[11px] font-black rounded-lg transition cursor-pointer text-center ${
+                        divisionFilter === div.key
+                          ? 'bg-emerald-700 text-white shadow-2xs'
+                          : 'text-emerald-900 hover:bg-emerald-100'
+                      }`}
+                    >
+                      {div.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* 대규모 예선·본선 스테이지 필터 (예선 1조·2조 / 본선) */}
+                {groupSlotByNum.size > 0 && (
+                  <div className="flex items-center gap-1 flex-wrap bg-purple-50/70 p-1.5 rounded-xl border border-purple-200">
+                    <button
+                      type="button"
+                      onClick={() => setStageFilter('ALL')}
+                      className={`px-2.5 py-1 rounded-lg text-[10.5px] font-black cursor-pointer ${
+                        stageFilter === 'ALL' ? 'bg-purple-700 text-white' : 'bg-white text-stone-700 border border-stone-200'
+                      }`}
+                    >
+                      전체 스테이지
+                    </button>
+                    {Array.from(new Set(Array.from(groupSlotByNum.values()))).map((slot) => (
+                      <button
+                        key={slot}
+                        type="button"
+                        onClick={() => setStageFilter(slot)}
+                        className={`px-2.5 py-1 rounded-lg text-[10.5px] font-black cursor-pointer ${
+                          stageFilter === slot ? 'bg-purple-700 text-white' : 'bg-white text-stone-700 border border-stone-200'
+                        }`}
+                      >
+                        {slot}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 {/* 🏆 1위(우승) 동타 발생 안내 배너 & [1위 연장전 결과 입력] */}
                 {(() => {

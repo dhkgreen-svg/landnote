@@ -448,6 +448,17 @@ function normalizeClubRosterAndRoles(rawClub: ParkGolfClub): { club: ParkGolfClu
 
 export const ClubStorage = {
   // 1. 전체 방 목록 조회
+  isRoomExpired(room: ClubEventRoom): boolean {
+    if (!room) return true;
+    if (room.status === 'FINISHED') return true;
+    if (room.eventDate && /^\d{4}-\d{2}-\d{2}$/.test(room.eventDate)) {
+      const d = new Date();
+      const todayLocal = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      if (room.eventDate < todayLocal) return true;
+    }
+    return false;
+  },
+
   getAllRooms(): ClubEventRoom[] {
     if (typeof window === 'undefined') {
       return [];
@@ -1493,6 +1504,11 @@ export const ClubStorage = {
     longestHole?: number;
     tieRule?: TournamentTieRule;
     groupingMethod?: 'RANDOM' | 'BALANCED_GENDER' | 'BALANCED_TIER' | 'KEEP_LEADERS' | 'ASSIGN_LEADERS' | 'PARTIAL_ASSIGN' | 'MANUAL';
+    eventDate?: string;
+    recruitDeadline?: string;
+    tournamentFormat?: 'SINGLE' | 'PRELIM_FINAL';
+    prelimSlotCount?: number;
+    advanceTopN?: number;
   }): ClubEventRoom {
     const id = `club-${Date.now().toString(36)}`;
     const groups: ClubGroup[] = [];
@@ -1504,16 +1520,21 @@ export const ClubStorage = {
     const effectiveGameMode = params.gameMode || 'STROKE';
     const sealedPerio = effectiveGameMode === 'NEW_PERIO' ? generateSealedNewPerioHolesSync(totalHolesCount, letters) : null;
     const cnt = params.groupCount || (params.targetTotalPlayers ? Math.ceil(params.targetTotalPlayers / 4) : 4);
+    const isPrelimFinal = params.tournamentFormat === 'PRELIM_FINAL';
+    const prelimCount = Math.max(2, params.prelimSlotCount || 2);
+    const groupsPerPrelim = Math.max(1, Math.ceil(cnt / prelimCount));
 
     for (let i = 1; i <= cnt; i++) {
       const courseLetter = letters[(i - 1) % letters.length];
+      const slotNum = Math.min(prelimCount, Math.floor((i - 1) / groupsPerPrelim) + 1);
       groups.push({
         groupNumber: i,
-        name: `${i}조`,
+        name: isPrelimFinal ? `예선${slotNum}-${i}조` : `${i}조`,
         startCourseLetter: courseLetter,
         leaderName: '',
         players: [],
         status: 'WAITING',
+        ...(isPrelimFinal ? { stage: 'PRELIM' as const, prelimSlot: `예선 ${slotNum}조` } : {}),
       });
     }
 
@@ -1526,6 +1547,9 @@ export const ClubStorage = {
       clubId: params.clubId,
       clubName: params.clubName,
       tournamentType: params.tournamentType || (params.participatingClubs && params.participatingClubs.length > 1 ? 'CLUB_MATCH' : 'CLUB_INTERNAL'),
+      tournamentFormat: params.tournamentFormat || 'SINGLE',
+      prelimSlotCount: params.tournamentFormat === 'PRELIM_FINAL' ? prelimCount : undefined,
+      advanceTopN: params.tournamentFormat === 'PRELIM_FINAL' ? (params.advanceTopN || 4) : undefined,
       participatingClubs: params.participatingClubs,
       matchTeamCount: params.matchTeamCount,
       playersPerTeam: params.playersPerTeam,
@@ -1555,6 +1579,8 @@ export const ClubStorage = {
       groupingMethod: params.groupingMethod || 'RANDOM',
       groups,
       waitingPool: [],
+      eventDate: params.eventDate || undefined,
+      recruitDeadline: params.recruitDeadline || undefined,
       status: 'RECRUITING',
       createdAt: new Date().toISOString().split('T')[0],
     };
@@ -1565,6 +1591,72 @@ export const ClubStorage = {
       BoardStorage.syncTournamentToNotice(newRoom);
     } catch (e) {}
     return newRoom;
+  },
+
+  // 대규모 대회: 예선 각 조 상위 N명 본선 자동 진출 편성
+  promotePrelimToFinal(roomId: string, topN?: number): { success: boolean; room: ClubEventRoom | null; promotedCount: number } {
+    const room = this.getRoom(roomId);
+    if (!room) return { success: false, room: null, promotedCount: 0 };
+    const advanceCount = topN || room.advanceTopN || 4;
+    const prelimGroups = room.groups.filter((g) => g.stage !== 'FINAL');
+    const slotMap = new Map<string, ClubPlayer[]>();
+    prelimGroups.forEach((g) => {
+      const slot = g.prelimSlot || '예선 전체';
+      const arr = slotMap.get(slot) || [];
+      g.players.forEach((p) => {
+        if (p.totalStrokes > 0) arr.push(p);
+      });
+      slotMap.set(slot, arr);
+    });
+
+    const finalists: ClubPlayer[] = [];
+    const seenNames = new Set<string>();
+    slotMap.forEach((players) => {
+      const sorted = [...players].sort((a, b) => a.totalStrokes - b.totalStrokes);
+      sorted.slice(0, advanceCount).forEach((p) => {
+        const clean = p.name.trim();
+        if (!seenNames.has(clean)) {
+          seenNames.add(clean);
+          finalists.push({
+            ...p,
+            id: `final_${p.id}`,
+            scores: {},
+            totalStrokes: 0,
+            parDiff: 0,
+            holesCompleted: 0,
+            handicap: undefined,
+            netScore: undefined,
+          });
+        }
+      });
+    });
+
+    if (finalists.length === 0) {
+      return { success: false, room, promotedCount: 0 };
+    }
+
+    const nonFinalGroups = room.groups.filter((g) => g.stage !== 'FINAL');
+    let nextGroupNum = nonFinalGroups.reduce((m, g) => Math.max(m, g.groupNumber), 0) + 1;
+    const letters = room.selectedCourseLetters?.length ? room.selectedCourseLetters : ['A', 'B'];
+    const finalGroups: ClubGroup[] = [];
+    for (let i = 0; i < finalists.length; i += 4) {
+      const chunk = finalists.slice(i, i + 4);
+      finalGroups.push({
+        groupNumber: nextGroupNum,
+        name: `본선 ${finalGroups.length + 1}조`,
+        startCourseLetter: letters[finalGroups.length % letters.length],
+        leaderName: chunk[0]?.name || '',
+        players: chunk.map((p, idx) => ({ ...p, isLeader: idx === 0 })),
+        status: 'WAITING',
+        stage: 'FINAL',
+        prelimSlot: '🏆 본선',
+      });
+      nextGroupNum += 1;
+    }
+
+    room.groups = [...nonFinalGroups, ...finalGroups];
+    this.saveRoom(room);
+    return { success: true, room, promotedCount: finalists.length };
   },
 
   // 5. 특정 조 참가
@@ -3976,21 +4068,43 @@ ${shareUrl}`;
       const cappedChronicles = allChronicles.slice(0, 150);
       localStorage.setItem(STORAGE_KEYS.CLUB_CHRONICLES, JSON.stringify(cappedChronicles));
 
-      // 2. 소속 클럽 엔티티에도 영구 반영
-      if (room.clubId) {
+      // 2. 소속 클럽 및 대항전 참가 클럽 모두에 영구 반영 (A클럽·B클럽 등 참가 클럽 연대기 동시 저장)
+      const targetClubIds = Array.from(
+        new Set(
+          [
+            room.clubId,
+            ...(room.participatingClubs || []).map((pc) => pc.clubId),
+          ].filter((id): id is string => Boolean(id && id.trim()))
+        )
+      );
+      if (targetClubIds.length > 0) {
         const clubs = this.getAllClubs();
-        const club = clubs.find((c) => c.id === room.clubId);
-        if (club) {
-          if (!club.chronicles) club.chronicles = [];
-          const cIdx = club.chronicles.findIndex((c) => c.id === chronicleId || c.roomId === room.id);
-          if (cIdx !== -1) {
-            club.chronicles[cIdx] = chronicleRecord;
-          } else {
-            club.chronicles.unshift(chronicleRecord);
+        let clubsUpdated = false;
+        targetClubIds.forEach((cid) => {
+          const club = clubs.find((c) => c.id === cid);
+          if (club) {
+            if (!club.chronicles) club.chronicles = [];
+            const clubChronicle =
+              cid === room.clubId
+                ? chronicleRecord
+                : {
+                    ...chronicleRecord,
+                    clubId: cid,
+                    clubName: club.name,
+                  };
+            const cIdx = club.chronicles.findIndex((c) => c.id === chronicleId || c.roomId === room.id);
+            if (cIdx !== -1) {
+              club.chronicles[cIdx] = clubChronicle;
+            } else {
+              club.chronicles.unshift(clubChronicle);
+            }
+            if (club.chronicles.length > 100) {
+              club.chronicles = club.chronicles.slice(0, 100);
+            }
+            clubsUpdated = true;
           }
-          if (club.chronicles.length > 100) {
-            club.chronicles = club.chronicles.slice(0, 100);
-          }
+        });
+        if (clubsUpdated) {
           localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(clubs));
         }
       }
@@ -4036,7 +4150,11 @@ ${shareUrl}`;
     // Also include any active rooms that belong to this club as live chronicle entries
     const allRooms = this.getAllRooms();
     allRooms
-      .filter((r) => r.clubId === clubId)
+      .filter(
+        (r) =>
+          r.clubId === clubId ||
+          Boolean(r.participatingClubs?.some((pc) => pc.clubId === clubId))
+      )
       .forEach((r) => {
         const chrId = `chronicle_${r.id}`;
         if (!map.has(chrId)) {
@@ -4430,6 +4548,81 @@ ${shareUrl}`;
   // ==========================================
   // [NEW] 번개 모임 (실시간 라운드 조인) 관리
   // ==========================================
+  computeFlashExpiresAt(
+    playDate: string,
+    playTime: string,
+    expirePolicy: '24H' | 'TODAY_END' | 'TEE_PLUS_2H' | '48H' | '72H' = '24H',
+    baseMs: number = Date.now()
+  ): string {
+    const base = new Date(baseMs);
+    if (expirePolicy === '48H') return new Date(baseMs + 48 * 3600 * 1000).toISOString();
+    if (expirePolicy === '72H') return new Date(baseMs + 72 * 3600 * 1000).toISOString();
+
+    const resolveTargetDate = (): Date => {
+      const d = new Date(base);
+      if (playDate === '내일') {
+        d.setDate(d.getDate() + 1);
+        return d;
+      }
+      if (playDate === '이번 주 토요일') {
+        const diff = (6 - d.getDay() + 7) % 7;
+        d.setDate(d.getDate() + diff);
+        return d;
+      }
+      if (playDate === '이번 주 일요일') {
+        const diff = (7 - d.getDay()) % 7;
+        d.setDate(d.getDate() + diff);
+        return d;
+      }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(playDate)) {
+        const [yy, mm, dd] = playDate.split('-').map(Number);
+        return new Date(yy, mm - 1, dd);
+      }
+      return d;
+    };
+
+    if (expirePolicy === 'TODAY_END') {
+      const targetD = resolveTargetDate();
+      targetD.setHours(23, 59, 59, 999);
+      return targetD.toISOString();
+    }
+
+    if (expirePolicy === 'TEE_PLUS_2H') {
+      const targetD = resolveTargetDate();
+      const [hh, mm] = (playTime || '14:00').split(':').map((v) => parseInt(v, 10));
+      if (!Number.isNaN(hh)) {
+        targetD.setHours(hh + 2, Number.isNaN(mm) ? 0 : mm, 0, 0);
+        if (targetD.getTime() > baseMs) return targetD.toISOString();
+      }
+    }
+
+    // 기본값 ('24H'): 개설 후 24시간(하루) 경과 시 자동 마감
+    return new Date(baseMs + 24 * 3600 * 1000).toISOString();
+  },
+
+  isFlashGatheringExpired(g: FlashGathering, nowMs: number = Date.now()): boolean {
+    if (!g) return true;
+    if (g.status === 'CLOSED') return true;
+    if (g.expiresAt) {
+      const exp = Date.parse(g.expiresAt);
+      if (!Number.isNaN(exp) && nowMs > exp) return true;
+      return false;
+    }
+    const createdMs = Date.parse(g.createdAt || '');
+    const safeCreatedMs = Number.isNaN(createdMs) ? nowMs : createdMs;
+    if (g.playDate === '오늘') {
+      return nowMs > safeCreatedMs + 24 * 3600 * 1000;
+    }
+    if (g.playDate === '내일') {
+      return nowMs > safeCreatedMs + 48 * 3600 * 1000;
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(g.playDate || '')) {
+      const endMs = Date.parse(`${g.playDate}T23:59:59`);
+      if (!Number.isNaN(endMs) && nowMs > endMs) return true;
+    }
+    return false;
+  },
+
   getAllFlashGatherings(): FlashGathering[] {
     if (typeof window === 'undefined') return generateDefaultSeedFlash();
     try {
@@ -4439,7 +4632,20 @@ ${shareUrl}`;
         localStorage.setItem(STORAGE_KEYS.FLASH_GATHERINGS, JSON.stringify(seeds));
         return seeds;
       }
-      return JSON.parse(data);
+      const parsed: FlashGathering[] = JSON.parse(data);
+      const nowMs = Date.now();
+      let changed = false;
+      const normalized = parsed.map((g) => {
+        if (g.status !== 'CLOSED' && this.isFlashGatheringExpired(g, nowMs)) {
+          changed = true;
+          return { ...g, status: 'CLOSED' as const };
+        }
+        return g;
+      });
+      if (changed) {
+        localStorage.setItem(STORAGE_KEYS.FLASH_GATHERINGS, JSON.stringify(normalized));
+      }
+      return normalized;
     } catch {
       return generateDefaultSeedFlash();
     }
@@ -4458,11 +4664,15 @@ ${shareUrl}`;
     lightningScope?: 'FOUR_PLAYERS' | 'MULTI_OPEN';
     hostName: string;
     notes?: string;
+    expirePolicy?: '24H' | 'TODAY_END' | 'TEE_PLUS_2H' | '48H' | '72H';
   }): FlashGathering {
     const list = this.getAllFlashGatherings();
     const newId = `flash-${Date.now()}`;
     const scope = data.lightningScope || (data.targetCount && data.targetCount > 4 ? 'MULTI_OPEN' : 'FOUR_PLAYERS');
     const target = scope === 'MULTI_OPEN' ? 999 : (data.targetCount || 4);
+    const nowIso = new Date().toISOString();
+    const expirePolicy = data.expirePolicy || '24H';
+    const expiresAt = this.computeFlashExpiresAt(data.playDate, data.playTime, expirePolicy, Date.now());
 
     const newGathering: FlashGathering = {
       id: newId,
@@ -4480,13 +4690,15 @@ ${shareUrl}`;
         {
           id: `p_${Date.now()}`,
           name: `${data.hostName} (개설자)`,
-          joinedAt: new Date().toISOString(),
+          joinedAt: nowIso,
         },
       ],
       hostName: data.hostName,
       notes: data.notes || '',
       status: 'RECRUITING',
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      expiresAt,
+      expirePolicy,
     };
 
     list.unshift(newGathering);
@@ -4839,7 +5051,13 @@ ${shareUrl}`;
       const completedKey = 'parkon_completed_rounds_v1';
       const rawCompleted = localStorage.getItem(completedKey);
       const completedList: any[] = rawCompleted ? JSON.parse(rawCompleted) : [];
-      const badgeLabel = `🏛️ ${room.clubName || '나우골프'} ${room.title}`;
+      const clubCount = room.participatingClubs?.length || 1;
+      const badgeLabel =
+        room.tournamentType === 'CLUB_MATCH'
+          ? `⚔️ [${room.clubName || '클럽'}${clubCount > 1 ? ` 외 ${clubCount - 1}개 클럽` : ''} 대항전] ${room.title}`
+          : room.tournamentType === 'REGIONAL_OPEN'
+          ? `🏆 [공식·공개 대회] ${room.title}`
+          : `🏛️ ${room.clubName || '클럽'} ${room.title}`;
       const recordId = `club_push_${room.id}`;
 
       const allPlayers: any[] = [];
@@ -4849,6 +5067,8 @@ ${shareUrl}`;
             allPlayers.push({
               id: p.id,
               name: p.name,
+              clubId: p.clubId || room.clubId,
+              clubName: p.clubName || room.clubName,
               isLeader: !!p.isLeader,
               scores: p.scores || {},
               obCount: {},
@@ -4888,7 +5108,9 @@ ${shareUrl}`;
         selectedCourseLetters: room.selectedCourseLetters || ['A', 'B'],
         selectedHoleNumbers: Array.from({ length: totalHoles }, (_, i) => i + 1),
         holes,
-        players: allPlayers.slice(0, 4),
+        players: allPlayers,
+        tournamentType: room.tournamentType,
+        participatingClubs: room.participatingClubs,
         status: 'COMPLETED',
         isOfficial: true,
         isFinished: true,

@@ -510,6 +510,17 @@ export default function ClubGatheringHomePage() {
   // ========================================================
   const [rooms, setRooms] = useState<ClubEventRoom[]>([]);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [eventDate, setEventDate] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
+  const [recruitDeadline, setRecruitDeadline] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
+  const [tournamentFormat, setTournamentFormat] = useState<'SINGLE' | 'PRELIM_FINAL'>('SINGLE');
+  const [prelimSlotCount, setPrelimSlotCount] = useState<number>(2);
+  const [advanceTopN, setAdvanceTopN] = useState<number>(4);
   const [justCreatedId, setJustCreatedId] = useState<string | null>(null);
   const [createdSuccessRoom, setCreatedSuccessRoom] = useState<ClubEventRoom | null>(null);
   const [copiedSuccessInvite, setCopiedSuccessInvite] = useState<boolean>(false);
@@ -602,6 +613,7 @@ export default function ClubGatheringHomePage() {
   const [clubFlashCourseId, setClubFlashCourseId] = useState('course-gumi-dongrak');
   const [clubFlashDate, setClubFlashDate] = useState('오늘');
   const [clubFlashTime, setClubFlashTime] = useState('14:00');
+  const [clubFlashExpirePolicy, setClubFlashExpirePolicy] = useState<'24H' | 'TODAY_END' | 'TEE_PLUS_2H' | '48H'>('24H');
   const [clubFlashNotes, setClubFlashNotes] = useState('2인 이상 모이면 언제든 바로 출발합니다!');
 
   // 번개 라운드 조 편성 미리보기 & 현장 자리 맞바꾸기(Swap) 모달 상태
@@ -1057,6 +1069,11 @@ export default function ClubGatheringHomePage() {
       gameRuleNotes: gameRuleNotes.trim(),
       tieRule,
       groupingMethod: selectedGroupingMethod,
+      eventDate: eventDate || undefined,
+      recruitDeadline: recruitDeadline || undefined,
+      tournamentFormat,
+      prelimSlotCount: tournamentFormat === 'PRELIM_FINAL' ? prelimSlotCount : undefined,
+      advanceTopN: tournamentFormat === 'PRELIM_FINAL' ? advanceTopN : undefined,
     });
 
     setRooms(ClubStorage.getAllRooms());
@@ -1303,6 +1320,7 @@ ${shareUrl}`;
       courseName: course.name,
       playDate: clubFlashDate,
       playTime: clubFlashTime,
+      expirePolicy: clubFlashExpirePolicy,
       lightningScope: scope,
       targetCount: scope === 'MULTI_OPEN' ? 999 : 4,
       hostName: selfName,
@@ -2206,13 +2224,16 @@ ${shareUrl}`;
   );
   const hasFlashNotice = hasActive1ChonFlash || hasActiveClubFlash;
 
+  // 대회·대항전 전용 목록 (클럽 자체 정기월례회 CLUB_INTERNAL 제외 + 종료/기한만료 자동 제외)
+  const tournamentRooms = rooms.filter(
+    (r) =>
+      (r.tournamentType === 'CLUB_MATCH' || r.tournamentType === 'REGIONAL_OPEN') &&
+      !ClubStorage.isRoomExpired(r)
+  );
+
   // 2. 새 대회/대항전 활성 여부 (클럽 대항전 및 시·도 단위 공식대회)
   const hasTournamentNotice = Boolean(
-    rooms.some(
-      (r) =>
-        (r.status === 'PLAYING' || r.status === 'RECRUITING') &&
-        (r.tournamentType === 'CLUB_MATCH' || r.tournamentType === 'REGIONAL_OPEN')
-    )
+    tournamentRooms.some((r) => r.status === 'PLAYING' || r.status === 'RECRUITING')
   );
 
   // 3. 클럽 자체 공지/초청장/승인대기/소속 클럽 활동 여부
@@ -3429,7 +3450,7 @@ ${shareUrl}`;
               }`}
             >
               <Trophy className={`w-4 h-4 ${tournamentViewMode === 'LIVE_BOARD' ? 'text-yellow-300' : 'text-purple-600'}`} />
-              <span>{isJapanese ? `リアルタイム電光掲示板 (${rooms.length}ルーム)` : `실시간 전광판 (${rooms.length}개 방)`}</span>
+              <span>{isJapanese ? `リアルタイム電光掲示板 (${tournamentRooms.length}ルーム)` : `실시간 전광판 (${tournamentRooms.length}개 방)`}</span>
             </button>
           </div>
 
@@ -3461,7 +3482,7 @@ ${shareUrl}`;
             <div className="flex items-center justify-between text-xs font-black text-stone-800 px-1">
               <span className="flex items-center gap-1.5">
                 <Trophy className="w-4 h-4 text-amber-500" />
-                <span>{isJapanese ? `開催中の大会電光掲示板一覧 (${rooms.length}件)` : `개설된 대회 전광판 목록 (${rooms.length}개)`}</span>
+                <span>{isJapanese ? `開催中の大会電光掲示板一覧 (${tournamentRooms.length}件)` : `개설된 대회 전광판 목록 (${tournamentRooms.length}개)`}</span>
               </span>
               {isAnyClubExecutive() && (
                 <button
@@ -3478,7 +3499,7 @@ ${shareUrl}`;
               )}
             </div>
 
-            {rooms.length === 0 && (
+            {tournamentRooms.length === 0 && (
               <div className="bg-white rounded-3xl p-8 border border-stone-200 text-center space-y-3 shadow-xs">
                 <div className="w-14 h-14 rounded-2xl bg-purple-50 text-purple-600 flex items-center justify-center mx-auto">
                   <Swords className="w-7 h-7" />
@@ -3510,7 +3531,7 @@ ${shareUrl}`;
               </div>
             )}
 
-            {rooms.map((room) => {
+            {tournamentRooms.map((room) => {
               const totalPlayers = room.groups.reduce((sum, g) => sum + g.players.length, 0);
               const targetCapacity = room.targetTotalPlayers || room.groups.length * 4 || 16;
               const percent = Math.min(100, Math.round((totalPlayers / targetCapacity) * 100));
@@ -3553,6 +3574,17 @@ ${shareUrl}`;
                         <span className="bg-purple-50 text-purple-800 text-[10px] font-bold px-2 py-0.5 rounded-md">
                           {isJapanese ? `${room.groups.length}組 (${targetCapacity}名規模)` : `${room.groups.length}개 조 (${targetCapacity}인 규모)`}
                         </span>
+
+                        {room.eventDate && (
+                          <span className="bg-amber-50 text-amber-900 border border-amber-200 text-[10px] font-bold px-2 py-0.5 rounded-md">
+                            📅 시합 {room.eventDate}
+                          </span>
+                        )}
+                        {room.recruitDeadline && (
+                          <span className="bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold px-2 py-0.5 rounded-md">
+                            ⏳ 접수마감 {room.recruitDeadline}
+                          </span>
+                        )}
 
                         {room.status === 'FINISHED' ? (
                           <span className="bg-stone-200 text-stone-700 text-[10px] font-black px-2 py-0.5 rounded-md flex items-center gap-1">
@@ -4052,14 +4084,13 @@ ${shareUrl}`;
                     (currentClubId ? g.clubId === currentClubId : false)
                   );
 
-                  const todayStr = new Date().toISOString().slice(0, 10);
-                  // 오늘 및 향후 번개 (진행 중)
+                  // 오늘 및 향후 번개 (마감 기한 이내)
                   const upcomingGatherings = filtered.filter(
-                    (g) => (!g.playDate || g.playDate >= todayStr) && g.status !== 'CLOSED'
+                    (g) => !ClubStorage.isFlashGatheringExpired(g)
                   );
-                  // 지난 번개 (과거 날짜 또는 마감/종료)
+                  // 지난 번개 (기한 만료 또는 마감/종료)
                   const pastGatherings = filtered.filter(
-                    (g) => (g.playDate && g.playDate < todayStr) || g.status === 'CLOSED'
+                    (g) => ClubStorage.isFlashGatheringExpired(g)
                   );
 
                   const renderFlashCard = (flash: FlashGathering, isPast = false) => {
@@ -4095,6 +4126,19 @@ ${shareUrl}`;
                               <span className="bg-stone-100 text-stone-800 text-[10px] font-bold px-2 py-0.5 rounded-md">
                                 📅 {flash.playDate} {flash.playTime}
                               </span>
+                              {!isPast && flash.expiresAt && (() => {
+                                const expD = new Date(flash.expiresAt);
+                                if (Number.isNaN(expD.getTime())) return null;
+                                const mm = expD.getMonth() + 1;
+                                const dd = expD.getDate();
+                                const hh = String(expD.getHours()).padStart(2, '0');
+                                const min = String(expD.getMinutes()).padStart(2, '0');
+                                return (
+                                  <span className="bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold px-2 py-0.5 rounded-md">
+                                    ⏳ {mm}/{dd} {hh}:{min} 마감
+                                  </span>
+                                );
+                              })()}
                               {isPast ? (
                                 <span className="bg-stone-200 text-stone-700 text-[10px] font-black px-2 py-0.5 rounded-md">
                                   {isJapanese ? '🏁 過去のマッチ (終了)' : '🏁 지난 번개 (종료)'}
@@ -11183,6 +11227,96 @@ ${shareUrl}`;
                 />
               </div>
 
+              {/* 공고·접수 마감일 & 시합 날짜 (경과 시 전광판에서 자동 마감) */}
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-extrabold text-stone-700 block">
+                    {isJapanese ? '📅 試合日（経過で自動終了）' : '📅 시합 날짜 (지나면 자동 마감)'}
+                  </label>
+                  <input
+                    type="date"
+                    data-testid="input-tournament-event-date"
+                    value={eventDate}
+                    onChange={(e) => setEventDate(e.target.value)}
+                    className="w-full px-2.5 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold text-stone-900"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-extrabold text-stone-700 block">
+                    {isJapanese ? '⏳ 募集締切日' : '⏳ 공고·접수 마감일'}
+                  </label>
+                  <input
+                    type="date"
+                    data-testid="input-tournament-recruit-deadline"
+                    value={recruitDeadline}
+                    onChange={(e) => setRecruitDeadline(e.target.value)}
+                    className="w-full px-2.5 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold text-stone-900"
+                  />
+                </div>
+              </div>
+
+              {/* 대회 진행 방식 (단판 vs 대규모 예선·본선) */}
+              {tournamentType !== 'CLUB_INTERNAL' && (
+                <div className="p-3 rounded-2xl bg-purple-50/70 border border-purple-200 space-y-2">
+                  <label className="text-[11px] font-black text-purple-950 block">
+                    🏟️ 대회 진행 방식 (대규모 예선·본선 지원)
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setTournamentFormat('SINGLE')}
+                      className={`py-2 px-2 rounded-xl text-xs font-black border cursor-pointer transition ${
+                        tournamentFormat === 'SINGLE'
+                          ? 'bg-purple-700 text-white border-purple-800 shadow-2xs'
+                          : 'bg-white text-stone-700 border-stone-300'
+                      }`}
+                    >
+                      단판 순위전 (일반)
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="btn-format-prelim-final"
+                      onClick={() => setTournamentFormat('PRELIM_FINAL')}
+                      className={`py-2 px-2 rounded-xl text-xs font-black border cursor-pointer transition ${
+                        tournamentFormat === 'PRELIM_FINAL'
+                          ? 'bg-purple-700 text-white border-purple-800 shadow-2xs'
+                          : 'bg-white text-stone-700 border-stone-300'
+                      }`}
+                    >
+                      예선 ➔ 본선 (대규모)
+                    </button>
+                  </div>
+                  {tournamentFormat === 'PRELIM_FINAL' && (
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <div>
+                        <label className="text-[10.5px] font-bold text-purple-900 block mb-1">예선 조 수</label>
+                        <select
+                          value={prelimSlotCount}
+                          onChange={(e) => setPrelimSlotCount(Number(e.target.value))}
+                          className="w-full px-2.5 py-1.5 bg-white border border-purple-300 rounded-xl text-xs font-black text-stone-900"
+                        >
+                          {[2, 3, 4, 6, 8].map((n) => (
+                            <option key={n} value={n}>예선 {n}개 조</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[10.5px] font-bold text-purple-900 block mb-1">예선 조별 본선 진출</label>
+                        <select
+                          value={advanceTopN}
+                          onChange={(e) => setAdvanceTopN(Number(e.target.value))}
+                          className="w-full px-2.5 py-1.5 bg-white border border-purple-300 rounded-xl text-xs font-black text-stone-900"
+                        >
+                          {[2, 4, 8, 12, 16].map((n) => (
+                            <option key={n} value={n}>조별 상위 {n}명</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* 구장 선택 (시니어 맞춤 홈구장 원터치 칩 포함) */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
@@ -13709,6 +13843,32 @@ ${shareUrl}`;
                     )}
                   </select>
                 </div>
+              </div>
+
+              {/* 모집 자동 마감 기한 설정 */}
+              <div className="space-y-1">
+                <label className="text-xs font-extrabold text-stone-800">
+                  {isJapanese ? '⏰ 自動締切設定（過ぎると自動キャンセル）' : '⏰ 모집 자동 마감 기한 (지나면 자동 취소)'}
+                </label>
+                <select
+                  data-testid="select-club-flash-expire-policy"
+                  value={clubFlashExpirePolicy}
+                  onChange={(e) => setClubFlashExpirePolicy(e.target.value as any)}
+                  className="w-full px-3 py-2 bg-amber-50/70 border border-amber-300 rounded-xl text-xs font-bold text-stone-900 cursor-pointer"
+                >
+                  <option value="24H">
+                    {isJapanese ? '24時間（1日）後に自動終了（基本）' : '하루(24시간) 지나면 자동 취소 (기본)'}
+                  </option>
+                  <option value="TEE_PLUS_2H">
+                    {isJapanese ? '開始時刻から2時間後に自動終了' : '티오프 시간 +2시간 후 자동 마감'}
+                  </option>
+                  <option value="TODAY_END">
+                    {isJapanese ? '当日夜12時に自動終了' : '당일 밤 12시(자정) 자동 마감'}
+                  </option>
+                  <option value="48H">
+                    {isJapanese ? '48時間（2日）後に自動終了' : '2일(48시간) 후 자동 마감'}
+                  </option>
+                </select>
               </div>
 
               {/* 클럽 번개 구분 2가지 선택 (4인 번개 vs 4인 이상 무제한 번개) */}

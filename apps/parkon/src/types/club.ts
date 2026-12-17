@@ -41,11 +41,14 @@ export interface ClubPlayer {
   netScore?: number; // [NEW] 핸디캡 적용 네트 스코어 (totalStrokes - handicap)
   waitNumber?: number; // [NEW] 정원 초과 시 대기 번호 (예: 1, 2)
   phone?: string; // [NEW] 동명이인 식별 및 연락용 번호
+  clubId?: string; // [NEW] 대항전/공식대회 출전 시 소속 클럽 ID
+  clubName?: string; // [NEW] 대항전/공식대회 출전 시 소속 클럽명
   birthDate?: string; // [NEW] 생년월일 (예: '1958-03-15') — 동타 시 연장자 우선 판정용
   playOrder?: Array<string | number | { course: string; hole: number }>; // [NEW] 샷건 동시 출발 시 플레이 순서
   playedStrokes?: number[]; // [NEW] 샷건 플레이 순서 타수 배열
   scorePrivacy?: ScorePrivacyLevel; // [NEW] 점수 프라이버시 ('PUBLIC' | 'TOTAL_ONLY' | 'PRIVATE')
   isOfflineMember?: boolean; // [NEW] 오프라인(수기) 회원 여부
+  isSenior?: boolean; // [NEW] 시니어부 여부
 }
 
 export interface ClubGroup {
@@ -59,6 +62,8 @@ export interface ClubGroup {
   totalScore?: number;
   avgScore?: number;
   status: 'WAITING' | 'PLAYING' | 'FINISHED' | 'RECRUITING';
+  stage?: 'PRELIM' | 'FINAL'; // [NEW] 예선 / 본선 구분
+  prelimSlot?: string; // [NEW] 예선 1조, 예선 2조 등
 }
 
 export type TournamentType = 'CLUB_MATCH' | 'REGIONAL_OPEN' | 'CLUB_INTERNAL';
@@ -69,6 +74,9 @@ export interface ClubEventRoom {
   clubName?: string;   // e.g. '구미 동락 에이스 파크골프 클럽'
   sportType?: SportMode;
   tournamentType?: TournamentType; // [NEW] 'CLUB_MATCH' (클럽대항전) | 'REGIONAL_OPEN' (시·도 공식대회) | 'CLUB_INTERNAL' (클럽 월례회)
+  tournamentFormat?: 'SINGLE' | 'PRELIM_FINAL'; // [NEW] 단판 vs 대규모 예선·본선
+  prelimSlotCount?: number; // [NEW] 예선 조 수 (예: 2, 4, 6, 8)
+  advanceTopN?: number; // [NEW] 예선 조별 본선 진출 인원 (예: 4, 8, 16)
   participatingClubs?: { clubId: string; clubName: string }[]; // [NEW] 대항전 참가 클럽들
   matchTeamCount?: number; // [NEW] 대항전 참가 팀 수 (예: 2개팀, 3개팀, 4개팀)
   playersPerTeam?: number; // [NEW] 클럽당 출전 엔트리 인원 (예: 16명, 12명)
@@ -103,6 +111,8 @@ export interface ClubEventRoom {
   groupingStatus?: 'WAITING' | 'PREVIEW' | 'CONFIRMED'; // [1단계: WAITING / 2단계: PREVIEW / 3단계: CONFIRMED]
   groupingConfirmed?: boolean; // 조 편성 최종 확정 및 전송 여부
   isAnnounced?: boolean; // [NEW] 대회 공식 공지 및 회원 초대장 발송 여부 (false = 총무 공지 준비 중 / 회원 초대 대기)
+  eventDate?: string;    // 시합 날짜 (YYYY-MM-DD, 경과 시 자동 마감)
+  recruitDeadline?: string; // 공고·접수 마감일 (YYYY-MM-DD)
   status: 'RECRUITING' | 'GROUPED' | 'PLAYING' | 'FINISHED';
   createdAt: string;
 }
@@ -318,6 +328,8 @@ export interface FlashGathering {
   notes?: string;
   status: 'RECRUITING' | 'FULL' | 'CLOSED';
   createdAt: string;
+  expiresAt?: string;        // 자동 마감(취소) 일시 ISO
+  expirePolicy?: '24H' | 'TODAY_END' | 'TEE_PLUS_2H' | '48H' | '72H';
 }
 
 export interface ClubLeaderboardTeam {
