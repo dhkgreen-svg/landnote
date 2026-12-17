@@ -185,6 +185,8 @@ export default function ClubGatheringHomePage() {
 
   // 클럽 환경 설정(톱니바퀴) 모달 및 안전 탈퇴/삭제 2중 확인 모달 상태
   const [clubSettingModal, setClubSettingModal] = useState<ParkGolfClub | null>(null);
+  const [confirmPublicRecruitClub, setConfirmPublicRecruitClub] = useState<ParkGolfClub | null>(null);
+  useBackHandler(Boolean(confirmPublicRecruitClub), () => setConfirmPublicRecruitClub(null));
   const [isEditingClubInfo, setIsEditingClubInfo] = useState<boolean>(false);
   const [editClubName, setEditClubName] = useState<string>('');
   const [editClubRegion, setEditClubRegion] = useState<string>('');
@@ -464,7 +466,7 @@ export default function ClubGatheringHomePage() {
   const [duesFilter, setDuesFilter] = useState<'ALL' | 'PAID' | 'UNPAID'>('ALL');
   const [clubMatchModal, setClubMatchModal] = useState<ParkGolfClub | null>(null);
   useBackHandler(Boolean(clubMatchModal), () => setClubMatchModal(null));
-  const [editRecruitStatus, setEditRecruitStatus] = useState<ClubRecruitStatus>('RECRUITING');
+  const [editRecruitStatus, setEditRecruitStatus] = useState<ClubRecruitStatus>('CLOSED');
   const [editRecruitQuota, setEditRecruitQuota] = useState<number>(5);
   const [editRecruitDate, setEditRecruitDate] = useState<string>('');
   const [editRecruitNotes, setEditRecruitNotes] = useState<string>('');
@@ -1090,7 +1092,7 @@ export default function ClubGatheringHomePage() {
     setSelectedLetters(['A', 'B']);
     // 대표님 지시: 임의로 상대 클럽을 지정하지 않고 완전한 백지 상태([])로 시작
     setParticipatingClubIds([]);
-    const hostClub = myClubs[0] || clubs[0];
+    const hostClub = myClubs[0];
     setTournamentClubId(hostClub?.id || '');
     const hostName = hostClub ? hostClub.name.replace(' 파크골프 클럽', '').replace(' 클럽', '') : '우리 클럽';
     setTitle(`${hostName} 클럽 대항전 ⚔️`);
@@ -1558,7 +1560,8 @@ ${shareUrl}`;
       presidentName: newClubPresident.trim() || '회장',
       managerName: newClubManager.trim() || '총무(본인)',
       contactPhone: newClubPhone.trim(),
-      isPublic: true,
+      isPublic: false,
+      recruitStatus: 'CLOSED',
       badgeColor: 'emerald',
     });
 
@@ -1983,7 +1986,7 @@ ${shareUrl}`;
   const handleOpenClubManagement = (club: ParkGolfClub, defaultTab: 'PENDING' | 'MEMBERS' | 'DUES' = 'MEMBERS') => {
     setManagingClub(club);
     setManagingClubTab(defaultTab);
-    setEditRecruitStatus(club.recruitStatus || (club.isParkOnClub !== false ? 'RECRUITING' : 'ALWAYS'));
+    setEditRecruitStatus(club.recruitStatus || (club.isPublic === true ? 'RECRUITING' : 'CLOSED'));
     setEditRecruitQuota(club.recruitQuota !== undefined ? club.recruitQuota : 5);
     setEditRecruitDate(club.recruitTargetDate || '');
     setEditRecruitNotes(club.recruitNotes || '');
@@ -2190,7 +2193,7 @@ ${shareUrl}`;
     flashGatherings.some((f) => f.type === 'OPEN' && f.status !== 'CLOSED')
   );
   const hasActiveClubFlash = Boolean(
-    flashGatherings.some((f) => f.type === 'CLUB_ONLY' && f.status !== 'CLOSED')
+    flashGatherings.some((f) => f.type === 'CLUB_ONLY' && f.status !== 'CLOSED' && myClubIds.includes(f.clubId || ''))
   );
   const hasFlashNotice = hasActive1ChonFlash || hasActiveClubFlash;
 
@@ -2207,7 +2210,7 @@ ${shareUrl}`;
   const hasClubNotice = Boolean(
     clubInvitations.length > 0 ||
     hasActiveClubFlash ||
-    rooms.some((r) => r.tournamentType === 'CLUB_INTERNAL' && (r.status === 'PLAYING' || r.status === 'RECRUITING')) ||
+    rooms.some((r) => r.tournamentType === 'CLUB_INTERNAL' && myClubIds.includes(r.clubId || '') && (r.status === 'PLAYING' || r.status === 'RECRUITING')) ||
     myClubs.some((c) => (c.pendingMembers?.length || 0) > 0)
   );
 
@@ -3040,7 +3043,7 @@ ${shareUrl}`;
             const searchTerm = (browseConfirmedSearch || clubBrowseSearch).trim().toLowerCase();
             const filtered = clubs
               .filter((c) => {
-                if (c.isPublic === false) return false;
+                if (c.isPublic !== true || c.recruitStatus === 'CLOSED') return false;
                 if (onlyRecruitingFilter) {
                   const isRec = c.recruitStatus === 'RECRUITING' || c.recruitStatus === 'ALWAYS';
                   if (!isRec) return false;
@@ -4013,7 +4016,7 @@ ${shareUrl}`;
               <button
                 type="button"
                 onClick={() => {
-                  const targetClub = myClubs[0] || clubs.find((c) => c.id === selectedFlashClubId) || clubs[0];
+                  const targetClub = myClubs.find((c) => c.id === selectedFlashClubId) || myClubs[0];
                   if (targetClub) {
                     setSelectedFlashClubId(targetClub.id);
                   }
@@ -4029,11 +4032,12 @@ ${shareUrl}`;
               {/* 클럽 번개 모집 목록 */}
               <div className="space-y-2.5">
                 {(() => {
-                  const currentClubId = selectedFlashClubId || myClubs[0]?.id || clubs[0]?.id;
-                  const selClub = clubs.find((c) => c.id === currentClubId) || myClubs[0];
+                  const currentClubId =
+                    (selectedFlashClubId && myClubIds.includes(selectedFlashClubId) ? selectedFlashClubId : myClubs[0]?.id) || '';
+                  const selClub = myClubs.find((c) => c.id === currentClubId) || myClubs[0];
                   const filtered = flashGatherings.filter((g) =>
                     g.type === 'CLUB_ONLY' &&
-                    (currentClubId ? g.clubId === currentClubId : true)
+                    (currentClubId ? g.clubId === currentClubId : false)
                   );
 
                   const todayStr = new Date().toISOString().slice(0, 10);
@@ -4484,7 +4488,7 @@ ${shareUrl}`;
         const searchTerm = (browseConfirmedSearch || clubBrowseSearch).trim().toLowerCase();
         const filtered = clubs
           .filter((c) => {
-            if (c.isPublic === false) return false;
+            if (c.isPublic !== true || c.recruitStatus === 'CLOSED') return false;
             if (onlyRecruitingFilter) {
               const isRec = c.recruitStatus === 'RECRUITING' || c.recruitStatus === 'ALWAYS';
               if (!isRec) return false;
@@ -9826,44 +9830,47 @@ ${shareUrl}`;
                 <div className="flex items-center justify-between py-1.5 pb-2 border-b border-stone-100 gap-2">
                   <div>
                     <div className="font-black text-stone-900 flex items-center gap-1.5">
-                      <span>📢 {isJapanese ? '公開会員募集' : '공개 회원 모집'}</span>
+                      <span>📢 {isJapanese ? '公開会員募集' : '외부 클럽 공개 (회원 모집)'}</span>
                       <span
                         className={`text-[10px] font-black px-1.5 py-0.5 rounded-full ${
-                          clubSettingModal.isPublic !== false
+                          clubSettingModal.isPublic === true && clubSettingModal.recruitStatus !== 'CLOSED'
                             ? 'bg-emerald-100 text-emerald-800'
                             : 'bg-stone-200 text-stone-600'
                         }`}
                       >
-                        {clubSettingModal.isPublic !== false
-                          ? (isJapanese ? '公開中' : '공개 모집 ON')
-                          : (isJapanese ? '非公開' : '비공개 OFF')}
+                        {clubSettingModal.isPublic === true && clubSettingModal.recruitStatus !== 'CLOSED'
+                          ? (isJapanese ? '公開中' : '외부 노출 ON')
+                          : (isJapanese ? '非公開' : '비공개 (기본)')}
                       </span>
                     </div>
                     <div className="text-[11px] text-stone-500 mt-0.5">
-                      {clubSettingModal.isPublic !== false
-                        ? (isJapanese ? 'クラブ検索に表示され誰でも加入申請可能' : '클럽 찾아보기에 노출되어 외부 가입 신청 가능')
-                        : (isJapanese ? '外部検索に非表示 (招待状・直接登録専用)' : '외부 검색에 노출 안 됨 (초청장·직접 등록 전용)')}
+                      {clubSettingModal.isPublic === true && clubSettingModal.recruitStatus !== 'CLOSED'
+                        ? (isJapanese ? 'クラブ検索に表示され誰でも加入申請可能' : '전국 클럽 찾아보기에 노출되어 외부 가입 신청 가능')
+                        : (isJapanese ? '外部検索に非表示 (招待状・直接登録専用)' : '외부에 노출 안 됨 (초청장·총무 직접 등록 전용)')}
                     </div>
                   </div>
                   <button
                     type="button"
                     data-testid="toggle-club-public-recruit"
                     onClick={() => {
-                      const nextEnabled = clubSettingModal.isPublic === false;
-                      const updated = ClubStorage.updateClubPublicRecruit(clubSettingModal.id, nextEnabled);
+                      const currentlyPublic =
+                        clubSettingModal.isPublic === true && clubSettingModal.recruitStatus !== 'CLOSED';
+                      if (!currentlyPublic) {
+                        setConfirmPublicRecruitClub(clubSettingModal);
+                        return;
+                      }
+                      const updated = ClubStorage.updateClubPublicRecruit(clubSettingModal.id, false);
                       if (updated) {
                         setClubSettingModal(updated);
                         if (managingClub?.id === updated.id) setManagingClub(updated);
                         refreshAllData();
-                        showToast(
-                          nextEnabled
-                            ? `📢 '${updated.name}' 공개 회원 모집을 켰습니다.`
-                            : `🔒 '${updated.name}' 비공개로 전환했습니다. (외부 검색·모집 목록에서 숨김)`
-                        );
+                        showToast(`🔒 '${updated.name}' 비공개로 전환했습니다. (외부 검색·모집 목록에서 숨김)`);
                       }
                     }}
                     className={`w-11 h-6 rounded-full transition-colors cursor-pointer p-0.5 flex items-center shrink-0 ${
-                      clubSettingModal.isPublic !== false ? 'bg-emerald-600 justify-end' : 'bg-stone-300 justify-start'
+                      clubSettingModal.isPublic === true && clubSettingModal.recruitStatus !== 'CLOSED'
+                        ? 'bg-emerald-600 justify-end'
+                        : 'bg-stone-300 justify-start'
                     }`}
                   >
                     <div className="w-5 h-5 rounded-full bg-white shadow-md" />
@@ -10122,6 +10129,63 @@ ${shareUrl}`;
       )}
 
       {/* ========================================================================= */}
+      {/* MODAL: 📢 클럽 외부 공개(노출) 2중 확인 팝업 */}
+      {confirmPublicRecruitClub && (
+        <div
+          data-testid="modal-confirm-public-recruit"
+          onClick={() => setConfirmPublicRecruitClub(null)}
+          className="fixed inset-0 z-[125] bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl w-full max-w-sm shadow-2xl border-2 border-amber-500 overflow-hidden text-center p-5 space-y-4"
+          >
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center text-2xl">
+              📢
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="font-black text-base text-stone-900">
+                정말로 클럽을 외부에 노출하시겠습니까?
+              </h3>
+              <p className="text-xs text-stone-600 font-bold leading-relaxed">
+                <strong className="text-emerald-800">&lsquo;{confirmPublicRecruitClub.name}&rsquo;</strong>을(를) 공개로 전환하면 전국 클럽 찾아보기 목록에 클럽명·구장·소개글이 노출되어 다른 이용자도 가입 신청을 보낼 수 있습니다.
+              </p>
+              <p className="text-[11px] text-stone-500">
+                비공개로 유지하시면 초청장 링크 또는 총무 직접 등록으로만 회원이 합류합니다.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                data-testid="btn-cancel-public-recruit"
+                onClick={() => setConfirmPublicRecruitClub(null)}
+                className="py-2.5 px-3 bg-stone-100 hover:bg-stone-200 text-stone-800 font-black text-xs rounded-xl cursor-pointer transition"
+              >
+                취소 (비공개 유지)
+              </button>
+              <button
+                type="button"
+                data-testid="btn-confirm-public-recruit"
+                onClick={() => {
+                  const target = confirmPublicRecruitClub;
+                  setConfirmPublicRecruitClub(null);
+                  const updated = ClubStorage.updateClubPublicRecruit(target.id, true);
+                  if (updated) {
+                    setClubSettingModal(updated);
+                    if (managingClub?.id === updated.id) setManagingClub(updated);
+                    refreshAllData();
+                    showToast(`📢 '${updated.name}' 외부 공개(회원 모집)가 켜졌습니다.`);
+                  }
+                }}
+                className="py-2.5 px-3 bg-emerald-700 hover:bg-emerald-800 text-white font-black text-xs rounded-xl shadow-xs cursor-pointer transition"
+              >
+                네, 외부에 노출합니다
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* MODAL: 클럽 완전 삭제(해산) 2중 안전 확인 팝업 */}
       {/* ========================================================================= */}
       {confirmDeleteClubTarget && (

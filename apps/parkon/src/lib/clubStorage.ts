@@ -3017,10 +3017,10 @@ ${link}`;
       memberCount: initialMembers.length,
       members: initialMembers,
       pendingMembers: [],
-      isPublic: clubData.isPublic !== false,
+      isPublic: clubData.isPublic === true,
       badgeColor: clubData.badgeColor || 'emerald',
       isParkOnClub: true, // 사용자가 직접 등록한 클럽은 공식 가입 클럽
-      recruitStatus: clubData.recruitStatus || 'RECRUITING',
+      recruitStatus: clubData.recruitStatus || 'CLOSED',
       recruitQuota: clubData.recruitQuota,
       recruitNotes: clubData.recruitNotes,
       annualDuesAmount: clubData.annualDuesAmount || 50000,
@@ -3067,17 +3067,27 @@ ${link}`;
         return savedIds;
       }
 
-      const autoMatchedIds = allClubs
-        .filter(
-          (c) =>
-            c.presidentName?.includes(selfName) ||
-            c.managerName?.includes(selfName) ||
-            c.members?.some((m) => m.name?.replace('(본인)', '').trim() === selfName)
-        )
-        .map((c) => c.id);
+      const cleanSelf = cleanClubPersonBaseName(selfName);
+      const isMemberOfClub = (c: ParkGolfClub): boolean => {
+        if (!cleanSelf) return false;
+        if (cleanClubPersonBaseName(c.presidentName) === cleanSelf) return true;
+        if (cleanClubPersonBaseName(c.managerName) === cleanSelf) return true;
+        return Boolean(c.members?.some((m) => cleanClubPersonBaseName(m.name) === cleanSelf));
+      };
 
-      const merged = Array.from(new Set([...savedIds, ...autoMatchedIds]));
-      if (merged.length !== savedIds.length) {
+      const autoMatchedIds = allClubs.filter(isMemberOfClub).map((c) => c.id);
+
+      // 실명 사용자인 경우, 명부(members)가 존재하는 클럽 중 본인이 명부·임원에 없는 클럽은 제외
+      const verifiedSavedIds = savedIds.filter((id) => {
+        const club = allClubs.find((c) => c.id === id);
+        if (!club) return false;
+        if (!club.members || club.members.length === 0) return true;
+        if (club.members.some((m) => m.name?.includes('(본인)'))) return true;
+        return isMemberOfClub(club);
+      });
+
+      const merged = Array.from(new Set([...verifiedSavedIds, ...autoMatchedIds]));
+      if (merged.length !== savedIds.length || merged.some((id, i) => id !== savedIds[i])) {
         localStorage.setItem(STORAGE_KEYS.MY_CLUB_IDS, JSON.stringify(merged));
       }
       return merged;
@@ -3264,9 +3274,9 @@ ${link}`;
           manager_name: club.managerName || '',
           contact_phone: club.contactPhone || '',
           member_count: club.members ? club.members.length : 1,
-          is_public: club.isPublic !== false,
+          is_public: club.isPublic === true,
           is_parkon_club: Boolean(club.isParkOnClub),
-          recruit_status: club.recruitStatus || 'ALWAYS',
+          recruit_status: club.recruitStatus || 'CLOSED',
           recruit_quota: club.recruitQuota || 50,
           annual_dues_amount: club.annualDuesAmount || 50000,
           badge_color: club.badgeColor || 'emerald',
