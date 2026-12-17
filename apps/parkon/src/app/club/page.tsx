@@ -2737,7 +2737,7 @@ ${shareUrl}`;
                               type="button"
                               data-testid="btn-open-club-management"
                               onClick={() => {
-                                handleOpenClubManagement(club, pendingCount > 0 ? 'PENDING' : 'MEMBERS');
+                                handleOpenClubManagement(club, 'MEMBERS');
                               }}
                               className="relative py-2.5 px-1.5 bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white font-black text-xs rounded-xl shadow-xs transition flex flex-col sm:flex-row items-center justify-center gap-1 cursor-pointer text-center"
                               title={isJapanese ? "総務・人員管理（追加・削除・承認）" : "총무 인원관리 (인원 추가·삭제·가입 승인·직책)"}
@@ -4909,45 +4909,9 @@ ${shareUrl}`;
               </button>
             </div>
 
-            {/* 5대 클럽 회원 관리 탭: 회원 초대장 / 가입 신청 명단 / 회원 명단 / 회비·회계 / 클럽 연대기 */}
+            {/* 5대 클럽 회원 관리 탭: 인원관리 / 회계관리 / 클럽 연대기 / 초대장 / 지원명단 */}
             <div className="grid grid-cols-5 p-2 bg-stone-100 border-b border-stone-200 gap-1 text-[10px] font-black">
-              {/* 1. 회원 초대장 탭 */}
-              <button
-                type="button"
-                data-testid="tab-managing-invite"
-                onClick={() => setManagingClubTab('INVITE')}
-                className={`py-2 rounded-xl transition flex flex-col sm:flex-row items-center justify-center gap-0.5 cursor-pointer ${
-                  managingClubTab === 'INVITE'
-                    ? 'bg-white text-emerald-950 shadow-xs border border-stone-200'
-                    : 'text-stone-600 hover:text-stone-900'
-                }`}
-              >
-                <span>💌</span>
-                <span>{isJapanese ? '招待状' : '초대장'}</span>
-              </button>
-
-              {/* 2. 신규 가입 신청 명단 탭 */}
-              <button
-                type="button"
-                data-testid="tab-managing-pending"
-                onClick={() => setManagingClubTab('PENDING')}
-                className={`py-2 rounded-xl transition flex flex-col sm:flex-row items-center justify-center gap-0.5 cursor-pointer ${
-                  managingClubTab === 'PENDING'
-                    ? 'bg-white text-emerald-950 shadow-xs border border-stone-200'
-                    : 'text-stone-600 hover:text-stone-900'
-                }`}
-              >
-                <span>{isJapanese ? '加入申請' : '가입신청'}</span>
-                {(managingClub.pendingMembers?.length || 0) > 0 ? (
-                  <span className="bg-rose-500 text-white text-[9px] font-black px-1.5 py-0.2 rounded-full animate-pulse">
-                    {managingClub.pendingMembers?.length}
-                  </span>
-                ) : (
-                  <span className="text-[9px] text-stone-400 font-bold">0</span>
-                )}
-              </button>
-
-              {/* 3. 총무 인원관리 (회원 추가·삭제·직책 배정) 탭 */}
+              {/* 1. 총무 인원관리 (회원 추가·삭제·직책 배정) 탭 */}
               <button
                 type="button"
                 data-testid="tab-managing-members"
@@ -4964,7 +4928,7 @@ ${shareUrl}`;
                 </span>
               </button>
 
-              {/* 4. 회비 & 회계 관리 탭 */}
+              {/* 2. 회비 & 회계 관리 탭 */}
               <button
                 type="button"
                 data-testid="tab-managing-dues"
@@ -4979,7 +4943,7 @@ ${shareUrl}`;
                 <span>{isJapanese ? '会計管理' : '회계관리'}</span>
               </button>
 
-              {/* 5. [NEW] 클럽 연대기 전용 탭 */}
+              {/* 3. 클럽 연대기 전용 탭 */}
               <button
                 type="button"
                 data-testid="tab-managing-chronicle"
@@ -4992,6 +4956,42 @@ ${shareUrl}`;
               >
                 <span>📜</span>
                 <span>{isJapanese ? 'クラブ年代記' : '클럽 연대기'}</span>
+              </button>
+
+              {/* 4. 회원 초대장 탭 */}
+              <button
+                type="button"
+                data-testid="tab-managing-invite"
+                onClick={() => setManagingClubTab('INVITE')}
+                className={`py-2 rounded-xl transition flex flex-col sm:flex-row items-center justify-center gap-0.5 cursor-pointer ${
+                  managingClubTab === 'INVITE'
+                    ? 'bg-white text-emerald-950 shadow-xs border border-stone-200'
+                    : 'text-stone-600 hover:text-stone-900'
+                }`}
+              >
+                <span>💌</span>
+                <span>{isJapanese ? '招待状' : '초대장'}</span>
+              </button>
+
+              {/* 5. 지원명단 (가입 신청 명단) 탭 */}
+              <button
+                type="button"
+                data-testid="tab-managing-pending"
+                onClick={() => setManagingClubTab('PENDING')}
+                className={`py-2 rounded-xl transition flex flex-col sm:flex-row items-center justify-center gap-0.5 cursor-pointer ${
+                  managingClubTab === 'PENDING'
+                    ? 'bg-white text-emerald-950 shadow-xs border border-stone-200'
+                    : 'text-stone-600 hover:text-stone-900'
+                }`}
+              >
+                <span>{isJapanese ? '志願名簿' : '지원명단'}</span>
+                {(managingClub.pendingMembers?.length || 0) > 0 ? (
+                  <span className="bg-rose-500 text-white text-[9px] font-black px-1.5 py-0.2 rounded-full animate-pulse">
+                    {managingClub.pendingMembers?.length}
+                  </span>
+                ) : (
+                  <span className="text-[9px] text-stone-400 font-bold">0</span>
+                )}
               </button>
             </div>
 
