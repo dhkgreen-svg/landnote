@@ -241,13 +241,14 @@ export default function ClubGatheringHomePage() {
   const [managingClubTab, setManagingClubTab] = useState<'INVITE' | 'PENDING' | 'MEMBERS' | 'DUES' | 'CHRONICLE'>('MEMBERS');
   // [NEW] 오프라인(수기) 회원 등록 팝업 및 요약 필터 펼침 상태
   const [showOfflineMemberForm, setShowOfflineMemberForm] = useState(false);
-  const [offlineQuickAddedNames, setOfflineQuickAddedNames] = useState<string[]>([]);
-  const [showOfflineDetailFields, setShowOfflineDetailFields] = useState(false);
-  const offlineNameInputRef = React.useRef<HTMLInputElement | null>(null);
+  const [offlineAddTab, setOfflineAddTab] = useState<'QUICK' | 'DETAIL'>('QUICK');
+  const [offlineQuickRows, setOfflineQuickRows] = useState<Array<{ id: string; name: string; phone: string }>>([
+    { id: 'q-1', name: '', phone: '' },
+    { id: 'q-2', name: '', phone: '' },
+  ]);
+  const [offlineMemberSenior, setOfflineMemberSenior] = useState(false);
   useBackHandler(Boolean(showOfflineMemberForm), () => {
     setShowOfflineMemberForm(false);
-    setOfflineQuickAddedNames([]);
-    setShowOfflineDetailFields(false);
   });
   // [NEW] 이미지 분석 기반 회원 일괄 추가 모달 (LIFO 뒤로가기 연동)
   const [memberImageOcrModal, setMemberImageOcrModal] = useState<{
@@ -5250,7 +5251,7 @@ ${shareUrl}`;
                         title="명단 사진·캡처를 AI로 분석해 인원 일괄 추가"
                       >
                         <Camera className="w-3.5 h-3.5 shrink-0" />
-                        <span>{isJapanese ? '写真追加' : '사진 추가'}</span>
+                        <span>{isJapanese ? '画像で追加' : '이미지로 추가'}</span>
                       </button>
                     </div>
 
@@ -7787,167 +7788,211 @@ ${shareUrl}`;
             <div className="px-4 py-3 bg-indigo-900 text-white flex items-center justify-between">
               <button
                 type="button"
-                onClick={() => {
-                  setShowOfflineMemberForm(false);
-                  setOfflineQuickAddedNames([]);
-                  setShowOfflineDetailFields(false);
-                }}
+                onClick={() => setShowOfflineMemberForm(false)}
                 className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-black cursor-pointer"
               >
                 ← 이전
               </button>
-              <span className="font-black text-sm">+ 인원 추가 (이름·연락처 우선)</span>
+              <span className="font-black text-sm">+ 인원 추가</span>
               <button
                 type="button"
-                onClick={() => {
-                  setShowOfflineMemberForm(false);
-                  setOfflineQuickAddedNames([]);
-                  setShowOfflineDetailFields(false);
-                }}
+                onClick={() => setShowOfflineMemberForm(false)}
                 className="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-xs cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
-            <div className="p-4 space-y-3 text-xs max-h-[82vh] overflow-y-auto">
-              {/* 1단계: 이름 + 전화번호 초고속 연속 입력 */}
-              <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-black text-indigo-950">⚡ 1단계: 이름 · 전화번호 빠르게 넣기</span>
-                  {offlineQuickAddedNames.length > 0 && (
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black">
-                      +{offlineQuickAddedNames.length}명 추가됨
-                    </span>
-                  )}
-                </div>
+            {/* 2개 전용 탭: [1. 이름·전화번호 빠르게 추가] vs [2. 1명씩 자세히 추가] */}
+            <div className="grid grid-cols-2 p-2 bg-stone-100 border-b border-stone-200 gap-1.5 text-xs font-black">
+              <button
+                type="button"
+                data-testid="tab-offline-add-quick"
+                onClick={() => setOfflineAddTab('QUICK')}
+                className={`py-2.5 px-2 rounded-xl transition cursor-pointer flex items-center justify-center gap-1 ${
+                  offlineAddTab === 'QUICK'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'bg-white text-stone-600 hover:text-stone-900 border border-stone-200'
+                }`}
+              >
+                <span>⚡ 이름·전화번호 빠르게</span>
+              </button>
+              <button
+                type="button"
+                data-testid="tab-offline-add-detail"
+                onClick={() => setOfflineAddTab('DETAIL')}
+                className={`py-2.5 px-2 rounded-xl transition cursor-pointer flex items-center justify-center gap-1 ${
+                  offlineAddTab === 'DETAIL'
+                    ? 'bg-emerald-700 text-white shadow-xs'
+                    : 'bg-white text-stone-600 hover:text-stone-900 border border-stone-200'
+                }`}
+              >
+                <span>⚙️ 1명씩 자세히 추가</span>
+              </button>
+            </div>
 
-                <div className="grid grid-cols-2 gap-1.5">
-                  <input
-                    ref={offlineNameInputRef}
-                    type="text"
-                    data-testid="input-offline-member-name"
-                    value={offlineMemberName}
-                    onChange={(e) => setOfflineMemberName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && offlineMemberName.trim()) {
-                        e.preventDefault();
-                        document.getElementById('btn-quick-add-continue')?.click();
-                      }
-                    }}
-                    placeholder="이름 * (예: 홍길동)"
-                    className="px-3 py-2.5 bg-white border border-indigo-300 rounded-xl text-xs font-black text-stone-900 focus:outline-hidden focus:border-indigo-600"
-                  />
-                  <input
-                    type="tel"
-                    data-testid="input-offline-member-phone"
-                    value={offlineMemberPhone}
-                    onChange={(e) => setOfflineMemberPhone(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && offlineMemberName.trim()) {
-                        e.preventDefault();
-                        document.getElementById('btn-quick-add-continue')?.click();
-                      }
-                    }}
-                    placeholder="전화번호 (선택)"
-                    className="px-3 py-2.5 bg-white border border-indigo-300 rounded-xl text-xs font-bold text-stone-900 focus:outline-hidden focus:border-indigo-600"
-                  />
-                </div>
+            <div className="p-4 space-y-3 text-xs max-h-[75vh] overflow-y-auto">
+              {offlineAddTab === 'QUICK' ? (
+                <div className="space-y-3">
+                  {/* 테이블 헤더 */}
+                  <div className="grid grid-cols-[24px_1fr_1.15fr_26px] gap-1.5 px-1 text-[11px] font-black text-stone-500">
+                    <span className="text-center">#</span>
+                    <span>이름 *</span>
+                    <span>전화번호 (선택)</span>
+                    <span />
+                  </div>
 
-                <button
-                  id="btn-quick-add-continue"
-                  type="button"
-                  data-testid="btn-quick-add-continue"
-                  onClick={() => {
-                    const trimmedName = offlineMemberName.trim();
-                    if (!trimmedName) {
-                      showToast('이름을 먼저 입력해 주세요.');
-                      offlineNameInputRef.current?.focus();
-                      return;
-                    }
-                    const res = ClubStorage.registerOfflineMembers(managingClub.id, [
-                      {
-                        name: trimmedName,
-                        phone: offlineMemberPhone.trim() || undefined,
-                        role: showOfflineDetailFields ? offlineMemberRole : 'MEMBER',
-                        birthDate: showOfflineDetailFields ? offlineMemberBirthDate.trim() || undefined : undefined,
-                        gender: showOfflineDetailFields ? offlineMemberGender : undefined,
-                      },
-                    ]);
-                    if (res.club) {
-                      if (
-                        showOfflineDetailFields &&
-                        (offlineMemberRole === 'PRESIDENT' || offlineMemberRole === 'MANAGER')
-                      ) {
-                        const addedM = res.club.members.find((m) => m.name.trim() === trimmedName);
-                        if (addedM) {
-                          ClubStorage.updateMemberRole(managingClub.id, addedM.id, offlineMemberRole);
-                        }
-                      }
-                      const latest = ClubStorage.getClubById(managingClub.id) || res.club;
-                      setManagingClub({ ...latest });
-                      setClubs(ClubStorage.getAllClubs());
-                      setOfflineQuickAddedNames((prev) => [trimmedName, ...prev]);
-                      setOfflineMemberName('');
-                      setOfflineMemberPhone('');
-                      setOfflineMemberBirthDate('');
-                      showToast(`✅ '${trimmedName}' 추가 완료! 다음 인원을 계속 입력하세요.`);
-                      setTimeout(() => offlineNameInputRef.current?.focus(), 30);
-                    }
-                  }}
-                  className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs rounded-xl shadow-xs cursor-pointer transition active:scale-[0.99]"
-                >
-                  + 바로 추가하고 다음 사람 계속 입력
-                </button>
-
-                {offlineQuickAddedNames.length > 0 && (
-                  <p className="text-[11px] font-bold text-emerald-800 truncate">
-                    방금 등록됨: {offlineQuickAddedNames.slice(0, 5).join(', ')}
-                    {offlineQuickAddedNames.length > 5 ? ` 외 ${offlineQuickAddedNames.length - 5}명` : ''}
-                  </p>
-                )}
-
-                <p className="text-[10.5px] font-bold text-indigo-800 leading-relaxed">
-                  💡 이름·전화번호만 먼저 넣은 뒤, 명부에서 해당 회원을 눌러 직책·성별·생년월일을 설정할 수 있습니다.
-                </p>
-              </div>
-
-              {/* 세부 정보 함께 입력 (접이식) */}
-              <div className="border border-stone-200 rounded-2xl overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setShowOfflineDetailFields((prev) => !prev)}
-                  className="w-full px-3 py-2 bg-stone-50 hover:bg-stone-100 flex items-center justify-between text-[11px] font-black text-stone-700 cursor-pointer"
-                >
-                  <span>⚙️ 직책 · 생년월일 · 성별도 함께 입력 (선택)</span>
-                  <span>{showOfflineDetailFields ? '▲' : '▾'}</span>
-                </button>
-                {showOfflineDetailFields && (
-                  <div className="p-2.5 space-y-2 bg-white border-t border-stone-200">
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <select
-                        data-testid="select-offline-member-role"
-                        value={offlineMemberRole}
-                        onChange={(e) => setOfflineMemberRole(e.target.value as any)}
-                        className="px-2.5 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-black text-stone-900"
+                  {/* 이름 + 전화번호 입력 행 목록 */}
+                  <div className="space-y-1.5">
+                    {offlineQuickRows.map((row, rIdx) => (
+                      <div
+                        key={row.id}
+                        className="grid grid-cols-[24px_1fr_1.15fr_26px] gap-1.5 items-center"
                       >
-                        <option value="MEMBER">일반회원</option>
-                        <option value="MANAGER">총무</option>
-                        <option value="PRESIDENT">회장</option>
-                        <option value="VICE_PRESIDENT">부회장</option>
-                        <option value="AUDITOR">감사</option>
-                        <option value="ADVISOR">고문</option>
-                      </select>
-                      <input
-                        type="text"
-                        data-testid="input-offline-member-birthdate"
-                        value={offlineMemberBirthDate}
-                        onChange={(e) => setOfflineMemberBirthDate(e.target.value)}
-                        placeholder="생년월일 (선택)"
-                        className="px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold"
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5">
+                        <span className="text-center text-[11px] font-black text-indigo-700">
+                          {rIdx + 1}
+                        </span>
+                        <input
+                          type="text"
+                          data-testid={`input-quick-row-name-${rIdx}`}
+                          value={row.name}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setOfflineQuickRows((prev) =>
+                              prev.map((r) => (r.id === row.id ? { ...r, name: val } : r))
+                            );
+                          }}
+                          placeholder="이름"
+                          className="px-2.5 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-black text-stone-900 focus:outline-hidden focus:border-indigo-600 min-w-0"
+                        />
+                        <input
+                          type="tel"
+                          data-testid={`input-quick-row-phone-${rIdx}`}
+                          value={row.phone}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setOfflineQuickRows((prev) =>
+                              prev.map((r) => (r.id === row.id ? { ...r, phone: val } : r))
+                            );
+                          }}
+                          placeholder="010-0000-0000"
+                          className="px-2.5 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold text-stone-900 focus:outline-hidden focus:border-indigo-600 min-w-0"
+                        />
+                        {offlineQuickRows.length > 1 ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOfflineQuickRows((prev) => prev.filter((r) => r.id !== row.id))
+                            }
+                            className="w-6 h-6 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center font-black cursor-pointer"
+                            title="칸 삭제"
+                          >
+                            ✕
+                          </button>
+                        ) : (
+                          <span />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* + 칸 추가 버튼 */}
+                  <button
+                    type="button"
+                    data-testid="btn-add-quick-row"
+                    onClick={() =>
+                      setOfflineQuickRows((prev) => [
+                        ...prev,
+                        { id: `q-${Date.now()}-${prev.length + 1}`, name: '', phone: '' },
+                      ])
+                    }
+                    className="w-full py-2.5 bg-indigo-50 hover:bg-indigo-100 border-2 border-dashed border-indigo-300 text-indigo-800 font-black text-xs rounded-xl cursor-pointer transition flex items-center justify-center gap-1"
+                  >
+                    <Plus className="w-4 h-4 stroke-[3]" />
+                    <span>칸 추가 (계속 입력하기)</span>
+                  </button>
+
+                  <p className="text-[10.5px] font-bold text-stone-500 text-center">
+                    💡 이름·전화번호만 먼저 등록한 뒤, 명부에서 해당 회원을 눌러 남/여·시니어·직책을 설정할 수 있습니다.
+                  </p>
+
+                  {/* 일괄 등록 완료 버튼 */}
+                  <button
+                    type="button"
+                    data-testid="btn-submit-quick-rows"
+                    onClick={() => {
+                      const valid = offlineQuickRows
+                        .map((r) => ({ name: r.name.trim(), phone: r.phone.trim() || undefined, role: 'MEMBER' as const }))
+                        .filter((r) => r.name.length > 0);
+                      if (valid.length === 0) {
+                        showToast('이름을 1명 이상 입력해 주세요.');
+                        return;
+                      }
+                      const res = ClubStorage.registerOfflineMembers(managingClub.id, valid);
+                      const latest = ClubStorage.getClubById(managingClub.id) || res.club;
+                      if (latest) {
+                        setManagingClub({ ...latest });
+                        setClubs(ClubStorage.getAllClubs());
+                      }
+                      setOfflineQuickRows([
+                        { id: `q-${Date.now()}-1`, name: '', phone: '' },
+                        { id: `q-${Date.now()}-2`, name: '', phone: '' },
+                      ]);
+                      setShowOfflineMemberForm(false);
+                      showToast(`✅ ${res.addedCount}명이 클럽 명부에 빠르게 추가되었습니다.`);
+                    }}
+                    className="w-full py-3 bg-indigo-700 hover:bg-indigo-800 text-white font-black text-sm rounded-2xl shadow-md cursor-pointer"
+                  >
+                    ✓ {offlineQuickRows.filter((r) => r.name.trim()).length}명 명부에 추가하기
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      type="text"
+                      data-testid="input-offline-member-name"
+                      value={offlineMemberName}
+                      onChange={(e) => setOfflineMemberName(e.target.value)}
+                      placeholder="이름 * (예: 최장군)"
+                      className="px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-black text-stone-900"
+                    />
+                    <select
+                      data-testid="select-offline-member-role"
+                      value={offlineMemberRole}
+                      onChange={(e) => setOfflineMemberRole(e.target.value as any)}
+                      className="px-2.5 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-black text-stone-900"
+                    >
+                      <option value="MEMBER">일반회원</option>
+                      <option value="MANAGER">총무</option>
+                      <option value="PRESIDENT">회장</option>
+                      <option value="VICE_PRESIDENT">부회장</option>
+                      <option value="AUDITOR">감사</option>
+                      <option value="ADVISOR">고문</option>
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      type="tel"
+                      data-testid="input-offline-member-phone"
+                      value={offlineMemberPhone}
+                      onChange={(e) => setOfflineMemberPhone(e.target.value)}
+                      placeholder="전화번호 (선택)"
+                      className="px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold"
+                    />
+                    <input
+                      type="text"
+                      data-testid="input-offline-member-birthdate"
+                      value={offlineMemberBirthDate}
+                      onChange={(e) => setOfflineMemberBirthDate(e.target.value)}
+                      placeholder="생년월일 (선택)"
+                      className="px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-2 gap-1">
                       <button
                         type="button"
                         onClick={() => setOfflineMemberGender('M')}
@@ -7971,114 +8016,114 @@ ${shareUrl}`;
                         여자
                       </button>
                     </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setOfflineMemberSenior(false)}
+                        className={`py-2 rounded-xl text-xs font-black border cursor-pointer ${
+                          !offlineMemberSenior
+                            ? 'bg-stone-800 text-white border-stone-900'
+                            : 'bg-stone-50 text-stone-600 border-stone-200'
+                        }`}
+                      >
+                        일반부
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOfflineMemberSenior(true)}
+                        className={`py-2 rounded-xl text-xs font-black border cursor-pointer ${
+                          offlineMemberSenior
+                            ? 'bg-amber-400 text-stone-950 border-amber-500'
+                            : 'bg-stone-50 text-stone-600 border-stone-200'
+                        }`}
+                      >
+                        시니어
+                      </button>
+                    </div>
                   </div>
-                )}
-              </div>
 
-              {/* 카톡/메모 여러 명 붙여넣기 */}
-              <textarea
-                data-testid="textarea-offline-bulk"
-                value={offlineBulkText}
-                onChange={(e) => setOfflineBulkText(e.target.value)}
-                rows={2}
-                placeholder="여러 명 붙여넣기 가능 (예: 홍길동 010-1234-5678)"
-                className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-[11px] font-medium"
-              />
+                  <textarea
+                    data-testid="textarea-offline-bulk"
+                    value={offlineBulkText}
+                    onChange={(e) => setOfflineBulkText(e.target.value)}
+                    rows={2}
+                    placeholder="여러 명 붙여넣기 가능 (예: 홍길동 010-1234-5678)"
+                    className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-[11px] font-medium"
+                  />
 
-              {/* 명단 이미지 AI 추가 */}
-              <button
-                type="button"
-                data-testid="btn-offline-form-to-image-ocr"
-                onClick={() => {
-                  const target = managingClub;
-                  setShowOfflineMemberForm(false);
-                  setOfflineQuickAddedNames([]);
-                  setShowOfflineDetailFields(false);
-                  setMemberImageOcrModal({
-                    clubId: target.id,
-                    clubName: target.name,
-                    previewUrl: null,
-                    analyzing: false,
-                    error: null,
-                    rows: [],
-                  });
-                }}
-                className="w-full py-2.5 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer transition"
-              >
-                <Camera className="w-4 h-4 text-amber-700 shrink-0" />
-                <span>📷 명단 사진 · 캡처 이미지로 AI 자동 추가</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="btn-submit-offline-member"
-                onClick={() => {
-                  const entries: Array<{ name: string; phone?: string; role?: any; birthDate?: string; gender?: 'M' | 'F' }> = [];
-                  if (offlineMemberName.trim()) {
-                    entries.push({
-                      name: offlineMemberName.trim(),
-                      phone: offlineMemberPhone.trim(),
-                      role: showOfflineDetailFields ? offlineMemberRole : 'MEMBER',
-                      birthDate: showOfflineDetailFields ? offlineMemberBirthDate.trim() || undefined : undefined,
-                      gender: showOfflineDetailFields ? offlineMemberGender : undefined,
-                    });
-                  }
-                  if (offlineBulkText.trim()) {
-                    offlineBulkText
-                      .split(/\n|,/)
-                      .map((line) => line.trim())
-                      .filter(Boolean)
-                      .forEach((line) => {
-                        const parts = line.split(/\s+/);
-                        const name = parts[0];
-                        const phone = parts.find((p) => p.includes('010')) || '';
-                        const birthDate = parts.find((p) => /^(19|20)\d{2}[-./]?\d{2}[-./]?\d{2}$/.test(p) || /^\d{6}$/.test(p));
-                        const gender: 'M' | 'F' | undefined = line.includes('여') ? 'F' : line.includes('남') ? 'M' : undefined;
-                        const role = line.includes('고문')
-                          ? 'ADVISOR'
-                          : line.includes('부회장')
-                          ? 'VICE_PRESIDENT'
-                          : line.includes('총무')
-                          ? 'MANAGER'
-                          : line.includes('회장')
-                          ? 'PRESIDENT'
-                          : 'MEMBER';
-                        if (name) entries.push({ name, phone, role, birthDate, gender });
-                      });
-                  }
-                  if (entries.length > 0) {
-                    const res = ClubStorage.registerOfflineMembers(managingClub.id, entries);
-                    if (res.club) {
-                      if (
-                        offlineMemberName.trim() &&
-                        showOfflineDetailFields &&
-                        (offlineMemberRole === 'PRESIDENT' || offlineMemberRole === 'MANAGER')
-                      ) {
-                        const addedM = res.club.members.find((m) => m.name.trim() === offlineMemberName.trim());
-                        if (addedM) {
-                          ClubStorage.updateMemberRole(managingClub.id, addedM.id, offlineMemberRole);
-                        }
+                  <button
+                    type="button"
+                    data-testid="btn-submit-offline-member"
+                    onClick={() => {
+                      const entries: Array<{ name: string; phone?: string; role?: any; birthDate?: string; gender?: 'M' | 'F'; isSeniorOverride?: boolean }> = [];
+                      if (offlineMemberName.trim()) {
+                        entries.push({
+                          name: offlineMemberName.trim(),
+                          phone: offlineMemberPhone.trim(),
+                          role: offlineMemberRole,
+                          birthDate: offlineMemberBirthDate.trim() || undefined,
+                          gender: offlineMemberGender,
+                          isSeniorOverride: offlineMemberSenior,
+                        });
                       }
-                      const latest = ClubStorage.getClubById(managingClub.id) || res.club;
-                      setManagingClub({ ...latest });
-                      setClubs(ClubStorage.getAllClubs());
-                      showToast(`✅ 총 ${res.addedCount}명이 클럽 인원에 등록되었습니다.`);
-                    }
-                  }
-                  setOfflineMemberName('');
-                  setOfflineMemberPhone('');
-                  setOfflineMemberBirthDate('');
-                  setOfflineBulkText('');
-                  setOfflineQuickAddedNames([]);
-                  setShowOfflineDetailFields(false);
-                  setShowOfflineMemberForm(false);
-                }}
-                className="w-full py-3 bg-emerald-700 hover:bg-emerald-800 text-white font-black text-sm rounded-2xl shadow-md cursor-pointer"
-              >
-                {offlineMemberName.trim() || offlineBulkText.trim()
-                  ? '✓ 입력 내용 등록하고 닫기'
-                  : '✓ 등록 완료 (명부에서 세부 설정하기)'}
-              </button>
+                      if (offlineBulkText.trim()) {
+                        offlineBulkText
+                          .split(/\n|,/)
+                          .map((line) => line.trim())
+                          .filter(Boolean)
+                          .forEach((line) => {
+                            const parts = line.split(/\s+/);
+                            const name = parts[0];
+                            const phone = parts.find((p) => p.includes('010')) || '';
+                            const birthDate = parts.find((p) => /^(19|20)\d{2}[-./]?\d{2}[-./]?\d{2}$/.test(p) || /^\d{6}$/.test(p));
+                            const gender: 'M' | 'F' | undefined = line.includes('여') ? 'F' : line.includes('남') ? 'M' : undefined;
+                            const role = line.includes('고문')
+                              ? 'ADVISOR'
+                              : line.includes('부회장')
+                              ? 'VICE_PRESIDENT'
+                              : line.includes('총무')
+                              ? 'MANAGER'
+                              : line.includes('회장')
+                              ? 'PRESIDENT'
+                              : 'MEMBER';
+                            if (name) entries.push({ name, phone, role, birthDate, gender });
+                          });
+                      }
+                      if (entries.length === 0) {
+                        showToast('이름을 입력해 주세요.');
+                        return;
+                      }
+                      const res = ClubStorage.registerOfflineMembers(managingClub.id, entries);
+                      if (res.club) {
+                        if (offlineMemberName.trim()) {
+                          const addedM = res.club.members.find((m) => m.name.trim() === offlineMemberName.trim());
+                          if (addedM) {
+                            if (offlineMemberRole === 'PRESIDENT' || offlineMemberRole === 'MANAGER') {
+                              ClubStorage.updateMemberRole(managingClub.id, addedM.id, offlineMemberRole);
+                            }
+                            if (offlineMemberSenior) {
+                              ClubStorage.updateMemberProfile(managingClub.id, addedM.id, { isSeniorOverride: true });
+                            }
+                          }
+                        }
+                        const latest = ClubStorage.getClubById(managingClub.id) || res.club;
+                        setManagingClub({ ...latest });
+                        setClubs(ClubStorage.getAllClubs());
+                        setOfflineMemberName('');
+                        setOfflineMemberPhone('');
+                        setOfflineMemberBirthDate('');
+                        setOfflineBulkText('');
+                        setOfflineMemberSenior(false);
+                        setShowOfflineMemberForm(false);
+                        showToast(`✅ ${res.addedCount}명이 상세 등록되었습니다.`);
+                      }
+                    }}
+                    className="w-full py-3 bg-emerald-700 hover:bg-emerald-800 text-white font-black text-sm rounded-2xl shadow-md cursor-pointer"
+                  >
+                    ✓ 상세 등록 완료
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
