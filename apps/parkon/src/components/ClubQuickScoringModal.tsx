@@ -4038,6 +4038,7 @@ export function ClubQuickScoringModal({
                   type="button"
                   data-testid="btn-step2-add-more-photos"
                   onClick={() => setInputPopupMode('PHOTO')}
+                  title="대량 등록 시 10장 이내씩 끊어 올리고 판독 후 다시 [사진 추가]를 누르세요"
                   className="px-2.5 py-1.5 rounded-xl text-xs font-black bg-emerald-700 hover:bg-emerald-600 text-white border border-emerald-800 shrink-0 cursor-pointer flex items-center gap-1 shadow-2xs"
                 >
                   <Plus className="w-3.5 h-3.5 text-amber-300 stroke-[3]" />
@@ -6102,6 +6103,16 @@ export function ClubQuickScoringModal({
                         <p className="text-[11px] text-emerald-800 font-bold">
                           3장이면 3장 · 5장이면 5장 모두 넣은 뒤 아래 [확인]을 누르면 한꺼번에 분석됩니다
                         </p>
+                        {!isIndividual && (
+                          <div className="bg-amber-50 border border-amber-300 rounded-xl px-3 py-2 text-left">
+                            <p className="text-[11px] leading-relaxed font-black text-amber-950">
+                              💡 대량 등록 팁 (10장 이내 권장)
+                            </p>
+                            <p className="text-[11px] leading-relaxed font-bold text-amber-900 mt-0.5">
+                              사진이 많을 때는 한 번에 <strong className="text-rose-700">10장 이내</strong>로 올려 먼저 판독하시고, 결과 화면에서 <strong className="text-emerald-800">[+ 사진 추가]</strong>를 눌러 다음 10장을 이어서 올리시면 스마트폰이 멈추지 않고 가장 빠릅니다.
+                            </p>
+                          </div>
+                        )}
                       </div>
 
                       <div className="grid grid-cols-2 gap-2.5">
@@ -6149,6 +6160,20 @@ export function ClubQuickScoringModal({
                           전체 비우기
                         </button>
                       </div>
+
+                      {!isIndividual && (
+                        <div
+                          className={`rounded-xl px-3 py-2 border text-[11px] font-bold leading-relaxed ${
+                            stagedPhotos.length > 10
+                              ? 'bg-rose-50 border-rose-300 text-rose-900'
+                              : 'bg-amber-50 border-amber-200 text-amber-900'
+                          }`}
+                        >
+                          {stagedPhotos.length > 10
+                            ? `⚠️ 현재 ${stagedPhotos.length}장이 선택되었습니다. 스마트폰 멈춤 방지를 위해 한 번에 10장 이내로 먼저 판독하신 뒤, [+ 사진 추가]를 눌러 다음 10장을 이어서 올려주세요.`
+                            : '💡 10장 이내로 올려 먼저 판독하신 뒤, [+ 사진 추가]를 눌러 다음 10장을 이어서 올리시면 가장 안정적입니다.'}
+                        </div>
+                      )}
 
                       {/* 썸네일 이미지 + 바로 옆 [ + ] 추가 버튼 그리드 */}
                       <div
