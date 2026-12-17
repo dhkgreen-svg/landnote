@@ -2308,13 +2308,13 @@ ${shareUrl}`;
             </span>
           )}
           <Swords className={`w-4 h-4 ${activeHubTab === 'TOURNAMENTS' ? 'text-yellow-300' : 'text-purple-700'}`} />
-          <span className="whitespace-nowrap font-extrabold text-[11px]">{isJapanese ? '公式大会' : '새 대회'}</span>
+          <span className="whitespace-nowrap font-extrabold text-[11px]">{isJapanese ? '大会・対抗戦' : '대회·대항전'}</span>
           <span
             className={`text-[9px] px-1.5 py-0.2 rounded-full font-bold ${
               activeHubTab === 'TOURNAMENTS' ? 'bg-purple-950 text-yellow-300' : 'bg-stone-200 text-stone-600'
             }`}
           >
-            {isJapanese ? '対抗戦・月例' : '대항전·시도'}
+            {isJapanese ? '対抗・公式・公開' : '클럽간·공식·공개'}
           </span>
         </button>
 
@@ -2773,26 +2773,28 @@ ${shareUrl}`;
                               <span className="truncate">{isJapanese ? '⛳ 月例会・集まり' : '⛳ 모임·정기전'}</span>
                             </button>
 
-                            {/* 3. 대회·대항전 개설 (클럽 대항전 및 공식 대회) */}
+                            {/* 3. 클럽 번개치기 (클럽 전용 번개 라운드) */}
                             <button
                               type="button"
+                              data-testid={`btn-club-flash-${club.id}`}
                               onClick={() => {
-                                setClubMatchModal(club);
-                                setMatchSelectedMemberIds(club.members.slice(0, matchPlayerQuota).map((m) => m.id));
+                                setSelectedFlashClubId(club.id);
+                                setFlashSubTab('CLUB_ONLY');
+                                setActiveHubTab('FLASH');
                               }}
-                              className="relative py-2.5 px-1.5 bg-gradient-to-r from-purple-700 to-indigo-700 hover:from-purple-800 hover:to-indigo-800 active:scale-95 text-white font-black text-xs rounded-xl shadow-xs transition flex flex-col sm:flex-row items-center justify-center gap-1 cursor-pointer text-center"
-                              title={isJapanese ? "他クラブ対抗戦または公式大会開設" : "타 클럽 대항전 또는 전국 공개 대회 개설"}
+                              className="relative py-2.5 px-1.5 bg-gradient-to-r from-sky-600 to-indigo-700 hover:from-sky-700 hover:to-indigo-800 active:scale-95 text-white font-black text-xs rounded-xl shadow-xs transition flex flex-col sm:flex-row items-center justify-center gap-1 cursor-pointer text-center"
+                              title={isJapanese ? "クラブメンバー専用 招集ラウンド" : "우리 클럽 회원 전용 번개치기 개설 및 참가"}
                             >
-                              {thisClubHasActiveMatch && (
+                              {flashGatherings.some((f) => f.clubId === club.id && f.type === 'CLUB_ONLY' && f.status !== 'CLOSED') && (
                                 <span
                                   className="absolute -top-1 -right-1 w-3.5 h-3.5 bg-red-600 text-white text-[8px] font-black rounded-full flex items-center justify-center shadow-xs animate-pulse ring-1.5 ring-white shrink-0"
-                                  title={isJapanese ? "進行中のクラブ対抗戦あり" : "진행 중인 클럽 대항전 있음"}
+                                  title={isJapanese ? "進行中のクラブ招集あり" : "진행 중인 클럽 번개치기 있음"}
                                 >
                                   N
                                 </span>
                               )}
-                              <Swords className="w-3.5 h-3.5 text-yellow-300 shrink-0" />
-                              <span className="truncate">{isJapanese ? '⚔️ 公式大会・対抗戦' : '⚔️ 대회·대항전'}</span>
+                              <Zap className="w-3.5 h-3.5 text-yellow-300 fill-yellow-300 shrink-0" />
+                              <span className="truncate">{isJapanese ? '⚡ クラブ招集' : '⚡ 번개치기'}</span>
                             </button>
                           </>
                         ) : (
@@ -2808,7 +2810,7 @@ ${shareUrl}`;
                               <span className="truncate">{isJapanese ? '👥 会員名簿' : '👥 회원 명부'}</span>
                             </button>
 
-                            {/* 2. 정기전·번개 참여 (일반 회원) */}
+                            {/* 2. 모임·정기전 참여 (일반 회원) */}
                             <button
                               type="button"
                               data-testid={`btn-club-gathering-${club.id}`}
@@ -2816,41 +2818,42 @@ ${shareUrl}`;
                                 setClubGatheringModal(club);
                               }}
                               className="relative py-2.5 px-1.5 bg-amber-500 hover:bg-amber-600 active:scale-95 text-stone-950 font-black text-xs rounded-xl shadow-xs transition flex flex-col sm:flex-row items-center justify-center gap-1 cursor-pointer text-center"
-                              title={isJapanese ? "クラブの招集マッチ・定期戦に参加" : "우리 클럽 번개 라운드 및 정기 모임 현황 확인/참가"}
+                              title={isJapanese ? "クラブの定期戦・月例会に参加" : "우리 클럽 정기전 및 모임 현황 확인/참가"}
                             >
                               {thisClubHasActiveGathering && (
                                 <span
                                   className="absolute -top-1 -right-1 w-3.5 h-3.5 bg-red-600 text-white text-[8px] font-black rounded-full flex items-center justify-center shadow-xs animate-pulse ring-1.5 ring-white shrink-0"
-                                  title={isJapanese ? "進行中のクラブ集まりあり" : "진행 중인 클럽 모임·번개 있음"}
+                                  title={isJapanese ? "進行中のクラブ集まりあり" : "진행 중인 클럽 모임·정기전 있음"}
                                 >
                                   N
                                 </span>
                               )}
-                              <Zap className="w-3.5 h-3.5 text-stone-950 shrink-0" />
-                              <span className="truncate">{isJapanese ? '⚡ 招集・定期戦' : '⚡ 번개·정기전'}</span>
+                              <Calendar className="w-3.5 h-3.5 text-stone-950 shrink-0" />
+                              <span className="truncate">{isJapanese ? '⛳ 月例会・定期戦' : '⛳ 모임·정기전'}</span>
                             </button>
 
-                            {/* 3. 대회·대항전 참여 (일반 회원) */}
+                            {/* 3. 클럽 번개치기 참여 (일반 회원) */}
                             <button
                               type="button"
+                              data-testid={`btn-club-flash-${club.id}`}
                               onClick={() => {
-                                setActiveHubTab('TOURNAMENTS');
-                                setTournamentViewMode('LIVE_BOARD');
-                                showToast(isJapanese ? `🏆 '${club.name}' 出場対抗戦および公式大会電光板へ移動しました。` : `🏆 '${club.name}' 출전 대항전 및 공식 대회 전광판으로 이동했습니다.`);
+                                setSelectedFlashClubId(club.id);
+                                setFlashSubTab('CLUB_ONLY');
+                                setActiveHubTab('FLASH');
                               }}
-                              className="relative py-2.5 px-1.5 bg-gradient-to-r from-purple-700 to-indigo-700 hover:from-purple-800 hover:to-indigo-800 active:scale-95 text-white font-black text-xs rounded-xl shadow-xs transition flex flex-col sm:flex-row items-center justify-center gap-1 cursor-pointer text-center"
-                              title={isJapanese ? "進行中のクラブ対抗戦および公式大会電光板を確認" : "진행 중인 클럽 대항전 및 공식 대회 전광판 확인"}
+                              className="relative py-2.5 px-1.5 bg-gradient-to-r from-sky-600 to-indigo-700 hover:from-sky-700 hover:to-indigo-800 active:scale-95 text-white font-black text-xs rounded-xl shadow-xs transition flex flex-col sm:flex-row items-center justify-center gap-1 cursor-pointer text-center"
+                              title={isJapanese ? "クラブメンバー専用 招集ラウンドを確認" : "우리 클럽 전용 번개치기 확인 및 참가"}
                             >
-                              {thisClubHasActiveMatch && (
+                              {flashGatherings.some((f) => f.clubId === club.id && f.type === 'CLUB_ONLY' && f.status !== 'CLOSED') && (
                                 <span
                                   className="absolute -top-1 -right-1 w-3.5 h-3.5 bg-red-600 text-white text-[8px] font-black rounded-full flex items-center justify-center shadow-xs animate-pulse ring-1.5 ring-white shrink-0"
-                                  title={isJapanese ? "進行中のクラブ対抗戦あり" : "진행 중인 클럽 대항전 있음"}
+                                  title={isJapanese ? "進行中のクラブ招集あり" : "진행 중인 클럽 번개치기 있음"}
                                 >
                                   N
                                 </span>
                               )}
-                              <Trophy className="w-3.5 h-3.5 text-yellow-300 shrink-0" />
-                              <span className="truncate">{isJapanese ? '🏆 大会・対抗戦' : '🏆 대회·대항전'}</span>
+                              <Zap className="w-3.5 h-3.5 text-yellow-300 fill-yellow-300 shrink-0" />
+                              <span className="truncate">{isJapanese ? '⚡ クラブ招集' : '⚡ 번개치기'}</span>
                             </button>
                           </>
                         )}
@@ -10384,77 +10387,7 @@ ${shareUrl}`;
                     </span>
                   </div>
 
-                  {/* 트랙 ① 정상 순서 진행 (공고 ➔ 참가·조편성 ➔ 실시간 시합) */}
-                  <div
-                    data-testid="track-normal-flow"
-                    className="rounded-2xl border-2 border-amber-300/90 bg-gradient-to-br from-amber-50/90 via-white to-orange-50/50 p-3.5 space-y-2.5 shadow-2xs"
-                  >
-                    <div className="flex items-center justify-between gap-1.5 flex-wrap">
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500 text-stone-950 text-[11px] font-black shadow-2xs whitespace-nowrap shrink-0">
-                        <span>①</span>
-                        <span>{isJapanese ? '通常フロー進行' : '정상 순서 진행'}</span>
-                      </span>
-                      <span className="text-[10.5px] font-bold text-amber-900/85 whitespace-nowrap">
-                        {isJapanese ? '告知 ➔ 組編成 ➔ リアルタイム試合' : '공고 ➔ 접수·조편성 ➔ 실시간 시합'}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      {/* [ ⚡ 클럽 번개치기 ] */}
-                      <button
-                        type="button"
-                        data-testid="btn-gathering-flash"
-                        onClick={() => {
-                          setClubGatheringModal(null);
-                          setSelectedFlashClubId(c.id);
-                          setClubFlashCourseId(c.homeCourseId);
-                          setClubFlashTitle(`[${c.name}] 오늘 당일 번개 라운드 ⚡`);
-                          setClubFlashLightningScope('MULTI_OPEN');
-                          setShowCreateClubFlashModal(true);
-                        }}
-                        className="py-2.5 sm:py-3 px-2 sm:px-3 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 active:scale-98 text-stone-950 font-black text-xs sm:text-sm text-center transition cursor-pointer shadow-xs flex items-center justify-center gap-1 border border-amber-600/30 whitespace-nowrap"
-                      >
-                        <span>⚡</span>
-                        <span>{isJapanese ? '招集マッチを開設' : '클럽 번개치기'}</span>
-                      </button>
-
-                      {/* [ 🏆 대회 개최 (월례회) ] - 총무/임원진 전용 권한 제어 */}
-                      {(() => {
-                        const isExec = isClubExecutive(c);
-                        return (
-                          <button
-                            type="button"
-                            data-testid="btn-gathering-tournament"
-                            onClick={() => {
-                              if (!isExec) {
-                                showToast(isJapanese ? `🔒 大会開設は「${c.name}」総務および役員専用の権限です。一般会員は開設済み大会への参加のみ可能です。` : `🔒 대회 개설은 '${c.name}' 총무 및 임원진 전용 권한입니다. 일반 회원은 개설된 대회 참가만 가능합니다.`);
-                                return;
-                              }
-                              setClubGatheringModal(null);
-                              setTournamentClubId(c.id);
-                              setTitle(isJapanese ? `[${c.name}] 第${new Date().getMonth() + 1}回 定期月例会 ⛳` : `[${c.name}] 제${new Date().getMonth() + 1}회 정기 월례회 ⛳`);
-                              setSelectedCourseId(c.homeCourseId);
-                              setHostName(c.managerName || c.presidentName || '총무');
-                              setTournamentType('CLUB_INTERNAL');
-                              setCreateModalSource('CLUB_GATHERING');
-                              setShowCreateModal(true);
-                            }}
-                            className={`py-2.5 sm:py-3 px-2 sm:px-3 rounded-xl active:scale-98 font-black text-xs sm:text-sm text-center transition cursor-pointer shadow-xs flex items-center justify-center gap-1 border whitespace-nowrap ${
-                              isExec
-                                ? 'bg-gradient-to-r from-emerald-700 to-teal-800 hover:from-emerald-800 hover:to-teal-900 text-white border-emerald-600/30'
-                                : 'bg-stone-100 hover:bg-stone-200 text-stone-500 border-stone-300'
-                            }`}
-                            title={isExec ? '클럽 정기 월례회 및 자체 대회 개설' : '대회 개설은 총무 및 임원진 전용 권한입니다.'}
-                          >
-                            <span>{isExec ? '🏆' : '🔒'}</span>
-                            <span>{isExec ? (isJapanese ? '大会開催 (月例会)' : '대회 개최 (월례회)') : (isJapanese ? '大会開催 (役員専用)' : '대회 개최 (회장·총무 전용)')}</span>
-                          </button>
-                        );
-                      })()}
-                    </div>
-                  </div>
-
-                  {/* 트랙 ② 이미지 스코어보드 집계 (공고 없이 사진 촬영 · AI 판독 · 즉시 등수 & 연대기) */}
+                  {/* 트랙 ① 이미지 스코어보드 집계 (공고 없이 사진 촬영 · AI 판독 · 즉시 등수 & 연대기) */}
                   {(() => {
                     const isExec = isClubExecutive(c);
                     return (
@@ -10464,11 +10397,11 @@ ${shareUrl}`;
                       >
                         <div className="flex items-center justify-between gap-1.5 flex-wrap">
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-400 text-stone-950 text-[11px] font-black shadow-2xs whitespace-nowrap shrink-0">
-                            <span>②</span>
+                            <span>①</span>
                             <span>{isJapanese ? '画像スコアボード集計' : '이미지 스코어보드 집계'}</span>
                           </span>
                           <span className="text-[10.5px] font-extrabold text-emerald-200 whitespace-nowrap">
-                            {isJapanese ? '告知不要・ストローク' : '공고 불필요 · 스트로크'}
+                            {isJapanese ? '告知不要・ストローク' : '공고 불필요 · 사진 판독'}
                           </span>
                         </div>
                         <p className="text-[11px] text-emerald-100/90 leading-relaxed font-medium">
@@ -10504,6 +10437,69 @@ ${shareUrl}`;
                           </span>
                           <span className={`text-[10.5px] px-2.5 py-0.5 rounded-lg shrink-0 font-black whitespace-nowrap ${
                             isExec ? 'bg-stone-950 text-amber-300' : 'bg-white/10 text-emerald-100'
+                          }`}>
+                            {isExec ? (isJapanese ? '開始 ▶' : '시작 ▶') : (isJapanese ? '役員専用' : '회장·총무 전용')}
+                          </span>
+                        </button>
+                      </div>
+                    );
+                  })()}
+
+                  {/* 트랙 ② 실시간 집계 · 중계하기 (조별 실시간 스코어 입력 & 전광판 중계) */}
+                  {(() => {
+                    const isExec = isClubExecutive(c);
+                    return (
+                      <div
+                        data-testid="track-normal-flow"
+                        className="rounded-2xl border-2 border-indigo-300 bg-gradient-to-br from-indigo-50/90 via-white to-sky-50/70 p-3.5 space-y-2.5 shadow-2xs"
+                      >
+                        <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-700 text-white text-[11px] font-black shadow-2xs whitespace-nowrap shrink-0">
+                            <span>②</span>
+                            <span>{isJapanese ? 'リアルタイム集計・中継' : '실시간 집계 · 중계하기'}</span>
+                          </span>
+                          <span className="text-[10.5px] font-bold text-indigo-900/85 whitespace-nowrap">
+                            {isJapanese ? '組別リアルタイム入力 ➔ 電光板中継' : '실시간 게임 진행 ➔ 전광판 중계'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-stone-700 leading-relaxed font-medium">
+                          {isJapanese
+                            ? '参加受付・組編成後、各組がスマホで打数を入力すると全体の電光掲示板にリアルタイムで集計・中継されます。'
+                            : '조 편성 후 각 조가 스마트폰으로 타수를 입력하면 전체 성적 전광판에 실시간으로 집계·중계됩니다.'}
+                        </p>
+                        <button
+                          type="button"
+                          data-testid="btn-gathering-tournament"
+                          onClick={() => {
+                            if (!isExec) {
+                              showToast(isJapanese ? `🔒 リアルタイム大会開設は「${c.name}」総務および役員専用の権限です。` : `🔒 실시간 집계·중계 개설은 '${c.name}' 총무 및 임원진 전용 권한입니다.`);
+                              return;
+                            }
+                            setClubGatheringModal(null);
+                            setTournamentClubId(c.id);
+                            setTitle(isJapanese ? `[${c.name}] 第${new Date().getMonth() + 1}回 定期月例会 ⛳` : `[${c.name}] 제${new Date().getMonth() + 1}회 정기 월례회 ⛳`);
+                            setSelectedCourseId(c.homeCourseId);
+                            setHostName(c.managerName || c.presidentName || '총무');
+                            setTournamentType('CLUB_INTERNAL');
+                            setCreateModalSource('CLUB_GATHERING');
+                            setShowCreateModal(true);
+                          }}
+                          className={`w-full py-2.5 px-3 rounded-xl text-xs sm:text-sm font-black flex items-center justify-between gap-2 transition cursor-pointer active:scale-[0.98] shadow-sm border ${
+                            isExec
+                              ? 'bg-gradient-to-r from-indigo-600 to-blue-700 hover:from-indigo-700 hover:to-blue-800 text-white border-indigo-700'
+                              : 'bg-stone-100 hover:bg-stone-200 text-stone-500 border-stone-300'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-base leading-none shrink-0">{isExec ? '📡' : '🔒'}</span>
+                            <span className="truncate">
+                              {isExec
+                                ? (isJapanese ? 'リアルタイム集計・中継を開始' : '실시간 집계 · 중계하기')
+                                : (isJapanese ? 'リアルタイム集計・中継 (役員専用)' : '실시간 집계 · 중계하기 (회장·총무 전용)')}
+                            </span>
+                          </span>
+                          <span className={`text-[10.5px] px-2.5 py-0.5 rounded-lg shrink-0 font-black whitespace-nowrap ${
+                            isExec ? 'bg-white/20 text-white' : 'bg-stone-200 text-stone-600'
                           }`}>
                             {isExec ? (isJapanese ? '開始 ▶' : '시작 ▶') : (isJapanese ? '役員専用' : '회장·총무 전용')}
                           </span>
