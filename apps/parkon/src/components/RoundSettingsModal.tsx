@@ -341,61 +341,6 @@ export function RoundSettingsModal({
           </div>
         </div>
 
-        {/* 3. 홀 전환 안내 팝업 토글 (localStorage 저장) */}
-        <div className="space-y-2 pt-1 border-t border-stone-800">
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-black text-amber-300">
-              {isJapanese ? '3. ホール遷移案内ポップアップ' : isEnglish ? '3. Hole Transition Popup' : '3. 홀 전환 안내 팝업 토글'}
-            </label>
-            <div className="flex items-center gap-1 bg-stone-800 p-1 rounded-xl border border-stone-700">
-              <button
-                type="button"
-                onClick={() => handleSelectTransitionPopup('OFF')}
-                className={`px-3 py-1 rounded-lg text-xs font-black transition cursor-pointer ${
-                  holeTransitionPopup === 'OFF'
-                    ? 'bg-amber-400 text-stone-950 shadow-md font-black'
-                    : 'text-stone-400 hover:text-white'
-                }`}
-              >
-                OFF ({isJapanese ? '既定' : isEnglish ? 'Default' : '기본값'})
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectTransitionPopup('ON')}
-                className={`px-3 py-1 rounded-lg text-xs font-black transition cursor-pointer ${
-                  holeTransitionPopup === 'ON'
-                    ? 'bg-amber-400 text-stone-950 shadow-md font-black'
-                    : 'text-stone-400 hover:text-white'
-                }`}
-              >
-                ON
-              </button>
-            </div>
-          </div>
-
-          <div className="bg-stone-800/50 p-2.5 rounded-xl border border-stone-700/60 text-[11px] text-stone-300 leading-relaxed">
-            {holeTransitionPopup === 'OFF' ? (
-              <p>
-                <span className="text-yellow-300 font-bold">⚡ OFF ({isJapanese ? '超高速進行' : isEnglish ? 'Fast Track' : '초고속 진행'}):</span>{' '}
-                {isJapanese
-                  ? 'ホール切り替え時にポップアップなしで即座に次のホールスコアボードへ移動します。'
-                  : isEnglish
-                  ? 'Instantly moves to next hole without transition overlay for quickest scoring.'
-                  : '홀 전환 시 전광판 없이 즉시 다음 홀 스코어보드로 직행하여 빠르게 다음 타수를 기입합니다.'}
-              </p>
-            ) : (
-              <p>
-                <span className="text-emerald-400 font-bold">🏌️ ON ({isJapanese ? 'コース案内' : isEnglish ? 'Course Guide' : '안내 표출'}):</span>{' '}
-                {isJapanese
-                  ? '次のホール切り替え時に1.5秒間コース案内カードが表示された後、自動フェードアウトします。'
-                  : isEnglish
-                  ? 'Displays a 1.5s course info card before fading into the next hole.'
-                  : '다음 홀 전환 시 1.5초간 가벼운 코스 안내 카드가 표출된 후 자동으로 부드럽게 페이드아웃됩니다.'}
-              </p>
-            )}
-          </div>
-        </div>
-
         {/* 4. AI 플릿 데이터 익명 제공(Opt-in) & 무료 AI 스캔권 */}
         <div
           data-testid="ai-telemetry-optin-card"

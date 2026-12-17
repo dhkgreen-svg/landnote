@@ -1805,13 +1805,6 @@ export default function HomePage() {
                 ? 'Rank Tournament Scores by Photo'
                 : '이미지로 시합 성적 · 등수 정리'}
             </div>
-            <div className="text-[10px] font-bold text-indigo-200 truncate">
-              {isJapanese
-                ? '複数組のスコアカード撮影 ➔ バックカウント順位表完成'
-                : isEnglish
-                ? 'Multi-group scorecard OCR ➔ Backcount standings'
-                : '여러 조 스코어카드 촬영 ➔ 백카운트 등수표 10초 완성'}
-            </div>
           </div>
         </div>
         <span className="flex items-center gap-1 shrink-0 bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400 text-stone-950 px-3 py-1.5 rounded-xl text-[11px] font-black border border-yellow-200 shadow-md whitespace-nowrap">
