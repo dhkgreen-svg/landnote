@@ -4622,6 +4622,44 @@ ${shareUrl}`;
     return this.cancelFlashGathering(gatheringId, participantName);
   },
 
+  // 방장/임원: 번개 모임에 여러 명(클럽 회원·게스트) 일괄 직접 추가
+  addFlashParticipantsBatch(
+    gatheringId: string,
+    participants: Array<{ name: string; phone?: string }>
+  ): { success: boolean; addedCount: number; waitCount: number } {
+    let addedCount = 0;
+    let waitCount = 0;
+    for (const p of participants) {
+      const cleanName = (p.name || '').trim();
+      if (!cleanName) continue;
+      const list = this.getAllFlashGatherings();
+      const item = list.find((g) => g.id === gatheringId);
+      if (!item) break;
+      const already = item.currentParticipants.some(
+        (cur) => cur.name.replace(/\(개설자\)|\(본인\)/g, '').trim() === cleanName
+      );
+      if (already) continue;
+      const res = this.joinFlashGathering(gatheringId, cleanName, p.phone);
+      if (res.success) {
+        if (res.isWaitlist) waitCount += 1;
+        else addedCount += 1;
+      }
+    }
+    return { success: addedCount + waitCount > 0, addedCount, waitCount };
+  },
+
+  // 방장/임원: 번개 모임 삭제(취소)
+  deleteFlashGathering(gatheringId: string): boolean {
+    if (typeof window === 'undefined') return false;
+    try {
+      const list = this.getAllFlashGatherings().filter((g) => g.id !== gatheringId);
+      localStorage.setItem(STORAGE_KEYS.FLASH_GATHERINGS, JSON.stringify(list));
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
   // 카카오톡 / LINE 번개 모집 초대장 문구 생성
   generateFlashKakaoShareText(flash: FlashGathering, isJapanese?: boolean): string {
     const shareUrl =

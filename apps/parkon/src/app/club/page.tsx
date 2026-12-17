@@ -187,6 +187,14 @@ export default function ClubGatheringHomePage() {
   const [clubSettingModal, setClubSettingModal] = useState<ParkGolfClub | null>(null);
   const [confirmPublicRecruitClub, setConfirmPublicRecruitClub] = useState<ParkGolfClub | null>(null);
   useBackHandler(Boolean(confirmPublicRecruitClub), () => setConfirmPublicRecruitClub(null));
+  // [NEW] 클럽원 전용 번개 방장 직접 인원 추가/제외/삭제 관리 모달 (LIFO 뒤로가기 연동)
+  const [flashManageModal, setFlashManageModal] = useState<FlashGathering | null>(null);
+  const [flashAddGuestName, setFlashAddGuestName] = useState('');
+  const [flashSelectedClubMemberNames, setFlashSelectedClubMemberNames] = useState<string[]>([]);
+  const [flashMemberSearch, setFlashMemberSearch] = useState('');
+  useBackHandler(Boolean(flashManageModal), () => setFlashManageModal(null));
+  const [confirmDeleteFlash, setConfirmDeleteFlash] = useState<FlashGathering | null>(null);
+  useBackHandler(Boolean(confirmDeleteFlash), () => setConfirmDeleteFlash(null));
   const [isEditingClubInfo, setIsEditingClubInfo] = useState<boolean>(false);
   const [editClubName, setEditClubName] = useState<string>('');
   const [editClubRegion, setEditClubRegion] = useState<string>('');
@@ -4058,6 +4066,7 @@ ${shareUrl}`;
                     const selfName = ParkOnStorage.getUserDisplayName(selectedFlashClubId);
                     const isParticipant = flash.currentParticipants.some((p) => p.name.includes(selfName));
                     const isHost = flash.hostName.includes(selfName) || flash.currentParticipants[0]?.name.includes(selfName);
+                    const isFlashManager = isHost || isClubExecutive(selClub);
                     const isMultiOpen = flash.lightningScope === 'MULTI_OPEN' || flash.targetCount >= 999;
                     const isFull = !isMultiOpen && flash.currentParticipants.length >= 4;
 
@@ -4111,14 +4120,27 @@ ${shareUrl}`;
                             </h3>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() => handleShareClubFlashKakao(flash)}
-                            className="p-2 text-stone-600 hover:text-amber-700 hover:bg-amber-50 rounded-xl transition cursor-pointer shrink-0"
-                            title={isJapanese ? 'クラブLINEグループに共有' : '클럽 단톡방 공유'}
-                          >
-                            <Share2 className="w-4 h-4" />
-                          </button>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleShareClubFlashKakao(flash)}
+                              className="p-2 text-stone-600 hover:text-amber-700 hover:bg-amber-50 rounded-xl transition cursor-pointer shrink-0"
+                              title={isJapanese ? 'クラブLINEグループに共有' : '클럽 단톡방 공유'}
+                            >
+                              <Share2 className="w-4 h-4" />
+                            </button>
+                            {isFlashManager && !isPast && (
+                              <button
+                                type="button"
+                                data-testid={`btn-delete-flash-${flash.id}`}
+                                onClick={() => setConfirmDeleteFlash(flash)}
+                                className="p-2 text-stone-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer shrink-0"
+                                title={isJapanese ? '招集ラウンド削除' : '번개 모임 취소/삭제'}
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
                         </div>
 
                         <div className="bg-stone-50 p-2.5 rounded-xl border border-stone-200/80 text-xs space-y-1">
@@ -4140,6 +4162,20 @@ ${shareUrl}`;
                               <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                               <span>{p.name}</span>
                               {idx === 0 && <span className="text-[9px] text-amber-700 font-bold">({isJapanese ? 'リーダー' : '방장'})</span>}
+                              {isFlashManager && !isPast && idx > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    ClubStorage.cancelFlashGathering(flash.id, p.name);
+                                    refreshAllData();
+                                    showToast(`'${p.name}'님을 번개 명단에서 제외했습니다.`);
+                                  }}
+                                  className="ml-0.5 text-rose-500 hover:text-rose-700 font-black cursor-pointer"
+                                  title="참가자 제외"
+                                >
+                                  ✕
+                                </button>
+                              )}
                             </span>
                           ))}
                           {!isPast && !isMultiOpen && !isFull && (
@@ -4155,9 +4191,23 @@ ${shareUrl}`;
                             <div className="w-full py-2 bg-stone-100 border border-stone-200 rounded-xl text-center text-xs text-stone-500 font-bold">
                               {isJapanese ? `🏁 競技完了した過去のマッチです (${flash.currentParticipants.length}名参加)` : `🏁 경기 완료된 과거 번개입니다 (${flash.currentParticipants.length}명 참가)`}
                             </div>
-                          ) : isHost ? (
-                            flash.currentParticipants.length >= 2 ? (
-                              <div className="space-y-1.5">
+                          ) : isFlashManager ? (
+                            <div className="space-y-2">
+                              <button
+                                type="button"
+                                data-testid={`btn-flash-direct-add-${flash.id}`}
+                                onClick={() => {
+                                  setFlashSelectedClubMemberNames([]);
+                                  setFlashAddGuestName('');
+                                  setFlashMemberSearch('');
+                                  setFlashManageModal(flash);
+                                }}
+                                className="w-full py-2.5 px-3 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border-2 border-indigo-300 font-black text-xs rounded-xl cursor-pointer transition flex items-center justify-center gap-1.5"
+                              >
+                                <UserPlus className="w-4 h-4 text-indigo-700 shrink-0" />
+                                <span>{isJapanese ? '👥 メンバー直接追加・管理（対面/現地合流）' : '👥 인원 직접 추가 · 관리 (현장/대면 합류)'}</span>
+                              </button>
+                              {flash.currentParticipants.length >= 2 ? (
                                 <button
                                   type="button"
                                   onClick={() => handleStartClubFlashRound(flash)}
@@ -4168,12 +4218,12 @@ ${shareUrl}`;
                                     {isJapanese ? `⛳ 現在${flash.currentParticipants.length}名ですぐスタート (${flash.currentParticipants.length > 4 ? 'リアルタイム組別電光板' : 'スコアカード'} ▶)` : `⛳ 현재 ${flash.currentParticipants.length}명으로 지금 바로 출발 (${flash.currentParticipants.length > 4 ? '실시간 조별 전광판' : '스코어카드'} ▶)`}
                                   </span>
                                 </button>
-                              </div>
-                            ) : (
-                              <div className="w-full py-2.5 bg-stone-100 border border-dashed border-stone-300 rounded-xl text-center text-xs text-stone-500 font-bold">
-                                {isJapanese ? '⏳ クラブ員の参加待ち (最低2名集まればリーダーがすぐスタートできます)' : '⏳ 클럽원 참가 대기 중 (최소 2인 모이면 방장이 바로 출발할 수 있습니다)'}
-                              </div>
-                            )
+                              ) : (
+                                <div className="w-full py-2.5 bg-stone-100 border border-dashed border-stone-300 rounded-xl text-center text-xs text-stone-500 font-bold">
+                                  {isJapanese ? '⏳ オンライン参加または上の[直接追加]で2名以上揃うとすぐスタートできます' : '⏳ 온라인 참여 또는 위 [인원 직접 추가]로 2인 이상 모이면 바로 출발할 수 있습니다'}
+                                </div>
+                              )}
+                            </div>
                           ) : (
                             // 클럽원 입장
                             isParticipant ? (
@@ -10177,6 +10227,224 @@ ${shareUrl}`;
       )}
 
       {/* ========================================================================= */}
+      {/* MODAL: 👥 클럽원 전용 번개 방장 인원 직접 추가 · 관리 팝업 (LIFO 뒤로가기 연동) */}
+      {flashManageModal && (() => {
+        const targetClub = clubs.find((c) => c.id === flashManageModal.clubId) || myClubs[0];
+        const liveFlash = flashGatherings.find((f) => f.id === flashManageModal.id) || flashManageModal;
+        const alreadyNames = new Set(
+          liveFlash.currentParticipants.map((p) => p.name.replace(/\(개설자\)|\(본인\)/g, '').trim())
+        );
+        const clubMembers = (targetClub?.members || []).filter((m) => {
+          const cleanM = m.name.replace(/\(본인\)/g, '').trim();
+          if (!flashMemberSearch.trim()) return true;
+          return cleanM.toLowerCase().includes(flashMemberSearch.trim().toLowerCase());
+        });
+
+        return (
+          <div
+            data-testid="modal-flash-direct-manage"
+            onClick={() => setFlashManageModal(null)}
+            className="fixed inset-0 z-[115] bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-3xl w-full max-w-md shadow-2xl border-2 border-indigo-500 overflow-hidden flex flex-col max-h-[86vh]"
+            >
+              <div className="px-4 py-3 bg-indigo-900 text-white flex items-center justify-between shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setFlashManageModal(null)}
+                  className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-black cursor-pointer"
+                >
+                  ← 이전
+                </button>
+                <span className="font-black text-sm">👥 번개 인원 직접 추가 · 관리</span>
+                <button
+                  type="button"
+                  onClick={() => setFlashManageModal(null)}
+                  className="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-xs cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="p-4 space-y-3 overflow-y-auto text-xs">
+                {/* 1. 게스트/직접 이름 입력 추가 */}
+                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 space-y-2">
+                  <div className="font-black text-amber-950">✏️ 이름 직접 입력해서 바로 추가</div>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      data-testid="input-flash-direct-guest-name"
+                      value={flashAddGuestName}
+                      onChange={(e) => setFlashAddGuestName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && flashAddGuestName.trim()) {
+                          e.preventDefault();
+                          const clean = flashAddGuestName.trim();
+                          const res = ClubStorage.addFlashParticipantsBatch(liveFlash.id, [{ name: clean }]);
+                          if (res.addedCount + res.waitCount > 0) {
+                            refreshAllData();
+                            setFlashAddGuestName('');
+                            showToast(`✅ '${clean}'님을 번개 명단에 추가했습니다.`);
+                          } else {
+                            showToast('이미 참가 중이거나 추가할 수 없습니다.');
+                          }
+                        }
+                      }}
+                      placeholder="동반자 이름 입력 (예: 홍길동)"
+                      className="flex-1 px-3 py-2 bg-white border border-amber-300 rounded-xl font-black text-stone-900"
+                    />
+                    <button
+                      type="button"
+                      data-testid="btn-flash-direct-guest-add"
+                      onClick={() => {
+                        const clean = flashAddGuestName.trim();
+                        if (!clean) {
+                          showToast('추가할 이름을 입력해 주세요.');
+                          return;
+                        }
+                        const res = ClubStorage.addFlashParticipantsBatch(liveFlash.id, [{ name: clean }]);
+                        if (res.addedCount + res.waitCount > 0) {
+                          refreshAllData();
+                          setFlashAddGuestName('');
+                          showToast(`✅ '${clean}'님을 번개 명단에 추가했습니다.`);
+                        } else {
+                          showToast('이미 참가 중이거나 추가할 수 없습니다.');
+                        }
+                      }}
+                      className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-stone-950 font-black rounded-xl cursor-pointer shrink-0"
+                    >
+                      + 추가
+                    </button>
+                  </div>
+                </div>
+
+                {/* 2. 클럽 회원 명부에서 터치 선택 */}
+                {targetClub && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-black text-stone-900">
+                        🏛️ {targetClub.name} 회원 명부에서 선택 ({flashSelectedClubMemberNames.length}명 선택)
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      value={flashMemberSearch}
+                      onChange={(e) => setFlashMemberSearch(e.target.value)}
+                      placeholder="회원 이름 검색..."
+                      className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-xl text-xs font-bold"
+                    />
+                    <div className="grid grid-cols-2 gap-1.5 max-h-52 overflow-y-auto pr-0.5">
+                      {clubMembers.map((m, idx) => {
+                        const cleanM = m.name.replace(/\(본인\)/g, '').trim();
+                        const isAlready = alreadyNames.has(cleanM);
+                        const isSel = flashSelectedClubMemberNames.includes(cleanM);
+                        return (
+                          <button
+                            key={m.id || idx}
+                            type="button"
+                            disabled={isAlready}
+                            onClick={() => {
+                              setFlashSelectedClubMemberNames((prev) =>
+                                prev.includes(cleanM) ? prev.filter((x) => x !== cleanM) : [...prev, cleanM]
+                              );
+                            }}
+                            className={`px-2.5 py-2 rounded-xl border text-left font-black flex items-center justify-between gap-1 transition ${
+                              isAlready
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700 opacity-75 cursor-not-allowed'
+                                : isSel
+                                ? 'bg-indigo-600 border-indigo-700 text-white cursor-pointer shadow-2xs'
+                                : 'bg-white hover:bg-stone-50 border-stone-200 text-stone-800 cursor-pointer'
+                            }`}
+                          >
+                            <span className="truncate">{cleanM}</span>
+                            <span className="text-[10px] shrink-0">
+                              {isAlready ? '참가중' : isSel ? '✓' : '+'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="p-3 bg-stone-50 border-t border-stone-200 flex gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setFlashManageModal(null)}
+                  className="px-4 py-3 bg-stone-200 hover:bg-stone-300 text-stone-800 font-black text-xs rounded-2xl cursor-pointer"
+                >
+                  닫기
+                </button>
+                <button
+                  type="button"
+                  data-testid="btn-confirm-flash-direct-members"
+                  onClick={() => {
+                    if (flashSelectedClubMemberNames.length === 0) {
+                      setFlashManageModal(null);
+                      return;
+                    }
+                    const res = ClubStorage.addFlashParticipantsBatch(
+                      liveFlash.id,
+                      flashSelectedClubMemberNames.map((n) => ({ name: n }))
+                    );
+                    refreshAllData();
+                    setFlashSelectedClubMemberNames([]);
+                    setFlashManageModal(null);
+                    showToast(`✅ ${res.addedCount}명이 번개 모임에 추가되었습니다.`);
+                  }}
+                  className="flex-1 py-3 bg-indigo-700 hover:bg-indigo-800 text-white font-black text-xs rounded-2xl shadow-md cursor-pointer"
+                >
+                  ✅ 선택한 {flashSelectedClubMemberNames.length}명 번개에 추가하기
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* MODAL: 🗑️ 번개 모임 취소/삭제 확인 팝업 */}
+      {confirmDeleteFlash && (
+        <div
+          onClick={() => setConfirmDeleteFlash(null)}
+          className="fixed inset-0 z-[125] bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl w-full max-w-xs shadow-2xl border-2 border-rose-500 p-5 text-center space-y-4"
+          >
+            <div className="text-3xl">🗑️</div>
+            <div className="space-y-1">
+              <h3 className="font-black text-base text-stone-900">번개 모임을 취소(삭제)할까요?</h3>
+              <p className="text-xs text-stone-500 font-bold">{confirmDeleteFlash.title}</p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteFlash(null)}
+                className="py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-black text-xs rounded-xl cursor-pointer"
+              >
+                아니오
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  ClubStorage.deleteFlashGathering(confirmDeleteFlash.id);
+                  setConfirmDeleteFlash(null);
+                  refreshAllData();
+                  showToast('🗑️ 번개 모임이 삭제되었습니다.');
+                }}
+                className="py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-black text-xs rounded-xl cursor-pointer"
+              >
+                네, 삭제합니다
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* MODAL: 📢 클럽 외부 공개(노출) 2중 확인 팝업 */}
       {confirmPublicRecruitClub && (
         <div
