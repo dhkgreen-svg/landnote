@@ -349,12 +349,26 @@ export const CompanionStorage = {
     targetPlayersCount?: number;
     lightningScope?: 'FOUR_PLAYERS' | 'MULTI_OPEN';
     invited1ChonNames?: string[];
+    initialConfirmedPlayers?: string[];
     notes?: string;
     tags?: string[];
   }): CompanionLightningRound {
     const selfName = ParkOnStorage.getUserDisplayName();
     const scope = params.lightningScope || (params.targetPlayersCount && params.targetPlayersCount > 4 ? 'MULTI_OPEN' : 'FOUR_PLAYERS');
     const targetCount = scope === 'MULTI_OPEN' ? 999 : (params.targetPlayersCount || 4);
+    const nowIso = new Date().toISOString();
+    const initialAccepted = [
+      { id: 'self', name: selfName, isHost: true, acceptedAt: nowIso },
+      ...(params.initialConfirmedPlayers || [])
+        .map((n) => n.trim())
+        .filter((n) => n && n !== selfName)
+        .map((n, idx) => ({
+          id: `offline_${Date.now()}_${idx}`,
+          name: n,
+          isHost: false,
+          acceptedAt: nowIso,
+        })),
+    ];
 
     const newLtn: CompanionLightningRound = {
       id: `ltn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -367,10 +381,8 @@ export const CompanionStorage = {
       targetPlayersCount: targetCount,
       lightningScope: scope,
       invited1ChonNames: params.invited1ChonNames,
-      acceptedPlayers: [
-        { id: 'self', name: selfName, isHost: true, acceptedAt: new Date().toISOString() },
-      ],
-      currentPlayers: [{ id: 'self', name: selfName, isHost: true }],
+      acceptedPlayers: initialAccepted,
+      currentPlayers: initialAccepted.map((p) => ({ id: p.id, name: p.name, isHost: p.isHost })),
       notes: params.notes || (scope === 'MULTI_OPEN' ? '4인 이상 인원 무제한 번개 라운드!' : '4인 안심 번개 라운드 (2인 이상 출발)!'),
       tags: params.tags && params.tags.length > 0 ? params.tags : [scope === 'MULTI_OPEN' ? '4인 이상 번개' : '4인 번개', '명랑 라운드'],
       status: 'RECRUITING',
@@ -482,5 +494,11 @@ export const CompanionStorage = {
 
   leaveLightningRound(lightningId: string, playerName?: string): boolean {
     return this.cancelAcceptLightningRound(lightningId, playerName);
+  },
+
+  deleteLightningRound(lightningId: string): boolean {
+    const list = this.getLightningRounds().filter((l) => l.id !== lightningId);
+    this.saveLightningRounds(list);
+    return true;
   },
 };

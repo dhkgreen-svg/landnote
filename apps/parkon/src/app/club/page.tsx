@@ -599,6 +599,11 @@ export default function ClubGatheringHomePage() {
 
   // 1촌 번개 개설 모달 상태 (무제한 인원수 제한 없음 기본 추천)
   const [showCreate1ChonModal, setShowCreate1ChonModal] = useState(false);
+  const [ltnOfflineGuests, setLtnOfflineGuests] = useState<string[]>([]);
+  const [ltnOfflineGuestInput, setLtnOfflineGuestInput] = useState('');
+  const [ltnManageModal, setLtnManageModal] = useState<CompanionLightningRound | null>(null);
+  const [ltnManageOfflineInput, setLtnManageOfflineInput] = useState('');
+  useBackHandler(Boolean(ltnManageModal), () => setLtnManageModal(null));
   const [ltnLightningScope, setLtnLightningScope] = useState<'FOUR_PLAYERS' | 'MULTI_OPEN'>('MULTI_OPEN');
   const [ltnCourseId, setLtnCourseId] = useState('course-gumi-dongrak');
   const [ltnDateStr, setLtnDateStr] = useState('오늘');
@@ -1163,8 +1168,11 @@ export default function ClubGatheringHomePage() {
       targetPlayersCount: ltnLightningScope === 'MULTI_OPEN' ? 999 : 4,
       notes: ltnNotes.trim(),
       invited1ChonNames: ltnInvited1Chons.length > 0 ? ltnInvited1Chons : undefined,
+      initialConfirmedPlayers: ltnOfflineGuests.length > 0 ? ltnOfflineGuests : undefined,
     });
     setLightningRounds(CompanionStorage.getLightningRounds());
+    setLtnOfflineGuests([]);
+    setLtnOfflineGuestInput('');
     setShowCreate1ChonModal(false);
     const modeName = ltnLightningScope === 'MULTI_OPEN' ? '4인 이상 무제한 번개' : '4인 번개 (2인 이상 출발)';
     showToast(`⚡ '${course.name}' 1촌 ${modeName}방이 개설되었습니다! 2인 이상 모이면 즉시 출발할 수 있습니다.`);
@@ -3789,59 +3797,21 @@ ${shareUrl}`;
           {/* 서브 탭 1: [내 1촌 전용 번개] */}
           {flashSubTab === '1CHON' && (
             <div className="space-y-3 animate-fadeIn">
-              {/* 대표님 요청: 내 1촌 리스트 먼저 노출 & 번개 띄우기 */}
-              <div className="bg-white rounded-3xl p-4 border border-stone-200 shadow-sm space-y-3">
-                <div className="flex items-center justify-between border-b border-stone-100 pb-2">
-                  <div className="flex items-center gap-1.5">
-                    <Heart className="w-4 h-4 text-emerald-600 fill-emerald-600" />
-                    <h3 className="text-xs font-black text-stone-900">
-                      {isJapanese ? `ゴルフ仲間ネットワーク (${companions.length}名)` : `내 1촌 동반자 네트워크 (${companions.length}명)`}
-                    </h3>
-                  </div>
-                  <span className="text-[10px] text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded-full">
-                    {isJapanese ? '検証済みの仲間' : '서로 검증된 인연'}
-                  </span>
-                </div>
-                <p className="text-[11px] text-stone-500 font-medium">
-                  {isJapanese ? 'ラウンドを共に完走して検証されたゴルフ仲間のリストです。マッチ開設時、下記の仲間に招待が送信されます。' : '나와 라운드를 함께 완주하여 검증된 1촌 목록입니다. 번개 개설 시 아래 1촌들에게 번개가 발송됩니다.'}
-                </p>
-
-                {/* 1촌 동반자 가로 스크롤 카드 */}
-                <div className="flex gap-2 overflow-x-auto pb-1 pt-1 no-scrollbar">
-                  {companions.map((comp) => (
-                    <div
-                      key={comp.id}
-                      className="shrink-0 w-36 p-2.5 bg-stone-50 hover:bg-emerald-50/60 border border-stone-200 rounded-2xl space-y-1.5 transition text-center"
-                    >
-                      <div className="w-10 h-10 rounded-full bg-emerald-600 text-white font-black text-xs flex items-center justify-center mx-auto shadow-xs">
-                        {comp.companionName.slice(0, 2)}
-                      </div>
-                      <div>
-                        <div className="font-black text-xs text-stone-900">{comp.companionName}</div>
-                        <div className="text-[10px] text-emerald-700 font-bold">
-                          {isJapanese ? `通算${comp.roundCount}回同伴` : `통산 ${comp.roundCount}회 동반`}
-                        </div>
-                      </div>
-                      <div className="text-[9px] text-stone-500 truncate" title={comp.lastCourseName}>
-                        {comp.lastCourseName || (isJapanese ? '全国パークゴルフ場' : '전국 구장')}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* 1촌 번개방 개설 버튼 (Senior Touch 52px Target) */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLtnLightningScope('MULTI_OPEN');
-                    setShowCreate1ChonModal(true);
-                  }}
-                  className="w-full min-h-[52px] bg-gradient-to-r from-emerald-700 via-emerald-800 to-emerald-900 hover:from-emerald-600 hover:to-emerald-800 text-white font-black text-sm rounded-2xl shadow-md transition active:scale-98 flex items-center justify-center gap-2 cursor-pointer border border-emerald-600"
-                >
-                  <Zap className="w-5 h-5 text-amber-300 fill-amber-300" />
-                  <span>{isJapanese ? '⚡ 仲間に招集マッチを開設する' : '⚡ 내 1촌에게 번개방 개설하기'}</span>
-                </button>
-              </div>
+              {/* 대표님 요청: '내 1촌에게 번개방 개설하기' 버튼을 최상단에 배치, 클릭 시 1촌 명단 팝업 */}
+              <button
+                type="button"
+                data-testid="btn-open-create-1chon-flash"
+                onClick={() => {
+                  setLtnLightningScope('MULTI_OPEN');
+                  setLtnOfflineGuests([]);
+                  setLtnOfflineGuestInput('');
+                  setShowCreate1ChonModal(true);
+                }}
+                className="w-full min-h-[54px] bg-gradient-to-r from-emerald-700 via-emerald-800 to-emerald-900 hover:from-emerald-600 hover:to-emerald-800 text-white font-black text-sm rounded-2xl shadow-md transition active:scale-98 flex items-center justify-center gap-2 cursor-pointer border border-emerald-600"
+              >
+                <Zap className="w-5 h-5 text-amber-300 fill-amber-300" />
+                <span>{isJapanese ? `⚡ 仲間に招集マッチを開設する (${companions.length}名)` : `⚡ 내 1촌에게 번개방 개설하기 (${companions.length}명)`}</span>
+              </button>
 
               {/* 진행 중인 1촌 번개 목록 */}
               <div className="space-y-2.5">
@@ -3912,14 +3882,30 @@ ${shareUrl}`;
                           </h3>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => handleShare1ChonLightningKakao(round)}
-                          className="p-2 text-stone-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-xl transition cursor-pointer shrink-0"
-                          title={isJapanese ? 'LINEグループに共有' : '1촌 단톡방 공유'}
-                        >
-                          <Share2 className="w-4 h-4" />
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleShare1ChonLightningKakao(round)}
+                            className="p-2 text-stone-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-xl transition cursor-pointer shrink-0"
+                            title={isJapanese ? 'LINEグループに共有' : '1촌 단톡방 공유'}
+                          >
+                            <Share2 className="w-4 h-4" />
+                          </button>
+                          {isHost && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                CompanionStorage.deleteLightningRound(round.id);
+                                setLightningRounds(CompanionStorage.getLightningRounds());
+                                showToast('🗑️ 1촌 번개방이 삭제되었습니다.');
+                              }}
+                              className="p-2 text-stone-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer shrink-0"
+                              title="번개방 삭제"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       {/* 메시지 & 초대 대상 */}
@@ -3967,6 +3953,20 @@ ${shareUrl}`;
                               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                               <span>{p.name}</span>
                               {p.isHost && <span className="text-[9px] text-emerald-600 font-bold">({isJapanese ? 'リーダー' : '방장'})</span>}
+                              {isHost && !p.isHost && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    CompanionStorage.cancelAcceptLightningRound(round.id, p.name);
+                                    setLightningRounds(CompanionStorage.getLightningRounds());
+                                    showToast(`'${p.name}'님을 번개 명단에서 제외했습니다.`);
+                                  }}
+                                  className="ml-0.5 text-rose-500 hover:text-rose-700 font-black cursor-pointer"
+                                  title="참가자 제외"
+                                >
+                                  ✕
+                                </button>
+                              )}
                             </span>
                           ))}
                           {!isMultiOpen && !isFull && (
@@ -3980,8 +3980,20 @@ ${shareUrl}`;
                       {/* 대표님 요청 핵심: 4인이 안 되어도 번개 친 사람(방장)은 2명이라도 언제든 바로 진행! */}
                       <div className="pt-1 space-y-2">
                         {isHost ? (
-                          acceptedCount >= 2 ? (
-                            <div className="space-y-1.5">
+                          <div className="space-y-2">
+                            <button
+                              type="button"
+                              data-testid={`btn-1chon-direct-add-${round.id}`}
+                              onClick={() => {
+                                setLtnManageOfflineInput('');
+                                setLtnManageModal(round);
+                              }}
+                              className="w-full py-2.5 px-3 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border-2 border-indigo-300 font-black text-xs rounded-xl cursor-pointer transition flex items-center justify-center gap-1.5"
+                            >
+                              <UserPlus className="w-4 h-4 text-indigo-700 shrink-0" />
+                              <span>👥 1촌 · 오프라인 인원 직접 추가</span>
+                            </button>
+                            {acceptedCount >= 2 ? (
                               <button
                                 type="button"
                                 onClick={() => handleStart1ChonRound(round)}
@@ -3992,12 +4004,12 @@ ${shareUrl}`;
                                   {isJapanese ? `⛳ 現在${acceptedCount}名ですぐスタート (${acceptedCount > 4 ? 'リアルタイム組別電光板' : 'スコアカード'} ▶)` : `⛳ 현재 ${acceptedCount}명으로 지금 바로 출발 (${acceptedCount > 4 ? '실시간 조별 전광판' : '스코어카드'} ▶)`}
                                 </span>
                               </button>
-                            </div>
-                          ) : (
-                            <div className="w-full py-3 bg-stone-100 border border-dashed border-stone-300 rounded-xl text-center text-xs text-stone-500 font-bold">
-                              {isJapanese ? '⏳ 仲間の承諾待ち (最低2名承諾でリーダーがすぐスタートできます)' : '⏳ 1촌 수락 대기 중 (최소 2인 수락 시 방장이 바로 출발할 수 있습니다)'}
-                            </div>
-                          )
+                            ) : (
+                              <div className="w-full py-3 bg-stone-100 border border-dashed border-stone-300 rounded-xl text-center text-xs text-stone-500 font-bold">
+                                {isJapanese ? '⏳ 仲間の承諾待ち (最低2名承諾でリーダーがすぐスタートできます)' : '⏳ 온라인 수락 또는 위 [직접 추가]로 2인 이상 모이면 바로 출발할 수 있습니다'}
+                              </div>
+                            )}
+                          </div>
                         ) : (
                           // 초대받은 1촌 입장
                           hasAccepted ? (
@@ -10271,6 +10283,128 @@ ${shareUrl}`;
       )}
 
       {/* ========================================================================= */}
+      {/* MODAL: 👥 1촌 번개 인원 직접 추가 팝업 (1촌 명단 + 오프라인 이름 입력, LIFO 뒤로가기 연동) */}
+      {ltnManageModal && (() => {
+        const liveRound = lightningRounds.find((r) => r.id === ltnManageModal.id) || ltnManageModal;
+        const acceptedNames = new Set(
+          (liveRound.acceptedPlayers || liveRound.currentPlayers || []).map((p) => p.name.trim())
+        );
+
+        return (
+          <div
+            data-testid="modal-1chon-direct-manage"
+            onClick={() => setLtnManageModal(null)}
+            className="fixed inset-0 z-[115] bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-3xl w-full max-w-md shadow-2xl border-2 border-emerald-600 overflow-hidden flex flex-col max-h-[85vh]"
+            >
+              <div className="px-4 py-3 bg-emerald-800 text-white flex items-center justify-between shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setLtnManageModal(null)}
+                  className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-black cursor-pointer"
+                >
+                  ← 이전
+                </button>
+                <span className="font-black text-sm">👥 1촌 · 오프라인 인원 추가</span>
+                <button
+                  type="button"
+                  onClick={() => setLtnManageModal(null)}
+                  className="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-xs cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="p-4 space-y-3 overflow-y-auto text-xs">
+                <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-3 space-y-2">
+                  <div className="font-black text-indigo-950">✏️ 오프라인 인원 직접 입력 추가</div>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={ltnManageOfflineInput}
+                      onChange={(e) => setLtnManageOfflineInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && ltnManageOfflineInput.trim()) {
+                          e.preventDefault();
+                          const nm = ltnManageOfflineInput.trim();
+                          if (CompanionStorage.acceptLightningRound(liveRound.id, nm)) {
+                            setLightningRounds(CompanionStorage.getLightningRounds());
+                            setLtnManageOfflineInput('');
+                            showToast(`✅ '${nm}'님을 번개 명단에 추가했습니다.`);
+                          }
+                        }
+                      }}
+                      placeholder="이름 입력 (예: 홍길동)"
+                      className="flex-1 px-3 py-2 bg-white border border-indigo-300 rounded-xl font-black text-stone-900"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nm = ltnManageOfflineInput.trim();
+                        if (!nm) return;
+                        if (CompanionStorage.acceptLightningRound(liveRound.id, nm)) {
+                          setLightningRounds(CompanionStorage.getLightningRounds());
+                          setLtnManageOfflineInput('');
+                          showToast(`✅ '${nm}'님을 번개 명단에 추가했습니다.`);
+                        } else {
+                          showToast('이미 참가 중이거나 정원이 마감되었습니다.');
+                        }
+                      }}
+                      className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-xl cursor-pointer shrink-0"
+                    >
+                      + 추가
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="font-black text-stone-900">💚 내 1촌 명단에서 터치로 추가 ({companions.length}명)</div>
+                  <div className="grid grid-cols-2 gap-1.5 max-h-52 overflow-y-auto">
+                    {companions.map((c) => {
+                      const isAdded = acceptedNames.has(c.companionName.trim());
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          disabled={isAdded}
+                          onClick={() => {
+                            if (CompanionStorage.acceptLightningRound(liveRound.id, c.companionName)) {
+                              setLightningRounds(CompanionStorage.getLightningRounds());
+                              showToast(`✅ 1촌 '${c.companionName}'님을 추가했습니다.`);
+                            }
+                          }}
+                          className={`px-2.5 py-2 rounded-xl border text-left font-black flex items-center justify-between ${
+                            isAdded
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-700 opacity-75 cursor-not-allowed'
+                              : 'bg-white hover:bg-emerald-50 border-stone-200 text-stone-800 cursor-pointer'
+                          }`}
+                        >
+                          <span className="truncate">{c.companionName}</span>
+                          <span className="text-[10px] shrink-0">{isAdded ? '참가중' : '+ 추가'}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3 bg-stone-50 border-t border-stone-200 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setLtnManageModal(null)}
+                  className="w-full py-3 bg-emerald-700 hover:bg-emerald-800 text-white font-black text-xs rounded-2xl cursor-pointer"
+                >
+                  ✓ 완료
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* MODAL: 👥 클럽원 전용 번개 방장 인원 직접 추가 · 관리 팝업 (LIFO 뒤로가기 연동) */}
       {flashManageModal && (() => {
         const targetClub = clubs.find((c) => c.id === flashManageModal.clubId) || myClubs[0];
@@ -13642,36 +13776,98 @@ ${shareUrl}`;
                 </div>
               </div>
 
-              {/* 특정 1촌 지정 선택 (선택 사항) */}
-              <div className="space-y-1">
+              {/* 내 1촌 명단 선택 (온라인 초대) + 오프라인 동반자 직접 추가 */}
+              <div className="space-y-2 bg-stone-50 p-3 rounded-2xl border border-stone-200">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-extrabold text-stone-800">{isJapanese ? '招待する仲間を指定 (任意)' : '초대할 1촌 지정 (선택)'}</label>
-                  <span className="text-[10px] text-stone-500">{isJapanese ? '未選択時は全登録仲間に送信' : '미선택 시 전체 1촌에게 발송'}</span>
+                  <label className="text-xs font-black text-stone-900">
+                    {isJapanese ? `💚 マイ仲間リスト (${companions.length}名)` : `💚 내 1촌 명단 (${companions.length}명) — 온라인 초대`}
+                  </label>
+                  <span className="text-[10px] text-stone-500">{isJapanese ? '未選択時は全員に送信' : '미선택 시 전체 1촌 발송'}</span>
                 </div>
-                <div className="flex flex-wrap gap-1.5 pt-0.5">
-                  {companions.map((c) => {
-                    const isSelected = ltnInvited1Chons.includes(c.companionName);
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => {
-                          if (isSelected) {
-                            setLtnInvited1Chons(ltnInvited1Chons.filter((n) => n !== c.companionName));
-                          } else {
-                            setLtnInvited1Chons([...ltnInvited1Chons, c.companionName]);
-                          }
-                        }}
-                        className={`py-1.5 px-2.5 rounded-lg text-xs font-bold border transition cursor-pointer flex items-center gap-1 ${
-                          isSelected
-                            ? 'bg-emerald-700 text-white border-emerald-800'
-                            : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
-                        }`}
-                      >
-                        {isSelected ? '✓' : '+'} {c.companionName}
-                      </button>
-                    );
-                  })}
+                {companions.length === 0 ? (
+                  <p className="text-[11px] text-stone-500 font-medium">아직 등록된 1촌이 없습니다. 아래 오프라인 동반자를 직접 추가해 보세요.</p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto">
+                    {companions.map((c) => {
+                      const isSelected = ltnInvited1Chons.includes(c.companionName);
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            if (isSelected) {
+                              setLtnInvited1Chons(ltnInvited1Chons.filter((n) => n !== c.companionName));
+                            } else {
+                              setLtnInvited1Chons([...ltnInvited1Chons, c.companionName]);
+                            }
+                          }}
+                          className={`px-2.5 py-2 rounded-xl text-xs font-black border text-left transition cursor-pointer flex items-center justify-between ${
+                            isSelected
+                              ? 'bg-emerald-700 text-white border-emerald-800 shadow-2xs'
+                              : 'bg-white text-stone-800 border-stone-200 hover:border-emerald-400'
+                          }`}
+                        >
+                          <span className="truncate">{c.companionName}</span>
+                          <span className="text-[10px] shrink-0">{isSelected ? '✓' : '+'}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* 오프라인 동반자 바로 추가 */}
+                <div className="pt-2 border-t border-stone-200 space-y-1.5">
+                  <label className="text-[11px] font-black text-indigo-900 block">
+                    ✏️ 오프라인 동반자 바로 합류 (선택)
+                  </label>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={ltnOfflineGuestInput}
+                      onChange={(e) => setLtnOfflineGuestInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && ltnOfflineGuestInput.trim()) {
+                          e.preventDefault();
+                          const nm = ltnOfflineGuestInput.trim();
+                          if (!ltnOfflineGuests.includes(nm)) setLtnOfflineGuests([...ltnOfflineGuests, nm]);
+                          setLtnOfflineGuestInput('');
+                        }
+                      }}
+                      placeholder="현장에서 함께 치는 분 이름"
+                      className="flex-1 px-2.5 py-1.5 bg-white border border-indigo-300 rounded-xl text-xs font-bold text-stone-900"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nm = ltnOfflineGuestInput.trim();
+                        if (!nm) return;
+                        if (!ltnOfflineGuests.includes(nm)) setLtnOfflineGuests([...ltnOfflineGuests, nm]);
+                        setLtnOfflineGuestInput('');
+                      }}
+                      className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs rounded-xl cursor-pointer shrink-0"
+                    >
+                      + 추가
+                    </button>
+                  </div>
+                  {ltnOfflineGuests.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {ltnOfflineGuests.map((g) => (
+                        <span
+                          key={g}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-900 text-[11px] font-black"
+                        >
+                          <span>{g}</span>
+                          <button
+                            type="button"
+                            onClick={() => setLtnOfflineGuests(ltnOfflineGuests.filter((x) => x !== g))}
+                            className="text-rose-600 cursor-pointer"
+                          >
+                            ✕
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 
