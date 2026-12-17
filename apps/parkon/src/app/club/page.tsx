@@ -10336,10 +10336,8 @@ ${shareUrl}`;
       {/* ========================================================================= */}
       {clubGatheringModal && (() => {
         const c = clubGatheringModal;
-        const selfName = ParkOnStorage.getUserDisplayName(c.id);
-        const activeClubFlash = flashGatherings.filter((f) => f.clubId === c.id && f.status !== 'CLOSED');
         const activeClubRooms = rooms.filter((r) => r.clubId === c.id && r.status !== 'FINISHED');
-        const totalActiveCount = activeClubFlash.length + activeClubRooms.length;
+        const totalActiveCount = activeClubRooms.length;
 
         return (
           <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
@@ -10516,7 +10514,7 @@ ${shareUrl}`;
                   <div className="flex items-center justify-between">
                     <h4 className="font-black text-sm text-stone-900 flex items-center gap-1.5">
                       <span className="text-rose-500">🔥</span>
-                      <span>{isJapanese ? '現在募集・進行中のクラブ集会' : '현재 모집 · 진행 중인 클럽 모임'}</span>
+                      <span>{isJapanese ? '現在進行中の定期戦・月例会' : '현재 진행 중인 정기전 · 월례회'}</span>
                       <span className="ml-1 text-xs px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 font-extrabold">
                         {totalActiveCount}{isJapanese ? '件' : '건'}
                       </span>
@@ -10528,153 +10526,31 @@ ${shareUrl}`;
 
                   {totalActiveCount === 0 ? (
                     /* 빈 상태 안내 배너 */
-                    <div className="p-5 rounded-2xl bg-stone-50 border border-stone-200 text-center space-y-1.5">
+                    <div className="p-5 rounded-2xl bg-stone-50 border border-stone-200 text-center space-y-2">
                       <p className="text-sm font-bold text-stone-700">
-                        {isJapanese ? '⚡ 現在募集中のマッチや進行中の定期戦はありません。' : '⚡ 현재 모집 중인 번개나 진행 중인 정기전이 없습니다.'}
+                        {isJapanese ? '⛳ 現在進行中の定期戦・月例会はありません。' : '⛳ 현재 진행 중인 정기전·월례회가 없습니다.'}
                       </p>
                       <p className="text-xs text-stone-500">
-                        {isJapanese ? <>上の<strong className="text-amber-600">[招集マッチを開設]</strong>または<strong className="text-emerald-700">[大会を開催する]</strong>を押して、最初の集会を開設してみましょう！</> : <>위 <strong className="text-amber-600">[번개치기 개설]</strong> 또는 <strong className="text-emerald-700">[대회 개최하기]</strong> 버튼을 눌러 오늘 첫 모임을 개설해 보세요!</>}
+                        {isJapanese
+                          ? <>上の<strong className="text-emerald-700">[画像スコアボード集計]</strong>または<strong className="text-indigo-700">[リアルタイム集計・中継]</strong>から開始できます。</>
+                          : <>위 <strong className="text-emerald-700">[이미지 스코어보드 집계]</strong> 또는 <strong className="text-indigo-700">[실시간 집계 · 중계하기]</strong>를 눌러 시작해 보세요.</>}
                       </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setClubGatheringModal(null);
+                          setSelectedFlashClubId(c.id);
+                          setFlashSubTab('CLUB_ONLY');
+                          setActiveHubTab('FLASH');
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-[11px] font-black cursor-pointer transition"
+                      >
+                        <span>⚡</span>
+                        <span>{isJapanese ? 'クラブ招集マッチはこちら ❯' : '클럽 번개치기는 [⚡ 번개치기] 란에서 확인 ❯'}</span>
+                      </button>
                     </div>
                   ) : (
                     <div className="space-y-3">
-                      {/* 번개 라운드 목록 */}
-                      {activeClubFlash.map((flash) => {
-                        const isJoined = flash.currentParticipants.some((p) => p.name === selfName);
-                        const isHost = flash.hostName === selfName;
-                        const pCount = flash.currentParticipants.length;
-                        const maxCount = flash.targetCount === 999 ? (isJapanese ? '無制限' : '무제한') : `${flash.targetCount}${isJapanese ? '名' : '명'}`;
-                        const canStart = pCount >= 2;
-
-                        return (
-                          <div
-                            key={flash.id}
-                            className="p-4 rounded-2xl bg-amber-50/70 border-2 border-amber-300 shadow-xs space-y-3 hover:border-amber-400 transition"
-                          >
-                            {/* 1. 상단: 제목 [번개 모집 중] 및 우측 상태 배지 */}
-                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/80 pb-2">
-                              <div className="flex items-center gap-2">
-                                <span className="w-8 h-8 rounded-xl bg-amber-400 text-stone-950 flex items-center justify-center font-black text-base shadow-xs shrink-0">
-                                  ⚡
-                                </span>
-                                <div>
-                                  <h4 className="font-black text-base text-stone-950 tracking-tight">
-                                    {isJapanese ? 'マッチ募集中' : '번개 모집 중'}
-                                  </h4>
-                                  <p className="text-[11px] text-amber-900/80 font-bold">
-                                    {flash.title || `[${c.name}] 오늘 당일 번개 라운드`}
-                                  </p>
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-1.5">
-                                {canStart ? (
-                                  <span className="text-[11px] font-black px-2.5 py-1 rounded-full bg-emerald-600 text-white shadow-xs animate-pulse">
-                                    {isJapanese ? `🟢 2名以上スタート可能！ (${pCount}/${maxCount})` : `🟢 2인 이상 출발 가능! (${pCount}/${maxCount})`}
-                                  </span>
-                                ) : (
-                                  <span className="text-[11px] font-black px-2.5 py-1 rounded-full bg-amber-500 text-stone-950 shadow-xs">
-                                    🟡 {flash.targetCount === 999 ? (isJapanese ? '募集中' : '모집 중') : (isJapanese ? `${Math.max(0, flash.targetCount - pCount)}名募集中` : `${Math.max(0, flash.targetCount - pCount)}명 모집 중`)} ({pCount}/${maxCount})
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-
-                            {/* 2. 핵심 제원: 장소 & 시간 */}
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-white/90 p-2.5 rounded-xl border border-amber-200 text-xs shadow-2xs">
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-amber-800 font-black shrink-0">{isJapanese ? '📍 場所:' : '📍 장소:'}</span>
-                                <span className="text-stone-900 font-black truncate">{flash.courseName}</span>
-                              </div>
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-amber-800 font-black shrink-0">{isJapanese ? '⏰ 時間:' : '⏰ 시간:'}</span>
-                                <span className="text-stone-900 font-black">
-                                  {formatKoreanPlayTime(flash.playTime)} ({flash.playDate})
-                                </span>
-                              </div>
-                            </div>
-
-                            {/* 3. 모임 메모 */}
-                            {flash.notes && (
-                              <div className="text-[11px] text-stone-600 bg-amber-100/50 px-2.5 py-1.5 rounded-lg border border-amber-200/60 flex items-center gap-1.5">
-                                <span className="shrink-0">💬</span>
-                                <span>{flash.notes}</span>
-                              </div>
-                            )}
-
-                            {/* 참가자 명단 표출 */}
-                            <div className="p-2.5 rounded-xl bg-white/80 border border-amber-200/80 text-xs text-stone-700 flex flex-wrap items-center gap-2">
-                              <span className="font-black text-amber-900 shrink-0">{isJapanese ? '👥 参加者:' : '👥 참가자:'}</span>
-                              <div className="flex flex-wrap items-center gap-1.5 font-bold">
-                                {flash.currentParticipants.map((p, idx) => (
-                                  <span
-                                    key={p.id || idx}
-                                    className={`px-2 py-0.5 rounded-lg text-xs ${
-                                      p.name === flash.hostName
-                                        ? 'bg-amber-100 text-amber-900 border border-amber-300 font-black'
-                                        : 'bg-stone-100 text-stone-800'
-                                    }`}
-                                  >
-                                    {p.name === flash.hostName ? `👑 ${p.name}(${isJapanese ? 'リーダー' : '방장'})` : p.name}
-                                  </span>
-                                ))}
-                                {flash.waitingList && flash.waitingList.length > 0 && (
-                                  <span className="text-stone-400 text-[11px]">
-                                    ({isJapanese ? '待ち' : '대기'} {flash.waitingList.length}{isJapanese ? '名' : '명'})
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-
-                            {/* 원터치 액션 버튼 바 */}
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-                              {/* 1. 회원용: 나도 번개 참여하기 / 취소 */}
-                              {isJoined ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleLeaveClubFlash(flash.id)}
-                                  className="py-2.5 px-3 bg-stone-200 hover:bg-stone-300 active:scale-95 text-stone-700 font-bold text-xs rounded-xl transition cursor-pointer text-center"
-                                >
-                                  {isJapanese ? '✕ マッチ参加取消' : '✕ 번개 참여 취소'}
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => handleJoinClubFlash(flash.id)}
-                                  className="py-2.5 px-3 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 active:scale-95 text-stone-950 font-black text-xs rounded-xl shadow-xs transition cursor-pointer text-center flex items-center justify-center gap-1.5"
-                                >
-                                  <span>✋</span>
-                                  <span>{isJapanese ? '参加する' : '나도 번개 참여하기'}</span>
-                                </button>
-                              )}
-
-                              {/* 2. 방장/참가자용: 경기 시작하기 */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setClubGatheringModal(null);
-                                  handleStartClubFlashRound(flash);
-                                }}
-                                className="py-2.5 px-3 bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white font-black text-xs rounded-xl shadow-xs transition cursor-pointer text-center flex items-center justify-center gap-1.5"
-                              >
-                                <span>🏌️</span>
-                                <span>{isJapanese ? '競技をスタートする' : '경기 시작하기'}</span>
-                              </button>
-
-                              {/* 3. 카톡 단톡방 공유 */}
-                              <button
-                                type="button"
-                                onClick={() => handleShareClubFlashKakao(flash)}
-                                className="py-2.5 px-3 bg-yellow-400 hover:bg-yellow-500 active:scale-95 text-stone-950 font-black text-xs rounded-xl shadow-xs transition cursor-pointer text-center flex items-center justify-center gap-1.5"
-                                title={isJapanese ? 'クラブLINEグループに招待状を即時共有' : '클럽 단톡방에 번개 초대장 즉시 공유'}
-                              >
-                                <span>📢</span>
-                                <span>{isJapanese ? 'LINEグループ共有' : '카톡 단톡방 공유'}</span>
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-
                       {/* 클럽 공식 대회 / 월례회 목록 */}
                       {activeClubRooms.map((room) => {
                         const totalPlayers = room.groups.reduce((acc, g) => acc + g.players.length, 0);
