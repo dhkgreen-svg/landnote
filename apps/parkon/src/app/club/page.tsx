@@ -45,6 +45,9 @@ import {
   Mail,
   Bell,
   AlertTriangle,
+  Camera,
+  Image as ImageIcon,
+  Loader2,
 } from 'lucide-react';
 import { ClubEventRoom, ClubGroup, ClubPlayer, ParkGolfClub, ClubMember, ClubChronicleTournament, FlashGathering, TournamentType, ClubInvitation, ClubRecruitStatus } from '@/types/club';
 import { Course } from '@/types/parkon';
@@ -236,7 +239,140 @@ export default function ClubGatheringHomePage() {
   const [managingClubTab, setManagingClubTab] = useState<'INVITE' | 'PENDING' | 'MEMBERS' | 'DUES' | 'CHRONICLE'>('MEMBERS');
   // [NEW] 오프라인(수기) 회원 등록 팝업 및 요약 필터 펼침 상태
   const [showOfflineMemberForm, setShowOfflineMemberForm] = useState(false);
-  useBackHandler(Boolean(showOfflineMemberForm), () => setShowOfflineMemberForm(false));
+  const [offlineQuickAddedNames, setOfflineQuickAddedNames] = useState<string[]>([]);
+  const [showOfflineDetailFields, setShowOfflineDetailFields] = useState(false);
+  const offlineNameInputRef = React.useRef<HTMLInputElement | null>(null);
+  useBackHandler(Boolean(showOfflineMemberForm), () => {
+    setShowOfflineMemberForm(false);
+    setOfflineQuickAddedNames([]);
+    setShowOfflineDetailFields(false);
+  });
+  // [NEW] 이미지 분석 기반 회원 일괄 추가 모달 (LIFO 뒤로가기 연동)
+  const [memberImageOcrModal, setMemberImageOcrModal] = useState<{
+    clubId: string;
+    clubName: string;
+    previewUrl: string | null;
+    analyzing: boolean;
+    error: string | null;
+    rows: Array<{
+      id: string;
+      selected: boolean;
+      name: string;
+      phone: string;
+      birthDate: string;
+      gender: 'M' | 'F' | '';
+      role: string;
+    }>;
+  } | null>(null);
+  useBackHandler(Boolean(memberImageOcrModal), () => setMemberImageOcrModal(null));
+  const memberOcrCameraInputRef = React.useRef<HTMLInputElement | null>(null);
+  const memberOcrGalleryInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  const handleAnalyzeMemberRosterImage = async (file: File, club: ParkGolfClub) => {
+    const compressRosterImage = (srcFile: File): Promise<string> =>
+      new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('이미지 파일을 읽을 수 없습니다.'));
+        reader.onload = () => {
+          const img = new window.Image();
+          img.onerror = () => reject(new Error('이미지를 불러올 수 없습니다.'));
+          img.onload = () => {
+            const maxDim = 1400;
+            let w = img.naturalWidth || img.width;
+            let h = img.naturalHeight || img.height;
+            if (w > maxDim || h > maxDim) {
+              const ratio = Math.min(maxDim / w, maxDim / h);
+              w = Math.round(w * ratio);
+              h = Math.round(h * ratio);
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              resolve(String(reader.result || ''));
+              return;
+            }
+            ctx.drawImage(img, 0, 0, w, h);
+            resolve(canvas.toDataURL('image/jpeg', 0.85));
+          };
+          img.src = String(reader.result || '');
+        };
+        reader.readAsDataURL(srcFile);
+      });
+
+    try {
+      const dataUrl = await compressRosterImage(file);
+      setMemberImageOcrModal({
+        clubId: club.id,
+        clubName: club.name,
+        previewUrl: dataUrl,
+        analyzing: true,
+        error: null,
+        rows: [],
+      });
+
+      const res = await fetch('/api/club/members-ocr', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: dataUrl, clubName: club.name }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setMemberImageOcrModal((prev) =>
+          prev
+            ? {
+                ...prev,
+                analyzing: false,
+                error: data?.error || '회원 명단 이미지를 분석하지 못했습니다.',
+              }
+            : null
+        );
+        return;
+      }
+      const extracted = Array.isArray(data.members) ? data.members : [];
+      if (extracted.length === 0) {
+        setMemberImageOcrModal((prev) =>
+          prev
+            ? {
+                ...prev,
+                analyzing: false,
+                error: '이미지에서 회원 이름이나 명단을 찾지 못했습니다. 더 선명한 사진으로 다시 시도해 주세요.',
+              }
+            : null
+        );
+        return;
+      }
+      setMemberImageOcrModal((prev) =>
+        prev
+          ? {
+              ...prev,
+              analyzing: false,
+              error: null,
+              rows: extracted.map((m: any, idx: number) => ({
+                id: `ocr-${Date.now()}-${idx}`,
+                selected: true,
+                name: String(m.name || '').trim(),
+                phone: String(m.phone || '').trim(),
+                birthDate: String(m.birthDate || '').trim(),
+                gender: m.gender === 'F' ? 'F' : m.gender === 'M' ? 'M' : '',
+                role: String(m.role || 'MEMBER'),
+              })),
+            }
+          : null
+      );
+    } catch (err: any) {
+      setMemberImageOcrModal((prev) =>
+        prev
+          ? {
+              ...prev,
+              analyzing: false,
+              error: err?.message || '이미지 처리 중 오류가 발생했습니다.',
+            }
+          : null
+      );
+    }
+  };
   const [showMemberFilterBreakdown, setShowMemberFilterBreakdown] = useState(false);
   const [memberQuickFieldModal, setMemberQuickFieldModal] = useState<{
     clubId: string;
@@ -2592,18 +2728,25 @@ ${shareUrl}`;
                       <div className="grid grid-cols-3 gap-1.5 pt-1">
                         {isExecutive ? (
                           <>
-                            {/* 1. 회원 관리 (회장/총무) */}
+                            {/* 1. 총무 인원관리 (회장/총무) */}
                             <button
                               type="button"
                               data-testid="btn-open-club-management"
                               onClick={() => {
                                 handleOpenClubManagement(club, pendingCount > 0 ? 'PENDING' : 'MEMBERS');
                               }}
-                              className="py-2.5 px-1.5 bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white font-black text-xs rounded-xl shadow-xs transition flex flex-col sm:flex-row items-center justify-center gap-1 cursor-pointer text-center"
-                              title={isJapanese ? "新規加入承認および会員管理" : "신규 가입 승인 및 회원 관리"}
+                              className="relative py-2.5 px-1.5 bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white font-black text-xs rounded-xl shadow-xs transition flex flex-col sm:flex-row items-center justify-center gap-1 cursor-pointer text-center"
+                              title={isJapanese ? "総務・人員管理（追加・削除・承認）" : "총무 인원관리 (인원 추가·삭제·가입 승인·직책)"}
                             >
+                              {pendingCount > 0 && (
+                                <span
+                                  className="absolute -top-1 -right-1 w-4 h-4 bg-rose-600 text-white text-[9px] font-black rounded-full flex items-center justify-center shadow-xs animate-pulse ring-1.5 ring-white shrink-0"
+                                >
+                                  {pendingCount}
+                                </span>
+                              )}
                               <Users className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                              <span className="truncate">{isJapanese ? '👥 会員管理' : '👥 회원 관리'}</span>
+                              <span className="truncate">{isJapanese ? '👥 人員管理' : '👥 총무 인원관리'}</span>
                             </button>
 
                             {/* 2. 클럽 모임 개최 (정기전 / 번개) */}
@@ -4799,7 +4942,7 @@ ${shareUrl}`;
                 )}
               </button>
 
-              {/* 3. 회원 명단 & 직책 배정 탭 */}
+              {/* 3. 총무 인원관리 (회원 추가·삭제·직책 배정) 탭 */}
               <button
                 type="button"
                 data-testid="tab-managing-members"
@@ -4810,7 +4953,7 @@ ${shareUrl}`;
                     : 'text-stone-600 hover:text-stone-900'
                 }`}
               >
-                <span>{isJapanese ? '会員名簿' : '회원명단'}</span>
+                <span>{isJapanese ? '人員管理' : '인원관리'}</span>
                 <span className="bg-emerald-100 text-emerald-800 text-[9px] font-black px-1.5 py-0.2 rounded-full">
                   {managingClub.members.length}{isJapanese ? '名' : '명'}
                 </span>
@@ -5081,9 +5224,29 @@ ${shareUrl}`;
                         type="button"
                         data-testid="btn-toggle-offline-member-form"
                         onClick={() => setShowOfflineMemberForm(true)}
-                        className="py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs rounded-xl shadow-2xs cursor-pointer shrink-0 transition active:scale-95"
+                        className="py-2.5 px-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs rounded-xl shadow-2xs cursor-pointer shrink-0 transition active:scale-95"
                       >
-                        + 오프라인 회원 등록
+                        {isJapanese ? '+ 人員追加' : '+ 인원 추가'}
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid="btn-open-member-image-ocr"
+                        onClick={() =>
+                          setMemberImageOcrModal({
+                            clubId: managingClub.id,
+                            clubName: managingClub.name,
+                            previewUrl: null,
+                            analyzing: false,
+                            error: null,
+                            rows: [],
+                          })
+                        }
+                        className="py-2.5 px-2.5 bg-amber-500 hover:bg-amber-600 text-stone-950 font-black text-xs rounded-xl shadow-2xs cursor-pointer shrink-0 transition active:scale-95 flex items-center gap-1"
+                        title="명단 사진·캡처를 AI로 분석해 인원 일괄 추가"
+                      >
+                        <Camera className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isJapanese ? '写真追加' : '사진 추가'}</span>
                       </button>
                     </div>
 
@@ -5327,34 +5490,54 @@ ${shareUrl}`;
                                   </button>
                                 </div>
 
-                                <button
-                                  type="button"
-                                  data-testid={`btn-member-manage-${m.id}`}
-                                  onClick={() => {
-                                    const mDues = ClubStorage.getMemberDuesForPeriod(managingClub, m, activeDuesPeriod);
-                                    setMemberManageModal({
-                                      clubId: managingClub.id,
-                                      clubName: managingClub.name,
-                                      memberId: m.id,
-                                      originalName: m.name,
-                                      memberName: cleanMName || m.name,
-                                      phone: hasPhone ? m.phone || '' : '',
-                                      birthDate: m.birthDate || '',
-                                      gender: m.gender === 'F' ? 'F' : 'M',
-                                      isSenior: Boolean(mSenior),
-                                      role: m.customRoleName === '회장 겸 총무' ? 'PRESIDENT_MANAGER' : (m.role || 'MEMBER'),
-                                      customRoleName: m.customRoleName === '회장 겸 총무' ? '' : (m.customRoleName || ''),
-                                      canRemove: totalMembers.length > 1,
-                                      duesPeriodKey: activeDuesPeriod,
-                                      duesPaid: mDues.paid,
-                                      duesAmount: String(mDues.amount),
-                                    });
-                                  }}
-                                  className="px-2.5 py-1 bg-stone-100 hover:bg-emerald-700 text-stone-700 hover:text-white font-black text-[10.5px] rounded-lg border border-stone-300 hover:border-emerald-700 transition cursor-pointer shrink-0 shadow-2xs"
-                                  title="회원 정보 일괄 수정 · 탈퇴/삭제 관리"
-                                >
-                                  ⚙️ 관리
-                                </button>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    data-testid={`btn-member-manage-${m.id}`}
+                                    onClick={() => {
+                                      const mDues = ClubStorage.getMemberDuesForPeriod(managingClub, m, activeDuesPeriod);
+                                      setMemberManageModal({
+                                        clubId: managingClub.id,
+                                        clubName: managingClub.name,
+                                        memberId: m.id,
+                                        originalName: m.name,
+                                        memberName: cleanMName || m.name,
+                                        phone: hasPhone ? m.phone || '' : '',
+                                        birthDate: m.birthDate || '',
+                                        gender: m.gender === 'F' ? 'F' : 'M',
+                                        isSenior: Boolean(mSenior),
+                                        role: m.customRoleName === '회장 겸 총무' ? 'PRESIDENT_MANAGER' : (m.role || 'MEMBER'),
+                                        customRoleName: m.customRoleName === '회장 겸 총무' ? '' : (m.customRoleName || ''),
+                                        canRemove: totalMembers.length > 1,
+                                        duesPeriodKey: activeDuesPeriod,
+                                        duesPaid: mDues.paid,
+                                        duesAmount: String(mDues.amount),
+                                      });
+                                    }}
+                                    className="px-2 py-1 bg-stone-100 hover:bg-emerald-700 text-stone-700 hover:text-white font-black text-[10.5px] rounded-lg border border-stone-300 hover:border-emerald-700 transition cursor-pointer shrink-0 shadow-2xs"
+                                    title="회원 정보 일괄 수정 · 직책 설정"
+                                  >
+                                    ⚙️ 관리
+                                  </button>
+                                  {totalMembers.length > 1 && (
+                                    <button
+                                      type="button"
+                                      data-testid={`btn-member-quick-delete-${m.id}`}
+                                      onClick={() =>
+                                        setMemberRemoveTarget({
+                                          clubId: managingClub.id,
+                                          clubName: managingClub.name,
+                                          memberId: m.id,
+                                          memberName: cleanMName || m.name,
+                                        })
+                                      }
+                                      className="px-2 py-1 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white font-black text-[10.5px] rounded-lg border border-rose-200 hover:border-rose-600 transition cursor-pointer shrink-0 shadow-2xs"
+                                      title="인원 탈퇴 · 삭제"
+                                    >
+                                      🗑️ 삭제
+                                    </button>
+                                  )}
+                                </div>
                               </div>
 
                               {/* 2줄: [전화번호] · [생년월일] · [회비 납부 여부 & 금액 (날짜 표시 없이 심플)] */}
@@ -7600,90 +7783,195 @@ ${shareUrl}`;
             <div className="px-4 py-3 bg-indigo-900 text-white flex items-center justify-between">
               <button
                 type="button"
-                onClick={() => setShowOfflineMemberForm(false)}
+                onClick={() => {
+                  setShowOfflineMemberForm(false);
+                  setOfflineQuickAddedNames([]);
+                  setShowOfflineDetailFields(false);
+                }}
                 className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-black cursor-pointer"
               >
                 ← 이전
               </button>
-              <span className="font-black text-sm">+ 오프라인 회원 등록</span>
+              <span className="font-black text-sm">+ 인원 추가 (이름·연락처 우선)</span>
               <button
                 type="button"
-                onClick={() => setShowOfflineMemberForm(false)}
+                onClick={() => {
+                  setShowOfflineMemberForm(false);
+                  setOfflineQuickAddedNames([]);
+                  setShowOfflineDetailFields(false);
+                }}
                 className="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-xs cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
-            <div className="p-4 space-y-2.5 text-xs">
-              <div className="grid grid-cols-2 gap-1.5">
-                <input
-                  type="text"
-                  data-testid="input-offline-member-name"
-                  value={offlineMemberName}
-                  onChange={(e) => setOfflineMemberName(e.target.value)}
-                  placeholder="이름 (예: 최장군)"
-                  className="px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-black text-stone-900"
-                />
-                <select
-                  data-testid="select-offline-member-role"
-                  value={offlineMemberRole}
-                  onChange={(e) => setOfflineMemberRole(e.target.value as any)}
-                  className="px-2.5 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-black text-stone-900"
+            <div className="p-4 space-y-3 text-xs max-h-[82vh] overflow-y-auto">
+              {/* 1단계: 이름 + 전화번호 초고속 연속 입력 */}
+              <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-black text-indigo-950">⚡ 1단계: 이름 · 전화번호 빠르게 넣기</span>
+                  {offlineQuickAddedNames.length > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black">
+                      +{offlineQuickAddedNames.length}명 추가됨
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    ref={offlineNameInputRef}
+                    type="text"
+                    data-testid="input-offline-member-name"
+                    value={offlineMemberName}
+                    onChange={(e) => setOfflineMemberName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && offlineMemberName.trim()) {
+                        e.preventDefault();
+                        document.getElementById('btn-quick-add-continue')?.click();
+                      }
+                    }}
+                    placeholder="이름 * (예: 홍길동)"
+                    className="px-3 py-2.5 bg-white border border-indigo-300 rounded-xl text-xs font-black text-stone-900 focus:outline-hidden focus:border-indigo-600"
+                  />
+                  <input
+                    type="tel"
+                    data-testid="input-offline-member-phone"
+                    value={offlineMemberPhone}
+                    onChange={(e) => setOfflineMemberPhone(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && offlineMemberName.trim()) {
+                        e.preventDefault();
+                        document.getElementById('btn-quick-add-continue')?.click();
+                      }
+                    }}
+                    placeholder="전화번호 (선택)"
+                    className="px-3 py-2.5 bg-white border border-indigo-300 rounded-xl text-xs font-bold text-stone-900 focus:outline-hidden focus:border-indigo-600"
+                  />
+                </div>
+
+                <button
+                  id="btn-quick-add-continue"
+                  type="button"
+                  data-testid="btn-quick-add-continue"
+                  onClick={() => {
+                    const trimmedName = offlineMemberName.trim();
+                    if (!trimmedName) {
+                      showToast('이름을 먼저 입력해 주세요.');
+                      offlineNameInputRef.current?.focus();
+                      return;
+                    }
+                    const res = ClubStorage.registerOfflineMembers(managingClub.id, [
+                      {
+                        name: trimmedName,
+                        phone: offlineMemberPhone.trim() || undefined,
+                        role: showOfflineDetailFields ? offlineMemberRole : 'MEMBER',
+                        birthDate: showOfflineDetailFields ? offlineMemberBirthDate.trim() || undefined : undefined,
+                        gender: showOfflineDetailFields ? offlineMemberGender : undefined,
+                      },
+                    ]);
+                    if (res.club) {
+                      if (
+                        showOfflineDetailFields &&
+                        (offlineMemberRole === 'PRESIDENT' || offlineMemberRole === 'MANAGER')
+                      ) {
+                        const addedM = res.club.members.find((m) => m.name.trim() === trimmedName);
+                        if (addedM) {
+                          ClubStorage.updateMemberRole(managingClub.id, addedM.id, offlineMemberRole);
+                        }
+                      }
+                      const latest = ClubStorage.getClubById(managingClub.id) || res.club;
+                      setManagingClub({ ...latest });
+                      setClubs(ClubStorage.getAllClubs());
+                      setOfflineQuickAddedNames((prev) => [trimmedName, ...prev]);
+                      setOfflineMemberName('');
+                      setOfflineMemberPhone('');
+                      setOfflineMemberBirthDate('');
+                      showToast(`✅ '${trimmedName}' 추가 완료! 다음 인원을 계속 입력하세요.`);
+                      setTimeout(() => offlineNameInputRef.current?.focus(), 30);
+                    }
+                  }}
+                  className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs rounded-xl shadow-xs cursor-pointer transition active:scale-[0.99]"
                 >
-                  <option value="MEMBER">일반회원</option>
-                  <option value="MANAGER">총무</option>
-                  <option value="PRESIDENT">회장</option>
-                  <option value="VICE_PRESIDENT">부회장</option>
-                  <option value="AUDITOR">감사</option>
-                  <option value="ADVISOR">고문</option>
-                </select>
+                  + 바로 추가하고 다음 사람 계속 입력
+                </button>
+
+                {offlineQuickAddedNames.length > 0 && (
+                  <p className="text-[11px] font-bold text-emerald-800 truncate">
+                    방금 등록됨: {offlineQuickAddedNames.slice(0, 5).join(', ')}
+                    {offlineQuickAddedNames.length > 5 ? ` 외 ${offlineQuickAddedNames.length - 5}명` : ''}
+                  </p>
+                )}
+
+                <p className="text-[10.5px] font-bold text-indigo-800 leading-relaxed">
+                  💡 이름·전화번호만 먼저 넣은 뒤, 명부에서 해당 회원을 눌러 직책·성별·생년월일을 설정할 수 있습니다.
+                </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5">
-                <input
-                  type="tel"
-                  data-testid="input-offline-member-phone"
-                  value={offlineMemberPhone}
-                  onChange={(e) => setOfflineMemberPhone(e.target.value)}
-                  placeholder="전화번호 (선택)"
-                  className="px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold"
-                />
-                <input
-                  type="text"
-                  data-testid="input-offline-member-birthdate"
-                  value={offlineMemberBirthDate}
-                  onChange={(e) => setOfflineMemberBirthDate(e.target.value)}
-                  placeholder="생년월일 (선택)"
-                  className="px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-1.5">
+              {/* 세부 정보 함께 입력 (접이식) */}
+              <div className="border border-stone-200 rounded-2xl overflow-hidden">
                 <button
                   type="button"
-                  onClick={() => setOfflineMemberGender('M')}
-                  className={`py-2 rounded-xl text-xs font-black border cursor-pointer ${
-                    offlineMemberGender === 'M'
-                      ? 'bg-blue-600 text-white border-blue-700'
-                      : 'bg-stone-50 text-stone-600 border-stone-200'
-                  }`}
+                  onClick={() => setShowOfflineDetailFields((prev) => !prev)}
+                  className="w-full px-3 py-2 bg-stone-50 hover:bg-stone-100 flex items-center justify-between text-[11px] font-black text-stone-700 cursor-pointer"
                 >
-                  남자
+                  <span>⚙️ 직책 · 생년월일 · 성별도 함께 입력 (선택)</span>
+                  <span>{showOfflineDetailFields ? '▲' : '▾'}</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setOfflineMemberGender('F')}
-                  className={`py-2 rounded-xl text-xs font-black border cursor-pointer ${
-                    offlineMemberGender === 'F'
-                      ? 'bg-pink-600 text-white border-pink-700'
-                      : 'bg-stone-50 text-stone-600 border-stone-200'
-                  }`}
-                >
-                  여자
-                </button>
+                {showOfflineDetailFields && (
+                  <div className="p-2.5 space-y-2 bg-white border-t border-stone-200">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <select
+                        data-testid="select-offline-member-role"
+                        value={offlineMemberRole}
+                        onChange={(e) => setOfflineMemberRole(e.target.value as any)}
+                        className="px-2.5 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-black text-stone-900"
+                      >
+                        <option value="MEMBER">일반회원</option>
+                        <option value="MANAGER">총무</option>
+                        <option value="PRESIDENT">회장</option>
+                        <option value="VICE_PRESIDENT">부회장</option>
+                        <option value="AUDITOR">감사</option>
+                        <option value="ADVISOR">고문</option>
+                      </select>
+                      <input
+                        type="text"
+                        data-testid="input-offline-member-birthdate"
+                        value={offlineMemberBirthDate}
+                        onChange={(e) => setOfflineMemberBirthDate(e.target.value)}
+                        placeholder="생년월일 (선택)"
+                        className="px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setOfflineMemberGender('M')}
+                        className={`py-2 rounded-xl text-xs font-black border cursor-pointer ${
+                          offlineMemberGender === 'M'
+                            ? 'bg-blue-600 text-white border-blue-700'
+                            : 'bg-stone-50 text-stone-600 border-stone-200'
+                        }`}
+                      >
+                        남자
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOfflineMemberGender('F')}
+                        className={`py-2 rounded-xl text-xs font-black border cursor-pointer ${
+                          offlineMemberGender === 'F'
+                            ? 'bg-pink-600 text-white border-pink-700'
+                            : 'bg-stone-50 text-stone-600 border-stone-200'
+                        }`}
+                      >
+                        여자
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
+              {/* 카톡/메모 여러 명 붙여넣기 */}
               <textarea
                 data-testid="textarea-offline-bulk"
                 value={offlineBulkText}
@@ -7692,6 +7980,30 @@ ${shareUrl}`;
                 placeholder="여러 명 붙여넣기 가능 (예: 홍길동 010-1234-5678)"
                 className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-[11px] font-medium"
               />
+
+              {/* 명단 이미지 AI 추가 */}
+              <button
+                type="button"
+                data-testid="btn-offline-form-to-image-ocr"
+                onClick={() => {
+                  const target = managingClub;
+                  setShowOfflineMemberForm(false);
+                  setOfflineQuickAddedNames([]);
+                  setShowOfflineDetailFields(false);
+                  setMemberImageOcrModal({
+                    clubId: target.id,
+                    clubName: target.name,
+                    previewUrl: null,
+                    analyzing: false,
+                    error: null,
+                    rows: [],
+                  });
+                }}
+                className="w-full py-2.5 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer transition"
+              >
+                <Camera className="w-4 h-4 text-amber-700 shrink-0" />
+                <span>📷 명단 사진 · 캡처 이미지로 AI 자동 추가</span>
+              </button>
 
               <button
                 type="button"
@@ -7702,9 +8014,9 @@ ${shareUrl}`;
                     entries.push({
                       name: offlineMemberName.trim(),
                       phone: offlineMemberPhone.trim(),
-                      role: offlineMemberRole,
-                      birthDate: offlineMemberBirthDate.trim() || undefined,
-                      gender: offlineMemberGender,
+                      role: showOfflineDetailFields ? offlineMemberRole : 'MEMBER',
+                      birthDate: showOfflineDetailFields ? offlineMemberBirthDate.trim() || undefined : undefined,
+                      gender: showOfflineDetailFields ? offlineMemberGender : undefined,
                     });
                   }
                   if (offlineBulkText.trim()) {
@@ -7730,31 +8042,400 @@ ${shareUrl}`;
                         if (name) entries.push({ name, phone, role, birthDate, gender });
                       });
                   }
-                  if (entries.length === 0) return;
-                  const res = ClubStorage.registerOfflineMembers(managingClub.id, entries);
-                  if (res.club) {
-                    if (offlineMemberName.trim() && (offlineMemberRole === 'PRESIDENT' || offlineMemberRole === 'MANAGER')) {
-                      const addedM = res.club.members.find((m) => m.name.trim() === offlineMemberName.trim());
-                      if (addedM) {
-                        ClubStorage.updateMemberRole(managingClub.id, addedM.id, offlineMemberRole);
+                  if (entries.length > 0) {
+                    const res = ClubStorage.registerOfflineMembers(managingClub.id, entries);
+                    if (res.club) {
+                      if (
+                        offlineMemberName.trim() &&
+                        showOfflineDetailFields &&
+                        (offlineMemberRole === 'PRESIDENT' || offlineMemberRole === 'MANAGER')
+                      ) {
+                        const addedM = res.club.members.find((m) => m.name.trim() === offlineMemberName.trim());
+                        if (addedM) {
+                          ClubStorage.updateMemberRole(managingClub.id, addedM.id, offlineMemberRole);
+                        }
                       }
+                      const latest = ClubStorage.getClubById(managingClub.id) || res.club;
+                      setManagingClub({ ...latest });
+                      setClubs(ClubStorage.getAllClubs());
+                      showToast(`✅ 총 ${res.addedCount}명이 클럽 인원에 등록되었습니다.`);
                     }
-                    const latest = ClubStorage.getClubById(managingClub.id) || res.club;
-                    setManagingClub({ ...latest });
-                    setClubs(ClubStorage.getAllClubs());
-                    setOfflineMemberName('');
-                    setOfflineMemberPhone('');
-                    setOfflineMemberBirthDate('');
-                    setOfflineBulkText('');
-                    setShowOfflineMemberForm(false);
-                    showToast(`✅ 오프라인 회원 ${res.addedCount}명이 등록되었습니다.`);
                   }
+                  setOfflineMemberName('');
+                  setOfflineMemberPhone('');
+                  setOfflineMemberBirthDate('');
+                  setOfflineBulkText('');
+                  setOfflineQuickAddedNames([]);
+                  setShowOfflineDetailFields(false);
+                  setShowOfflineMemberForm(false);
                 }}
-                className="w-full py-3 bg-indigo-700 hover:bg-indigo-800 text-white font-black text-sm rounded-2xl shadow-md cursor-pointer"
+                className="w-full py-3 bg-emerald-700 hover:bg-emerald-800 text-white font-black text-sm rounded-2xl shadow-md cursor-pointer"
               >
-                ✓ 등록 완료
+                {offlineMemberName.trim() || offlineBulkText.trim()
+                  ? '✓ 입력 내용 등록하고 닫기'
+                  : '✓ 등록 완료 (명부에서 세부 설정하기)'}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: 📷 이미지 분석 기반 회원 일괄 추가 팝업 (LIFO 뒤로가기 연동) */}
+      {memberImageOcrModal && managingClub && (
+        <div
+          data-testid="modal-member-image-ocr"
+          onClick={() => setMemberImageOcrModal(null)}
+          className="fixed inset-0 z-[110] bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl w-full max-w-md shadow-2xl border-2 border-amber-500 overflow-hidden flex flex-col max-h-[88vh]"
+          >
+            {/* 헤더 */}
+            <div className="px-4 py-3 bg-gradient-to-r from-amber-500 to-amber-600 text-stone-950 flex items-center justify-between shrink-0">
+              <button
+                type="button"
+                onClick={() => setMemberImageOcrModal(null)}
+                className="px-2 py-1 rounded-lg bg-black/10 hover:bg-black/20 text-xs font-black cursor-pointer"
+              >
+                ← 이전
+              </button>
+              <span className="font-black text-sm">📷 이미지 분석 인원 추가</span>
+              <button
+                type="button"
+                onClick={() => setMemberImageOcrModal(null)}
+                className="w-7 h-7 rounded-full bg-black/10 hover:bg-black/20 flex items-center justify-center text-xs font-black cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* 숨겨진 파일 입력 */}
+            <input
+              ref={memberOcrCameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) handleAnalyzeMemberRosterImage(file, managingClub);
+              }}
+            />
+            <input
+              ref={memberOcrGalleryInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) handleAnalyzeMemberRosterImage(file, managingClub);
+              }}
+            />
+
+            {/* 본문 */}
+            <div className="p-4 space-y-3 overflow-y-auto text-xs">
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 space-y-2">
+                <p className="font-black text-amber-950">
+                  명단 사진·엑셀 표·카톡 캡처 이미지를 올리면 AI가 이름·전화번호·생년월일·직책을 자동 추출합니다.
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-testid="btn-member-ocr-camera"
+                    disabled={memberImageOcrModal.analyzing}
+                    onClick={() => memberOcrCameraInputRef.current?.click()}
+                    className="py-2.5 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Camera className="w-4 h-4 text-amber-300 shrink-0" />
+                    <span>카메라 촬영</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="btn-member-ocr-gallery"
+                    disabled={memberImageOcrModal.analyzing}
+                    onClick={() => memberOcrGalleryInputRef.current?.click()}
+                    className="py-2.5 px-3 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 text-white font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ImageIcon className="w-4 h-4 text-amber-300 shrink-0" />
+                    <span>갤러리에서 선택</span>
+                  </button>
+                </div>
+              </div>
+
+              {memberImageOcrModal.previewUrl && (
+                <div className="rounded-2xl overflow-hidden border border-stone-200 bg-stone-50 max-h-36 flex items-center justify-center">
+                  <img
+                    src={memberImageOcrModal.previewUrl}
+                    alt="명단 미리보기"
+                    className="max-h-36 w-auto object-contain"
+                  />
+                </div>
+              )}
+
+              {memberImageOcrModal.analyzing && (
+                <div className="py-8 flex flex-col items-center justify-center gap-2 text-emerald-800">
+                  <Loader2 className="w-7 h-7 animate-spin" />
+                  <p className="font-black text-xs">AI가 명단 이미지를 분석하고 있습니다...</p>
+                </div>
+              )}
+
+              {memberImageOcrModal.error && (
+                <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 font-bold text-xs">
+                  ⚠️ {memberImageOcrModal.error}
+                </div>
+              )}
+
+              {!memberImageOcrModal.analyzing && memberImageOcrModal.rows.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-black text-stone-900">
+                      추출된 인원 ({memberImageOcrModal.rows.filter((r) => r.selected).length}/{memberImageOcrModal.rows.length}명 선택)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allSelected = memberImageOcrModal.rows.every((r) => r.selected);
+                        setMemberImageOcrModal((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                rows: prev.rows.map((r) => ({ ...r, selected: !allSelected })),
+                              }
+                            : null
+                        );
+                      }}
+                      className="text-[11px] font-black text-emerald-700 hover:underline cursor-pointer"
+                    >
+                      {memberImageOcrModal.rows.every((r) => r.selected) ? '전체 해제' : '전체 선택'}
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    {memberImageOcrModal.rows.map((row) => (
+                      <div
+                        key={row.id}
+                        className={`p-2.5 rounded-2xl border space-y-1.5 ${
+                          row.selected
+                            ? 'bg-emerald-50/50 border-emerald-300'
+                            : 'bg-stone-50 border-stone-200 opacity-60'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="checkbox"
+                            checked={row.selected}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setMemberImageOcrModal((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      rows: prev.rows.map((r) =>
+                                        r.id === row.id ? { ...r, selected: checked } : r
+                                      ),
+                                    }
+                                  : null
+                              );
+                            }}
+                            className="w-4 h-4 accent-emerald-700 cursor-pointer shrink-0"
+                          />
+                          <input
+                            type="text"
+                            value={row.name}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setMemberImageOcrModal((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      rows: prev.rows.map((r) =>
+                                        r.id === row.id ? { ...r, name: val } : r
+                                      ),
+                                    }
+                                  : null
+                              );
+                            }}
+                            placeholder="이름"
+                            className="flex-1 min-w-0 px-2 py-1 bg-white border border-stone-300 rounded-lg font-black text-stone-900 text-xs"
+                          />
+                          <select
+                            value={row.role}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setMemberImageOcrModal((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      rows: prev.rows.map((r) =>
+                                        r.id === row.id ? { ...r, role: val } : r
+                                      ),
+                                    }
+                                  : null
+                              );
+                            }}
+                            className="px-1.5 py-1 bg-white border border-stone-300 rounded-lg font-black text-stone-800 text-[11px]"
+                          >
+                            <option value="MEMBER">일반회원</option>
+                            <option value="MANAGER">총무</option>
+                            <option value="ASSISTANT_MANAGER">총무보조</option>
+                            <option value="PRESIDENT">회장</option>
+                            <option value="VICE_PRESIDENT">부회장</option>
+                            <option value="AUDITOR">감사</option>
+                            <option value="ADVISOR">고문</option>
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setMemberImageOcrModal((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      rows: prev.rows.filter((r) => r.id !== row.id),
+                                    }
+                                  : null
+                              )
+                            }
+                            className="p-1 text-rose-600 hover:bg-rose-100 rounded-lg cursor-pointer shrink-0"
+                            title="행 삭제"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-1.5 pl-5">
+                          <input
+                            type="text"
+                            value={row.phone}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setMemberImageOcrModal((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      rows: prev.rows.map((r) =>
+                                        r.id === row.id ? { ...r, phone: val } : r
+                                      ),
+                                    }
+                                  : null
+                              );
+                            }}
+                            placeholder="전화번호"
+                            className="px-2 py-1 bg-white border border-stone-200 rounded-lg text-[11px] font-bold text-stone-800"
+                          />
+                          <input
+                            type="text"
+                            value={row.birthDate}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setMemberImageOcrModal((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      rows: prev.rows.map((r) =>
+                                        r.id === row.id ? { ...r, birthDate: val } : r
+                                      ),
+                                    }
+                                  : null
+                              );
+                            }}
+                            placeholder="생년월일"
+                            className="px-2 py-1 bg-white border border-stone-200 rounded-lg text-[11px] font-bold text-stone-800"
+                          />
+                          <div className="grid grid-cols-2 gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setMemberImageOcrModal((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        rows: prev.rows.map((r) =>
+                                          r.id === row.id ? { ...r, gender: r.gender === 'M' ? '' : 'M' } : r
+                                        ),
+                                      }
+                                    : null
+                                )
+                              }
+                              className={`py-1 rounded-lg text-[11px] font-black border cursor-pointer ${
+                                row.gender === 'M'
+                                  ? 'bg-blue-600 text-white border-blue-700'
+                                  : 'bg-white text-stone-600 border-stone-200'
+                              }`}
+                            >
+                              남
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setMemberImageOcrModal((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        rows: prev.rows.map((r) =>
+                                          r.id === row.id ? { ...r, gender: r.gender === 'F' ? '' : 'F' } : r
+                                        ),
+                                      }
+                                    : null
+                                )
+                              }
+                              className={`py-1 rounded-lg text-[11px] font-black border cursor-pointer ${
+                                row.gender === 'F'
+                                  ? 'bg-pink-600 text-white border-pink-700'
+                                  : 'bg-white text-stone-600 border-stone-200'
+                              }`}
+                            >
+                              여
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 하단 확정 버튼 */}
+            {!memberImageOcrModal.analyzing && memberImageOcrModal.rows.length > 0 && (
+              <div className="p-3 bg-stone-50 border-t border-stone-200 shrink-0">
+                <button
+                  type="button"
+                  data-testid="btn-confirm-member-image-ocr"
+                  onClick={() => {
+                    const selected = memberImageOcrModal.rows.filter(
+                      (r) => r.selected && r.name.trim().length > 0
+                    );
+                    if (selected.length === 0) {
+                      showToast('추가할 인원을 1명 이상 선택해 주세요.');
+                      return;
+                    }
+                    const res = ClubStorage.registerOfflineMembers(
+                      managingClub.id,
+                      selected.map((r) => ({
+                        name: r.name.trim(),
+                        phone: r.phone.trim() || undefined,
+                        birthDate: r.birthDate.trim() || undefined,
+                        gender: r.gender === 'M' || r.gender === 'F' ? r.gender : undefined,
+                        role: r.role as any,
+                      }))
+                    );
+                    const latest = ClubStorage.getClubById(managingClub.id) || res.club;
+                    if (latest) {
+                      setManagingClub({ ...latest });
+                      setClubs(ClubStorage.getAllClubs());
+                    }
+                    setMemberImageOcrModal(null);
+                    showToast(`✅ 이미지에서 분석된 ${res.addedCount}명이 클럽 인원에 추가되었습니다.`);
+                  }}
+                  className="w-full py-3 bg-emerald-700 hover:bg-emerald-800 text-white font-black text-sm rounded-2xl shadow-md cursor-pointer"
+                >
+                  ✅ 선택한 {memberImageOcrModal.rows.filter((r) => r.selected && r.name.trim()).length}명 클럽 인원에 추가하기
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -8950,6 +9631,26 @@ ${shareUrl}`;
             </div>
 
             <div className="p-4 space-y-4 max-h-[75vh] overflow-y-auto text-xs text-stone-800">
+              {isClubExecutive(clubSettingModal) && (
+                <button
+                  type="button"
+                  data-testid="btn-open-member-management-from-settings"
+                  onClick={() => {
+                    const targetClub = clubSettingModal;
+                    setClubSettingModal(null);
+                    setIsEditingClubInfo(false);
+                    handleOpenClubManagement(targetClub, 'MEMBERS');
+                  }}
+                  className="w-full py-3 px-4 rounded-2xl bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-800 hover:to-teal-800 text-white font-black text-xs shadow-sm flex items-center justify-between cursor-pointer active:scale-[0.99] transition"
+                >
+                  <span className="flex items-center gap-2">
+                    <Users className="w-4 h-4 text-amber-300" />
+                    <span>{isJapanese ? '👥 総務・人員管理を開く（追加・削除・役職）' : '👥 총무 인원관리 열기 (인원 추가 · 삭제 · 직책)'}</span>
+                  </span>
+                  <span className="text-amber-300 font-black">❯</span>
+                </button>
+              )}
+
               {/* 1. 클럽 제원 및 기본 정보 표 (이름·홈구장·지역·연락처·소개 수정 가능) */}
               <div className="bg-stone-50 rounded-2xl p-3.5 border border-stone-200 space-y-2.5">
                 <div className="text-xs font-black text-stone-900 flex items-center justify-between gap-1.5 border-b border-stone-200 pb-2">
