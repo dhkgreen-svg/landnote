@@ -9,7 +9,7 @@ export interface StagedPhotoEntry {
 
 export interface ScorecardSignature {
   sourceLabel: string;
-  sourceType: 'SAVED_GROUP' | 'STAGED_PHOTO';
+  sourceType: 'SAVED_GROUP' | 'STAGED_PHOTO' | 'PAST_CHRONICLE';
   photoKeys: string[];
   playerNames: string[];
   courseCodes: string[];
@@ -19,7 +19,7 @@ export interface ScorecardSignature {
 
 export interface StagedPhotoDuplicateMatch {
   matchedLabel: string;
-  matchedType: 'SAVED_GROUP' | 'STAGED_PHOTO';
+  matchedType: 'SAVED_GROUP' | 'STAGED_PHOTO' | 'PAST_CHRONICLE';
   reason: 'EXACT_IMAGE' | 'OCR_CONTENT';
 }
 
@@ -347,8 +347,15 @@ export function detectStagedPhotoDuplicates(
 
     let foundMatch: StagedPhotoDuplicateMatch | null = null;
 
-    // 1. Check against previously saved groups first (earlier batches / already confirmed groups)
-    for (const savedSig of savedGroupSignatures) {
+    const currentSessionSavedSigs = savedGroupSignatures.filter(
+      (s) => s.sourceType !== 'PAST_CHRONICLE'
+    );
+    const pastChronicleSigs = savedGroupSignatures.filter(
+      (s) => s.sourceType === 'PAST_CHRONICLE'
+    );
+
+    // 1. Check against current-session previously saved groups (e.g. earlier 10-photo batch)
+    for (const savedSig of currentSessionSavedSigs) {
       for (const currSig of currSigs) {
         const reason = areScorecardSignaturesDuplicate(savedSig, currSig);
         if (reason) {
@@ -381,8 +388,31 @@ export function detectStagedPhotoDuplicates(
       }
     }
 
+    // 3. Check against past chronicles (warning only — testing/re-scan allowed!)
+    if (!foundMatch) {
+      for (const pastSig of pastChronicleSigs) {
+        for (const currSig of currSigs) {
+          const reason = areScorecardSignaturesDuplicate(pastSig, currSig);
+          if (reason) {
+            foundMatch = {
+              matchedLabel: pastSig.sourceLabel,
+              matchedType: 'PAST_CHRONICLE',
+              reason,
+            };
+            break;
+          }
+        }
+        if (foundMatch) break;
+      }
+    }
+
     if (foundMatch) {
       result[entry.id] = foundMatch;
+      // If it only matched a past chronicle (allowed for re-scan/testing), still add to pool so
+      // shooting the same card twice within this session catches the 2nd shot as STAGED_PHOTO.
+      if (foundMatch.matchedType === 'PAST_CHRONICLE') {
+        acceptedStagedPool.push(...currSigs);
+      }
     } else {
       acceptedStagedPool.push(...currSigs);
     }
@@ -499,4 +529,282 @@ export async function clearStagedPhotoDraft(scopeKey: string): Promise<void> {
   } catch {
     // Graceful no-op
   }
+}
+
+// =====================================================================
+// 대회 실록(연대기) 구장명 중심 제목 포맷 & 실록 간 중복 감지 유틸리티
+// =====================================================================
+
+function formatShortKoreanDate(heldAt?: string, isJapanese = false): string {
+  const clean = (heldAt || '').replace(/[^0-9]/g, '');
+  if (clean.length >= 8) {
+    const m = parseInt(clean.slice(4, 6), 10);
+    const d = parseInt(clean.slice(6, 8), 10);
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return isJapanese ? `${m}月${d}日` : `${m}월 ${d}일`;
+    }
+  }
+  if (clean.length >= 6) {
+    const m = parseInt(clean.slice(4, 6), 10);
+    if (m >= 1 && m <= 12) {
+      return isJapanese ? `${m}月` : `${m}월`;
+    }
+  }
+  return heldAt || '';
+}
+
+function isSpecificCourseName(courseName?: string): boolean {
+  const clean = (courseName || '').trim();
+  if (!clean) return false;
+  return !['파크골프장', '골프장', '구장 미지정'].includes(clean);
+}
+
+/**
+ * 대회 실록 한 줄 제목을 'YYYY년 M월 D일 구장명 성적표' 형식으로 포맷합니다.
+ * 기존 '파크골프 시합 성적표' / '스트로크 채점' 등 일반 기본 제목도 실제 구장명으로 자동 표시합니다.
+ */
+export function formatChronicleCourseTitle(
+  chr: { heldAt?: string; title?: string; courseName?: string },
+  isJapanese = false
+): string {
+  const cleanDigits = (chr.heldAt || '').replace(/[^0-9]/g, '');
+  let dateLabel = chr.heldAt || '';
+  let monthNum = 0;
+  if (cleanDigits.length >= 6) {
+    const y = cleanDigits.slice(0, 4);
+    const m = parseInt(cleanDigits.slice(4, 6), 10);
+    monthNum = m;
+    const d = cleanDigits.length >= 8 ? parseInt(cleanDigits.slice(6, 8), 10) : 0;
+    if (isJapanese) {
+      dateLabel = d >= 1 ? `${y}年${m}月${d}日` : `${y}年${m}月`;
+    } else {
+      dateLabel = d >= 1 ? `${y}년 ${m}월 ${d}일` : `${y}년 ${m}월`;
+    }
+  }
+
+  const courseName = (chr.courseName || '').trim();
+  const hasSpecificCourse = isSpecificCourseName(courseName);
+
+  let rawTitle = (chr.title || '').trim();
+  if (!isJapanese && monthNum > 0 && rawTitle.startsWith(`${monthNum}월 `)) {
+    rawTitle = rawTitle.slice(`${monthNum}월 `.length).trim();
+  }
+  // '나우골프 12월 스트로크 채점' 등에서 중간 '12월 ' 제거 후 기본 제목 판별
+  const normalizedTitle =
+    monthNum > 0 ? rawTitle.replace(new RegExp(`\\s*${monthNum}월\\s+`), ' ').trim() : rawTitle;
+
+  const isGenericDefaultTitle =
+    !normalizedTitle ||
+    /^(?:.*?\s+)?(?:파크골프|골프)?\s*(?:시합\s*성적표|스트로크\s*채점|정기\s*대회|사후\s*사진\s*라운드\s*기록)$/i.test(
+      normalizedTitle
+    );
+
+  if (hasSpecificCourse) {
+    if (isGenericDefaultTitle) {
+      const suffix = isJapanese ? '成績表' : '성적표';
+      return dateLabel ? `${dateLabel} ${courseName} ${suffix}` : `${courseName} ${suffix}`;
+    }
+    const courseBase = courseName.replace(/파크골프장$/, '').trim();
+    const alreadyIncludesCourse =
+      rawTitle.includes(courseName) || (courseBase.length >= 2 && rawTitle.includes(courseBase));
+    if (alreadyIncludesCourse) {
+      return dateLabel ? `${dateLabel} ${rawTitle}` : rawTitle;
+    }
+    return dateLabel ? `${dateLabel} ${courseName} · ${rawTitle}` : `${courseName} · ${rawTitle}`;
+  }
+
+  const fallbackTitle = rawTitle || (isJapanese ? '大会成績表' : '시합 성적표');
+  return dateLabel ? `${dateLabel} ${fallbackTitle}` : fallbackTitle;
+}
+
+/**
+ * 과거 저장된 연대기/시합 목록에서 촬영 단계 중복 대조용 ScorecardSignature 목록을 생성합니다.
+ */
+export function buildSignaturesFromPastChronicles(
+  chronicles: Array<{
+    id: string;
+    heldAt?: string;
+    title?: string;
+    courseName?: string;
+    quickScoreSettings?: { selectedCourses?: string[] };
+    rankings?: any[];
+    quickScoreGroups?: any[];
+  }>,
+  excludeChronicleId?: string
+): ScorecardSignature[] {
+  const sigs: ScorecardSignature[] = [];
+  for (const chr of chronicles || []) {
+    if (!chr || (excludeChronicleId && chr.id === excludeChronicleId)) continue;
+    const shortDate = formatShortKoreanDate(chr.heldAt);
+    const label = shortDate ? `${shortDate} 실록` : '기존 실록';
+
+    if (Array.isArray(chr.quickScoreGroups) && chr.quickScoreGroups.length > 0) {
+      let pushedAnyGroup = false;
+      for (const g of chr.quickScoreGroups) {
+        if (!g || !Array.isArray(g.players) || g.players.length === 0) continue;
+        const gSig = buildSignatureFromSavedGroup(g, []);
+        if (gSig.playerNames.length > 0) {
+          sigs.push({ ...gSig, sourceLabel: label, sourceType: 'PAST_CHRONICLE' });
+          pushedAnyGroup = true;
+        }
+      }
+      if (pushedAnyGroup) continue;
+    }
+
+    if (Array.isArray(chr.rankings) && chr.rankings.length > 0) {
+      const playerNames: string[] = [];
+      const reportedTotals: Record<string, number> = {};
+      for (const r of chr.rankings) {
+        const nm = normalizeDedupePlayerName(r?.playerName);
+        if (!nm) continue;
+        if (!playerNames.includes(nm)) playerNames.push(nm);
+        const tot = Number(r?.totalStrokes) || 0;
+        if (tot > 0) reportedTotals[nm] = tot;
+      }
+      if (playerNames.length > 0) {
+        sigs.push({
+          sourceLabel: label,
+          sourceType: 'PAST_CHRONICLE',
+          photoKeys: [],
+          playerNames,
+          courseCodes: getConcreteCourseCodes(
+            normalizeCourseCodesList(chr.quickScoreSettings?.selectedCourses)
+          ),
+          holeScoreEntries: {},
+          reportedTotals,
+        });
+      }
+    }
+  }
+  return sigs;
+}
+
+export interface DuplicateChronicleInfo {
+  originalId: string;
+  originalDateLabel: string;
+  originalTitle: string;
+}
+
+function buildUnifiedChronicleSignature(chr: {
+  id: string;
+  heldAt?: string;
+  quickScoreSettings?: { selectedCourses?: string[] };
+  rankings?: any[];
+  quickScoreGroups?: any[];
+}): ScorecardSignature {
+  const playerNames: string[] = [];
+  const courseCodeSet = new Set<string>();
+  const holeScoreEntries: Record<string, Record<string, number>> = {};
+  const reportedTotals: Record<string, number> = {};
+
+  if (Array.isArray(chr.quickScoreGroups)) {
+    for (const g of chr.quickScoreGroups) {
+      if (!g) continue;
+      const gSig = buildSignatureFromSavedGroup(g, []);
+      for (const cc of gSig.courseCodes) courseCodeSet.add(cc);
+      for (const nm of gSig.playerNames) {
+        if (!playerNames.includes(nm)) playerNames.push(nm);
+        if (gSig.holeScoreEntries[nm]) {
+          holeScoreEntries[nm] = { ...(holeScoreEntries[nm] || {}), ...gSig.holeScoreEntries[nm] };
+        }
+        if (gSig.reportedTotals[nm] && !reportedTotals[nm]) {
+          reportedTotals[nm] = gSig.reportedTotals[nm];
+        }
+      }
+    }
+  }
+
+  for (const sc of normalizeCourseCodesList(chr.quickScoreSettings?.selectedCourses)) {
+    if (!sc.startsWith('ROW')) courseCodeSet.add(sc);
+  }
+
+  if (Array.isArray(chr.rankings)) {
+    for (const r of chr.rankings) {
+      const nm = normalizeDedupePlayerName(r?.playerName);
+      if (!nm) continue;
+      if (!playerNames.includes(nm)) playerNames.push(nm);
+      const tot = Number(r?.totalStrokes) || 0;
+      if (tot > 0 && !reportedTotals[nm]) {
+        reportedTotals[nm] = tot;
+      }
+    }
+  }
+
+  return {
+    sourceLabel: chr.id,
+    sourceType: 'SAVED_GROUP',
+    photoKeys: [],
+    playerNames,
+    courseCodes: Array.from(courseCodeSet),
+    holeScoreEntries,
+    reportedTotals,
+  };
+}
+
+/**
+ * 대회 실록 목록 내에서 같은 스코어카드를 다른 날짜/중복으로 여러 번 등록한 중복 기록을 찾아냅니다.
+ * 우선순위(확정 완료 > 참가자 수 많음 > 사진 포함 > 더 이른 날짜)에 따라 원본 1건은 유지하고 나머지를 중복으로 표시합니다.
+ */
+export function findDuplicateChronicleMap(
+  chronicles: Array<{
+    id: string;
+    heldAt?: string;
+    title?: string;
+    courseName?: string;
+    archivedAt?: string;
+    rankings?: any[];
+    quickScoreGroups?: any[];
+    quickScoreSettings?: { recordStatus?: string; selectedCourses?: string[] };
+    groupPhotoUrl?: string;
+    awardCardUrl?: string;
+    scorecardPhotos?: any[];
+  }>,
+  isJapanese = false
+): Record<string, DuplicateChronicleInfo> {
+  const dupMap: Record<string, DuplicateChronicleInfo> = {};
+  if (!Array.isArray(chronicles) || chronicles.length < 2) return dupMap;
+
+  const items = chronicles.map((chr) => {
+    const sig = buildUnifiedChronicleSignature(chr);
+    const isConfirmed = chr.quickScoreSettings?.recordStatus !== 'DRAFT' ? 1 : 0;
+    const hasPhotos =
+      Boolean(chr.groupPhotoUrl || chr.awardCardUrl) ||
+      (Array.isArray(chr.scorecardPhotos) && chr.scorecardPhotos.length > 0) ||
+      (Array.isArray(chr.quickScoreGroups) &&
+        chr.quickScoreGroups.some((g: any) => Boolean(g?.imageUrl)))
+        ? 1
+        : 0;
+    return { chr, sig, isConfirmed, hasPhotos };
+  });
+
+  // Keep the earliest chronological record as the canonical original (tie-broken by CONFIRMED > players > photos > archivedAt)
+  const ordered = [...items].sort((a, b) => {
+    const dateCmp = (a.chr.heldAt || '').localeCompare(b.chr.heldAt || '');
+    if (dateCmp !== 0) return dateCmp;
+    if (b.isConfirmed !== a.isConfirmed) return b.isConfirmed - a.isConfirmed;
+    if (b.sig.playerNames.length !== a.sig.playerNames.length) {
+      return b.sig.playerNames.length - a.sig.playerNames.length;
+    }
+    if (b.hasPhotos !== a.hasPhotos) return b.hasPhotos - a.hasPhotos;
+    return (a.chr.archivedAt || '').localeCompare(b.chr.archivedAt || '');
+  });
+
+  const accepted: typeof ordered = [];
+  for (const item of ordered) {
+    if (item.sig.playerNames.length === 0) continue;
+    const matchedOrig = accepted.find((acc) =>
+      Boolean(areScorecardSignaturesDuplicate(acc.sig, item.sig))
+    );
+    if (matchedOrig) {
+      dupMap[item.chr.id] = {
+        originalId: matchedOrig.chr.id,
+        originalDateLabel: formatShortKoreanDate(matchedOrig.chr.heldAt, isJapanese),
+        originalTitle: formatChronicleCourseTitle(matchedOrig.chr, isJapanese),
+      };
+    } else {
+      accepted.push(item);
+    }
+  }
+
+  return dupMap;
 }

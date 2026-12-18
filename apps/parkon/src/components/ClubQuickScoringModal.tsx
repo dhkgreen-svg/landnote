@@ -80,8 +80,10 @@ import {
   StagedPhotoDuplicateMatch,
   StagedPhotoEntry,
   buildSignatureFromSavedGroup,
+  buildSignaturesFromPastChronicles,
   clearStagedPhotoDraft,
   detectStagedPhotoDuplicates,
+  formatChronicleCourseTitle,
   loadStagedPhotoDraft,
   saveStagedPhotoDraft,
 } from '@/lib/scorecardPhotoDedupe';
@@ -1018,7 +1020,7 @@ export function ClubQuickScoringModal({
   const [isParsingOcr, setIsParsingOcr] = useState<boolean>(false);
   const [ocrProgress, setOcrProgress] = useState<{ done: number; total: number } | null>(null);
   const [ocrNotice, setOcrNotice] = useState<string>('');
-  const [forceIncludeDupIds, setForceIncludeDupIds] = useState<Record<string, boolean>>({});
+  const [dupOverrideById, setDupOverrideById] = useState<Record<string, 'INCLUDE' | 'EXCLUDE'>>({});
   const [showBatchCheckpointPopup, setShowBatchCheckpointPopup] = useState<boolean>(false);
   const [checkpointDismissedAtCount, setCheckpointDismissedAtCount] = useState<number>(0);
   const [compressProgress, setCompressProgress] = useState<{ done: number; total: number } | null>(null);
@@ -1172,7 +1174,7 @@ export function ClubQuickScoringModal({
       setInputPopupMode(null);
       setStagedPhotos([]);
       clearPreOcrCache();
-      setForceIncludeDupIds({});
+      setDupOverrideById({});
       setShowBatchCheckpointPopup(false);
       setCheckpointDismissedAtCount(0);
       setCompressProgress(null);
@@ -1365,13 +1367,6 @@ export function ClubQuickScoringModal({
             ? `open_tourney_${Date.now()}`
             : `quick_stroke_${Date.now()}`
         );
-        setEventTitle(
-          isIndividual
-            ? `${m}월 사후 사진 라운드 기록`
-            : isOpenTournament
-            ? `${m}월 ${sportMode === 'GOLF' ? '골프' : '파크골프'} 시합 성적표`
-            : `${club?.name || '클럽'} ${m}월 스트로크 채점`
-        );
         const savedHomeId = ParkOnStorage.getHomeCourseId();
         const savedHomeCourse = savedHomeId ? loadedCourses.find((c) => c.id === savedHomeId) : null;
         const formatSavedHome = (c: Course | null | undefined) => {
@@ -1385,6 +1380,15 @@ export function ClubQuickScoringModal({
           formatSavedHome(savedHomeCourse) ||
           (sportMode === 'GOLF' ? '남서울CC' : '구미 동락파크골프장');
         setCourseName(defaultCourse);
+        setEventTitle(
+          isIndividual
+            ? `${m}월 사후 사진 라운드 기록`
+            : defaultCourse && defaultCourse !== '파크골프장'
+            ? `${defaultCourse} 성적표`
+            : isOpenTournament
+            ? `${m}월 ${sportMode === 'GOLF' ? '골프' : '파크골프'} 시합 성적표`
+            : `${club?.name || '클럽'} ${m}월 스트로크 채점`
+        );
         const matchedInit = findBestMatchedCourse(
           defaultCourse,
           loadedCourses,
@@ -1530,6 +1534,14 @@ export function ClubQuickScoringModal({
       : `${course.name}파크골프장`;
     setSelectedCourseId(course.id);
     setCourseName(formattedName);
+    setEventTitle((prevTitle) => {
+      const trimmed = (prevTitle || '').trim();
+      const isGenericOrCourse =
+        !trimmed ||
+        trimmed.endsWith('성적표') ||
+        trimmed.endsWith('스트로크 채점');
+      return isGenericOrCourse ? `${formattedName} 성적표` : prevTitle;
+    });
     const nextFacilityLetters = getFacilityCourseLetters(course);
     const nextSelected = nextFacilityLetters.slice(0, Math.min(2, nextFacilityLetters.length));
     setSelectedCourses(nextSelected);
@@ -2482,12 +2494,20 @@ export function ClubQuickScoringModal({
     void saveStagedPhotoDraft(stagedDraftScopeKey, stagedPhotos);
   }, [isOpen, stagedPhotos, stagedDraftScopeKey, initialChronicle]);
 
-  // 2단계 스마트 중복 판별 (동일 이미지 해시 + OCR 선수/코스/타수 비교, 전반·후반 세트 보호)
+  // 2단계 스마트 중복 판별 (현재 세션 + 과거 저장 실록까지 포함해 동일 이미지·OCR 선수/코스/타수 비교, 전반·후반 세트 보호)
   const savedGroupSignatures = useMemo<ScorecardSignature[]>(() => {
-    return groups.map((g) =>
+    const currentSigs = groups.map((g) =>
       buildSignatureFromSavedGroup(g, savedGroupPhotoKeysRef.current.get(g.groupId) || [])
     );
-  }, [groups]);
+    if (!isOpen || isIndividual) return currentSigs;
+    const pastChronicles = club
+      ? ClubStorage.getClubChronicles(club.id)
+      : isOpenTournament
+      ? openTournamentHistory
+      : [];
+    const pastSigs = buildSignaturesFromPastChronicles(pastChronicles, activeChronicleId);
+    return [...currentSigs, ...pastSigs];
+  }, [groups, isOpen, isIndividual, club, isOpenTournament, openTournamentHistory, activeChronicleId]);
 
   const duplicateInfoById = useMemo<Record<string, StagedPhotoDuplicateMatch>>(() => {
     const preOcrGroupsByKey: Record<string, any[] | undefined> = {};
@@ -2506,9 +2526,20 @@ export function ClubQuickScoringModal({
   }, [stagedPhotos, preOcrStatusMap, savedGroupSignatures, groups.length]);
 
   const effectiveStagedEntries = useMemo(
-    () => stagedPhotos.filter((e) => !duplicateInfoById[e.id] || forceIncludeDupIds[e.id]),
-    [stagedPhotos, duplicateInfoById, forceIncludeDupIds]
+    () =>
+      stagedPhotos.filter((e) => {
+        const dupInfo = duplicateInfoById[e.id];
+        if (!dupInfo) return true;
+        const override = dupOverrideById[e.id];
+        return dupInfo.matchedType === 'PAST_CHRONICLE'
+          ? override !== 'EXCLUDE'
+          : override === 'INCLUDE';
+      }),
+    [stagedPhotos, duplicateInfoById, dupOverrideById]
   );
+  const pastChronicleDupWarningCount = effectiveStagedEntries.filter(
+    (e) => duplicateInfoById[e.id]?.matchedType === 'PAST_CHRONICLE'
+  ).length;
   const excludedDupCount = stagedPhotos.length - effectiveStagedEntries.length;
   const savedCount = groups.length;
   const totalEffectiveCount = savedCount + effectiveStagedEntries.length;
@@ -2907,15 +2938,13 @@ export function ClubQuickScoringModal({
     const stayInPhotoPopup = Boolean(
       options && typeof options === 'object' && 'stayInPhotoPopup' in options && options.stayInPhotoPopup
     );
-    const entriesToProcess = stagedPhotos.filter(
-      (e) => !duplicateInfoById[e.id] || forceIncludeDupIds[e.id]
-    );
+    const entriesToProcess = effectiveStagedEntries;
     const skippedDupCount = stagedPhotos.length - entriesToProcess.length;
 
     if (entriesToProcess.length === 0) {
       setStagedPhotos([]);
       clearPreOcrCache();
-      setForceIncludeDupIds({});
+      setDupOverrideById({});
       setCheckpointDismissedAtCount(0);
       setRestoredDraftCount(0);
       setShowBatchCheckpointPopup(false);
@@ -3032,7 +3061,7 @@ export function ClubQuickScoringModal({
         setActivePhotoIndex(0);
         setStagedPhotos([]);
         clearPreOcrCache();
-        setForceIncludeDupIds({});
+        setDupOverrideById({});
         setCheckpointDismissedAtCount(0);
         setRestoredDraftCount(0);
         void clearStagedPhotoDraft(stagedDraftScopeKey);
@@ -3803,11 +3832,15 @@ export function ClubQuickScoringModal({
                           onClick={() => {
                             const m = new Date().getMonth() + 1;
                             setActiveChronicleId(`open_tourney_${Date.now()}`);
-                            setEventTitle(`${m}월 파크골프 시합 성적표`);
+                            setEventTitle(
+                              courseName && courseName !== '파크골프장'
+                                ? `${courseName} 성적표`
+                                : `${m}월 파크골프 시합 성적표`
+                            );
                             setGroups([]);
                             setStagedPhotos([]);
                             clearPreOcrCache();
-                            setForceIncludeDupIds({});
+                            setDupOverrideById({});
                             setCheckpointDismissedAtCount(0);
                             setRestoredDraftCount(0);
                             setShowBatchCheckpointPopup(false);
@@ -3975,7 +4008,11 @@ export function ClubQuickScoringModal({
                       if (isOpenTournament && groups.length > 0 && stagedPhotos.length === 0) {
                         const m = new Date().getMonth() + 1;
                         setActiveChronicleId(`open_tourney_${Date.now()}`);
-                        setEventTitle(`${m}월 파크골프 시합 성적표`);
+                        setEventTitle(
+                          courseName && courseName !== '파크골프장'
+                            ? `${courseName} 성적표`
+                            : `${m}월 파크골프 시합 성적표`
+                        );
                         setGroups([]);
                         savedGroupPhotoKeysRef.current.clear();
                         setAutoSavedAt('');
@@ -6421,7 +6458,7 @@ export function ClubQuickScoringModal({
                             onClick={() => {
                               clearPreOcrCache();
                               setStagedPhotos([]);
-                              setForceIncludeDupIds({});
+                              setDupOverrideById({});
                               setCheckpointDismissedAtCount(0);
                               setRestoredDraftCount(0);
                               setShowBatchCheckpointPopup(false);
@@ -6455,6 +6492,14 @@ export function ClubQuickScoringModal({
                               ⚠️ 중복 {excludedDupCount}장 제외
                             </span>
                           )}
+                          {pastChronicleDupWarningCount > 0 && (
+                            <span
+                              data-testid="badge-dashboard-past-dup-warning"
+                              className="px-2 py-0.5 rounded-full bg-amber-400 text-stone-950"
+                            >
+                              ⚠️ 기존 실록 중복 {pastChronicleDupWarningCount}장 (진행 가능)
+                            </span>
+                          )}
                           {restoredDraftCount > 0 && (
                             <span className="px-2 py-0.5 rounded-full bg-white/15 border border-white/25 text-emerald-100">
                               🔄 직전 촬영 복구됨
@@ -6471,8 +6516,19 @@ export function ClubQuickScoringModal({
                         {stagedPhotos.map((entry, idx) => {
                           const preSt = preOcrStatusMap[entry.key];
                           const dupInfo = duplicateInfoById[entry.id];
-                          const isForceIncluded = Boolean(forceIncludeDupIds[entry.id]);
-                          const isExcludedDup = Boolean(dupInfo && !isForceIncluded);
+                          const override = dupOverrideById[entry.id];
+                          const isExcludedDup = Boolean(
+                            dupInfo &&
+                              (dupInfo.matchedType === 'PAST_CHRONICLE'
+                                ? override === 'EXCLUDE'
+                                : override !== 'INCLUDE')
+                          );
+                          const isPastChronicleWarning = Boolean(
+                            dupInfo && dupInfo.matchedType === 'PAST_CHRONICLE' && !isExcludedDup
+                          );
+                          const isSameSessionForceIncluded = Boolean(
+                            dupInfo && dupInfo.matchedType !== 'PAST_CHRONICLE' && !isExcludedDup
+                          );
                           const displayNum = savedCount + idx + 1;
 
                           return (
@@ -6481,7 +6537,7 @@ export function ClubQuickScoringModal({
                               data-testid={`staged-photo-item-${idx}`}
                               onClick={() => setZoomedPhotoUrl(entry.src)}
                               className={`relative rounded-2xl overflow-hidden border-2 bg-stone-900 aspect-[4/3] shadow-xs cursor-pointer group ${
-                                isExcludedDup
+                                isExcludedDup || isPastChronicleWarning
                                   ? 'border-amber-500 ring-2 ring-amber-300/70'
                                   : 'border-emerald-500'
                               }`}
@@ -6510,14 +6566,35 @@ export function ClubQuickScoringModal({
                                     data-testid={`btn-toggle-dup-include-${idx}`}
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      setForceIncludeDupIds((prev) => ({ ...prev, [entry.id]: true }));
+                                      setDupOverrideById((prev) => ({ ...prev, [entry.id]: 'INCLUDE' }));
                                     }}
                                     className="px-1.5 py-0.5 rounded bg-stone-950 text-white text-[8.5px] font-black shrink-0 cursor-pointer"
                                   >
                                     포함
                                   </button>
                                 </div>
-                              ) : dupInfo && isForceIncluded ? (
+                              ) : isPastChronicleWarning && dupInfo ? (
+                                <div
+                                  data-testid={`staged-photo-dup-badge-${idx}`}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="absolute bottom-1 left-1 right-1 px-1.5 py-1 rounded-lg bg-amber-400/95 text-stone-950 text-[9px] font-black flex items-center justify-between gap-1 shadow-xs"
+                                >
+                                  <span className="truncate">
+                                    ⚠️ {dupInfo.matchedLabel} 중복
+                                  </span>
+                                  <button
+                                    type="button"
+                                    data-testid={`btn-toggle-dup-include-${idx}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setDupOverrideById((prev) => ({ ...prev, [entry.id]: 'EXCLUDE' }));
+                                    }}
+                                    className="px-1.5 py-0.5 rounded bg-stone-950 text-white text-[8.5px] font-black shrink-0 cursor-pointer"
+                                  >
+                                    제외
+                                  </button>
+                                </div>
+                              ) : isSameSessionForceIncluded ? (
                                 <div
                                   data-testid={`staged-photo-dup-badge-${idx}`}
                                   onClick={(e) => e.stopPropagation()}
@@ -6529,7 +6606,7 @@ export function ClubQuickScoringModal({
                                     data-testid={`btn-toggle-dup-include-${idx}`}
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      setForceIncludeDupIds((prev) => ({ ...prev, [entry.id]: false }));
+                                      setDupOverrideById((prev) => ({ ...prev, [entry.id]: 'EXCLUDE' }));
                                     }}
                                     className="px-1.5 py-0.5 rounded bg-white/20 text-white text-[8.5px] font-black shrink-0 cursor-pointer"
                                   >
@@ -6563,7 +6640,7 @@ export function ClubQuickScoringModal({
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   setStagedPhotos((prev) => prev.filter((item) => item.id !== entry.id));
-                                  setForceIncludeDupIds((prev) => {
+                                  setDupOverrideById((prev) => {
                                     if (!(entry.id in prev)) return prev;
                                     const next = { ...prev };
                                     delete next[entry.id];
@@ -7094,7 +7171,7 @@ export function ClubQuickScoringModal({
                             </span>
                           )}
                           <span className="text-xs sm:text-sm font-black text-stone-900 truncate">
-                            {rec.title}
+                            {formatChronicleCourseTitle(rec)}
                           </span>
                           {!isDraftRec && rec.winnerScore > 0 && (
                             <span className="px-2 py-0.5 rounded-lg bg-amber-300/90 text-stone-950 text-[10.5px] font-black shrink-0">

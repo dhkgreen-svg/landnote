@@ -66,6 +66,10 @@ import { getCourseDualName } from '@/lib/courseLocalization';
 import { calculateTier, getUserCompleted9Holes } from '@/lib/courseBlockTier';
 import { DiamondTierBadge } from '@/components/DiamondTierBadge';
 import { useBackHandler } from '@/lib/backNavigation';
+import {
+  findDuplicateChronicleMap,
+  formatChronicleCourseTitle,
+} from '@/lib/scorecardPhotoDedupe';
 
 const COURSE_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'];
 
@@ -7750,30 +7754,47 @@ ${shareUrl}`;
                           );
                         });
 
-                        const formatChronicleOneLineLabel = (chr: ClubChronicleTournament) => {
-                          const clean = (chr.heldAt || '').replace(/[^0-9]/g, '');
-                          let dateLabel = chr.heldAt || '';
-                          let monthNum = 0;
-                          if (clean.length >= 6) {
-                            const y = clean.slice(0, 4);
-                            const m = parseInt(clean.slice(4, 6), 10);
-                            monthNum = m;
-                            const d = clean.length >= 8 ? parseInt(clean.slice(6, 8), 10) : 1;
-                            if (isJapanese) {
-                              dateLabel = d > 1 ? `${y}年${m}月${d}日` : `${y}年${m}月`;
-                            } else {
-                              dateLabel = d > 1 ? `${y}년 ${m}월 ${d}일` : `${y}년 ${m}월`;
-                            }
-                          }
-                          let rawTitle = (chr.title || chr.courseName || '정기 대회').trim();
-                          if (!isJapanese && monthNum > 0 && rawTitle.startsWith(`${monthNum}월 `)) {
-                            rawTitle = rawTitle.slice(`${monthNum}월 `.length).trim();
-                          }
-                          return dateLabel ? `${dateLabel} ${rawTitle}` : rawTitle;
-                        };
+                        const formatChronicleOneLineLabel = (chr: ClubChronicleTournament) =>
+                          formatChronicleCourseTitle(chr, isJapanese);
+
+                        const duplicateChronicleMap = findDuplicateChronicleMap(rawChronicles, isJapanese);
+                        const duplicateIds = Object.keys(duplicateChronicleMap);
 
                         return (
                           <div className="space-y-2">
+                            {duplicateIds.length > 0 && (
+                              <div
+                                data-testid="banner-duplicate-chronicles"
+                                className="p-2.5 bg-orange-50 border border-orange-300 rounded-2xl flex items-center justify-between gap-2 text-left"
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-[11.5px] font-black text-orange-950">
+                                    ⚠️ 동일한 성적표 중복 기록 {duplicateIds.length}건이 감지되었습니다
+                                  </div>
+                                  <div className="text-[10.5px] font-bold text-orange-800">
+                                    각 기록을 열어 사진·점수를 확인한 뒤 [삭제]하거나 [이걸로 교체]할 수 있습니다.
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  data-testid="btn-cleanup-duplicate-chronicles"
+                                  onClick={() => {
+                                    let latestClub: ParkGolfClub | null = null;
+                                    duplicateIds.forEach((dupId) => {
+                                      const upd = ClubStorage.deleteClubChronicle(selectedClubDetail.id, dupId);
+                                      if (upd) latestClub = upd;
+                                    });
+                                    setClubs(ClubStorage.getAllClubs());
+                                    if (latestClub) setSelectedClubDetail({ ...(latestClub as ParkGolfClub) });
+                                    showToast(`✅ 중복 대회 실록 ${duplicateIds.length}건을 정리했습니다.`);
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-[11px] font-black shrink-0 cursor-pointer shadow-xs transition active:scale-95"
+                                >
+                                  🧹 중복 {duplicateIds.length}건 정리
+                                </button>
+                              </div>
+                            )}
+
                             {(rawChronicles.length >= 4 || Boolean(chronicleSearchTerm)) && (
                               <div className="relative">
                                 <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -7811,44 +7832,99 @@ ${shareUrl}`;
                               <div data-testid="club-detail-chronicle-clean-list" className="space-y-2">
                                 {filteredChronicles.map((chr, idx) => {
                                   const isDraftRec = chr.quickScoreSettings?.recordStatus === 'DRAFT';
+                                  const dupInfo = duplicateChronicleMap[chr.id];
                                   return (
-                                    <button
+                                    <div
                                       key={chr.id}
-                                      type="button"
-                                      data-testid={`btn-open-club-chronicle-${idx}`}
-                                      onClick={() => {
-                                        setEditingChronicle(chr);
-                                        setQuickScoringClub(selectedClubDetail);
-                                      }}
-                                      className={`w-full px-3.5 py-3 rounded-2xl border-2 flex items-center justify-between gap-2.5 text-left cursor-pointer transition active:scale-[0.99] shadow-2xs ${
-                                        isDraftRec
+                                      className={`w-full px-3 py-2.5 rounded-2xl border-2 space-y-2 transition shadow-2xs ${
+                                        dupInfo
+                                          ? 'bg-orange-50/75 border-orange-400 hover:bg-orange-100/70'
+                                          : isDraftRec
                                           ? 'bg-amber-50/80 hover:bg-amber-100/70 border-amber-400'
                                           : 'bg-white hover:bg-emerald-50/70 border-stone-200 hover:border-emerald-400'
                                       }`}
                                     >
-                                      <div className="min-w-0 flex-1 flex items-center gap-1.5">
-                                        {isDraftRec && (
-                                          <span className="px-1.5 py-0.5 rounded-md bg-amber-500 text-stone-950 text-[10px] font-black shrink-0">
-                                            ✏️ 수정중
-                                          </span>
-                                        )}
-                                        <span
-                                          data-testid={`label-club-chronicle-${idx}`}
-                                          className="text-xs sm:text-sm font-black text-stone-900 truncate"
-                                        >
-                                          {formatChronicleOneLineLabel(chr)}
-                                        </span>
-                                      </div>
-                                      <span
-                                        className={`px-2.5 py-1.5 rounded-xl text-[11px] font-black shrink-0 shadow-2xs ${
-                                          isDraftRec
-                                            ? 'bg-amber-500 text-stone-950'
-                                            : 'bg-emerald-700 text-white'
-                                        }`}
+                                      <button
+                                        type="button"
+                                        data-testid={`btn-open-club-chronicle-${idx}`}
+                                        onClick={() => {
+                                          setEditingChronicle(chr);
+                                          setQuickScoringClub(selectedClubDetail);
+                                        }}
+                                        className="w-full min-w-0 flex items-center justify-between gap-2 text-left cursor-pointer"
                                       >
-                                        {isJapanese ? '開く ▶' : '열기 ▶'}
-                                      </span>
-                                    </button>
+                                        <div className="min-w-0 flex-1 flex items-center gap-1.5">
+                                          {isDraftRec && (
+                                            <span className="px-1.5 py-0.5 rounded-md bg-amber-500 text-stone-950 text-[10px] font-black shrink-0">
+                                              ✏️ 수정중
+                                            </span>
+                                          )}
+                                          <span
+                                            data-testid={`label-club-chronicle-${idx}`}
+                                            className="text-xs sm:text-sm font-black text-stone-900 truncate"
+                                          >
+                                            {formatChronicleOneLineLabel(chr)}
+                                          </span>
+                                        </div>
+                                        <span
+                                          className={`px-2.5 py-1.5 rounded-xl text-[11px] font-black shrink-0 shadow-2xs ${
+                                            isDraftRec
+                                              ? 'bg-amber-500 text-stone-950'
+                                              : 'bg-emerald-700 text-white'
+                                          }`}
+                                        >
+                                          {isJapanese ? '開く ▶' : '열기 ▶'}
+                                        </span>
+                                      </button>
+                                      {dupInfo && (
+                                        <div className="pt-1.5 border-t border-orange-200 flex items-center justify-between gap-1.5 flex-wrap">
+                                          <span
+                                            data-testid={`badge-dup-chronicle-${idx}`}
+                                            className="px-2 py-0.5 rounded-md bg-orange-600 text-white text-[10px] font-black"
+                                          >
+                                            ⚠️ 중복 ({dupInfo.originalDateLabel} 최초 기록과 동일)
+                                          </span>
+                                          <div className="flex items-center gap-1.5 shrink-0">
+                                            <button
+                                              type="button"
+                                              data-testid={`btn-replace-orig-chronicle-${idx}`}
+                                              onClick={() => {
+                                                const upd = ClubStorage.deleteClubChronicle(
+                                                  selectedClubDetail.id,
+                                                  dupInfo.originalId
+                                                );
+                                                setClubs(ClubStorage.getAllClubs());
+                                                if (upd) setSelectedClubDetail({ ...upd });
+                                                showToast(
+                                                  `🔄 앞선 ${dupInfo.originalDateLabel} 기록을 삭제하고 이 기록으로 교체했습니다!`
+                                                );
+                                              }}
+                                              className="px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10.5px] font-black cursor-pointer shadow-2xs"
+                                              title={`앞선 ${dupInfo.originalDateLabel} 원본을 지우고 이 새 기록을 남깁니다`}
+                                            >
+                                              🔄 이걸로 교체
+                                            </button>
+                                            <button
+                                              type="button"
+                                              data-testid={`btn-delete-dup-chronicle-${idx}`}
+                                              onClick={() => {
+                                                const upd = ClubStorage.deleteClubChronicle(
+                                                  selectedClubDetail.id,
+                                                  chr.id
+                                                );
+                                                setClubs(ClubStorage.getAllClubs());
+                                                if (upd) setSelectedClubDetail({ ...upd });
+                                                showToast('🗑️ 중복 대회 실록을 삭제했습니다.');
+                                              }}
+                                              className="px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10.5px] font-black cursor-pointer shadow-2xs"
+                                              title="이 중복 실록 삭제"
+                                            >
+                                              🗑️ 삭제
+                                            </button>
+                                          </div>
+                                        </div>
+                                      )}
+                                    </div>
                                   );
                                 })}
                               </div>
