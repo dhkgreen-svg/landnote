@@ -117,13 +117,21 @@ export function Header() {
             const disp = String(lp.displayName || 'プレーヤー').trim();
             const isReal = isLikelyKoreanRealName(disp);
             const curProf = ParkOnStorage.getUserProfile() || {};
+            const lineUid = `line_${lp.userId}`;
+            const needsNameConfirm = (() => {
+              try {
+                return localStorage.getItem(`parkon_social_name_confirmed_${lineUid}`) !== '1';
+              } catch {
+                return true;
+              }
+            })();
             ParkOnStorage.saveUserProfile({
               ...curProf,
               userName: curProf.userName && !isPlaceholderName(curProf.userName) ? curProf.userName : disp,
               ...(isReal ? { realName: disp } : {}),
-            });
+            }, needsNameConfirm);
             ParkOnStorage.setKakaoUser({
-              id: `line_${lp.userId}`,
+              id: lineUid,
               nickname: disp,
               realName: isReal ? disp : curProf.realName || '',
               aliasName: !isReal ? disp : '',
@@ -131,20 +139,18 @@ export function Header() {
               profileImageUrl: lp.pictureUrl || '',
               provider: 'line',
               connectedAt: new Date().toISOString(),
-            });
+            }, needsNameConfirm);
             getOrGenerateMemberCode(true);
-            syncMemberDataToCloud(true).catch(() => {});
+            if (!needsNameConfirm) {
+              syncMemberDataToCloud(true).catch(() => {});
+            } else {
+              setSocialConfirmCtx({
+                userId: lineUid,
+                provider: 'line',
+                suggestedName: disp,
+              });
+            }
             checkUser();
-            const lineUid = `line_${lp.userId}`;
-            try {
-              if (localStorage.getItem(`parkon_social_name_confirmed_${lineUid}`) !== '1') {
-                setSocialConfirmCtx({
-                  userId: lineUid,
-                  provider: 'line',
-                  suggestedName: disp,
-                });
-              }
-            } catch {}
           }
         } catch {}
         sp.delete('line_auth_profile');

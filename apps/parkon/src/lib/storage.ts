@@ -470,7 +470,7 @@ export const ParkOnStorage = {
     }
   },
 
-  setKakaoUser(user: KakaoAuthUser | null): void {
+  setKakaoUser(user: KakaoAuthUser | null, skipSync = false): void {
     if (typeof window === 'undefined') return;
     try {
       if (user) {
@@ -487,7 +487,7 @@ export const ParkOnStorage = {
           ...currentProfile,
           userName: effectiveName,
           kakaoUser: user,
-        });
+        }, skipSync);
       } else {
         localStorage.removeItem(STORAGE_KEYS.KAKAO_USER);
         const currentProfile = this.getUserProfile();
@@ -495,7 +495,7 @@ export const ParkOnStorage = {
           ...currentProfile,
           userName: '파크골퍼',
           kakaoUser: null,
-        });
+        }, skipSync);
       }
     } catch (e) {
       console.error('Failed to set kakao user:', e);

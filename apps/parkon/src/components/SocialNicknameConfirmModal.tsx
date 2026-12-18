@@ -55,8 +55,13 @@ export function SocialNicknameConfirmModal({
     return () => clearTimeout(timer);
   }, [isOpen, suggestedName]);
 
+  const handleDismiss = () => {
+    syncMemberDataToCloud(true).catch(() => {});
+    onClose();
+  };
+
   // 3중 뒤로가기 LIFO 스택 등록 (조건부 return 이전에 반드시 호출)
-  useBackHandler(isOpen, onClose);
+  useBackHandler(isOpen, handleDismiss);
   if (!isOpen) return null;
 
   const providerLabel =
@@ -117,7 +122,7 @@ export function SocialNicknameConfirmModal({
             ? existingProfile.nationalGrade
             : '정회원',
         clubName: existingProfile?.clubName || '',
-      });
+      }, true);
 
       const existingKakao = ParkOnStorage.getKakaoUser();
       const updatedKakao: KakaoAuthUser = {
@@ -130,7 +135,7 @@ export function SocialNicknameConfirmModal({
         clubAliases: existingKakao?.clubAliases || {},
         connectedAt: existingKakao?.connectedAt || new Date().toISOString(),
       };
-      ParkOnStorage.setKakaoUser(updatedKakao);
+      ParkOnStorage.setKakaoUser(updatedKakao, true);
 
       if (typeof window !== 'undefined') {
         localStorage.setItem('parkon_welcomed', 'true');
@@ -145,8 +150,13 @@ export function SocialNicknameConfirmModal({
       syncSelfPlayerNameToActiveRound(cleanName);
       getOrGenerateMemberCode(true);
 
-      confirmSocialNicknameInSupabase(cleanName).catch(() => {});
-      syncMemberDataToCloud(true).catch(() => {});
+      await Promise.race([
+        Promise.allSettled([
+          syncMemberDataToCloud(true),
+          confirmSocialNicknameInSupabase(cleanName),
+        ]),
+        new Promise((resolve) => setTimeout(resolve, 2500)),
+      ]);
 
       window.dispatchEvent(new Event('storage'));
       window.dispatchEvent(
@@ -167,7 +177,7 @@ export function SocialNicknameConfirmModal({
     <div
       data-testid="modal-social-nickname-confirm"
       className="fixed inset-0 z-[115] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
-      onClick={onClose}
+      onClick={handleDismiss}
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -178,7 +188,7 @@ export function SocialNicknameConfirmModal({
           <button
             type="button"
             data-testid="btn-back-social-confirm"
-            onClick={onClose}
+            onClick={handleDismiss}
             className="px-2.5 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-black cursor-pointer shrink-0 transition"
           >
             ← 이전
@@ -193,7 +203,7 @@ export function SocialNicknameConfirmModal({
           <button
             type="button"
             data-testid="btn-close-social-confirm"
-            onClick={onClose}
+            onClick={handleDismiss}
             aria-label="닫기"
             className="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer shrink-0 transition"
           >

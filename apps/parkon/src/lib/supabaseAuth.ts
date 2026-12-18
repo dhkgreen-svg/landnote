@@ -269,6 +269,17 @@ export async function hydrateParkOnFromSupabaseUser(user: User): Promise<void> {
     )
   );
 
+  // 최초 1회 소셜 로그인 시: 닉네임 1칸 확인 미니 팝업 안내 (이미 확인 완료했거나 클라우드 복원된 기존 회원은 생략)
+  const confirmedKey = `parkon_social_name_confirmed_${user.id}`;
+  let isNameAlreadyConfirmed = Boolean(meta.parkon_social_name_confirmed) || Boolean(cloudMemberCode);
+  try {
+    if (localStorage.getItem(confirmedKey) === '1') {
+      isNameAlreadyConfirmed = true;
+    }
+  } catch {}
+
+  const skipInitialCloudSync = !isNameAlreadyConfirmed;
+
   ParkOnStorage.saveUserProfile({
     ...existingProfile,
     userName: resolvedDisplayName,
@@ -276,7 +287,7 @@ export async function hydrateParkOnFromSupabaseUser(user: User): Promise<void> {
     ...(effectivePhone ? { phoneNumber: effectivePhone } : {}),
     ...(user.email ? { email: user.email } : {}),
     ...(nextNicknames.length > 0 ? { nicknames: nextNicknames } : {}),
-  });
+  }, skipInitialCloudSync);
 
   const providerName = String(user.app_metadata?.provider || 'kakao');
   const socialAuthUser: KakaoAuthUser = {
@@ -292,16 +303,7 @@ export async function hydrateParkOnFromSupabaseUser(user: User): Promise<void> {
     provider: providerName === 'google' ? ('google' as any) : 'kakao',
     connectedAt: existingKakao?.connectedAt || new Date().toISOString(),
   };
-  ParkOnStorage.setKakaoUser(socialAuthUser);
-
-  // 최초 1회 소셜 로그인 시: 닉네임 1칸 확인 미니 팝업 안내 (이미 확인 완료했거나 클라우드 복원된 기존 회원은 생략)
-  const confirmedKey = `parkon_social_name_confirmed_${user.id}`;
-  let isNameAlreadyConfirmed = Boolean(meta.parkon_social_name_confirmed) || Boolean(cloudMemberCode);
-  try {
-    if (localStorage.getItem(confirmedKey) === '1') {
-      isNameAlreadyConfirmed = true;
-    }
-  } catch {}
+  ParkOnStorage.setKakaoUser(socialAuthUser, skipInitialCloudSync);
 
   if (!isNameAlreadyConfirmed) {
     try {
@@ -324,7 +326,7 @@ export async function hydrateParkOnFromSupabaseUser(user: User): Promise<void> {
     } catch {}
   }
 
-  // 3. 내부 계정 키 자동 동기화 및 소셜 계정 영구 바인딩
+  // 3. 내부 계정 키 자동 동기화 및 소셜 계정 영구 바인딩 (최초 이름 확인이 남은 경우 확인 완료 후 업로드)
   const ensuredCode = localMemberCode || getOrGenerateMemberCode(true);
   if (alreadyHydratedUid !== user.id) {
     sessionStorage.setItem(SOCIAL_HYDRATED_KEY, user.id);
@@ -339,7 +341,9 @@ export async function hydrateParkOnFromSupabaseUser(user: User): Promise<void> {
         })
         .catch(() => {});
     }
-    syncMemberDataToCloud().catch(() => {});
+    if (isNameAlreadyConfirmed) {
+      syncMemberDataToCloud().catch(() => {});
+    }
     window.dispatchEvent(new Event('parkon_profile_updated'));
     window.dispatchEvent(new Event('parkon_member_synced'));
   }
