@@ -2748,18 +2748,15 @@ export function ClubQuickScoringModal({
     }
   };
 
-  const handleScanCapture = useCallback(
-    (croppedDataUrl: string) => {
-      const entry: StagedPhotoEntry = {
-        id: `sp_scan_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        src: croppedDataUrl,
-        key: getPhotoOcrKey(croppedDataUrl),
-      };
-      setStagedPhotos((prev) => [...prev, entry]);
-      void getOrStartSinglePhotoOcr(entry.src, false);
-    },
-    [getOrStartSinglePhotoOcr]
-  );
+  const handleScanCapture = (croppedDataUrl: string) => {
+    const entry: StagedPhotoEntry = {
+      id: `sp_scan_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      src: croppedDataUrl,
+      key: getPhotoOcrKey(croppedDataUrl),
+    };
+    setStagedPhotos((prev) => [...prev, entry]);
+    void getOrStartSinglePhotoOcr(entry.src, false);
+  };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);

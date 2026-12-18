@@ -326,7 +326,7 @@ export default function RootLayout({
                   safeChunkReload();
                 }
               });
-              var TARGET_BUILD_VER = '20261219_01';
+              var TARGET_BUILD_VER = '20261219_02';
               var currentVer = localStorage.getItem('parkon_build_ver');
               if (currentVer !== TARGET_BUILD_VER) {
                 localStorage.setItem('parkon_build_ver', TARGET_BUILD_VER);
