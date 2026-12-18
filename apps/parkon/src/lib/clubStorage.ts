@@ -702,9 +702,19 @@ export const ClubStorage = {
       (room.groups?.reduce((acc, g) => acc + (g.players?.length || 0), 0) || 0) +
       room.waitingPool.filter((p) => !p.waitNumber).length;
 
-    // 현장 게스트 또는 현장 인원 추가 시 대회 정원(targetTotalPlayers) 자동 확장 (10인 제한 초과 수용)
-    if (room.targetTotalPlayers && currentActiveCount >= room.targetTotalPlayers) {
-      room.targetTotalPlayers = currentActiveCount + 1;
+    const isFixedQuota =
+      room.recruitPolicy === 'FIXED_QUOTA' &&
+      Boolean(room.targetTotalPlayers && room.targetTotalPlayers > 0);
+    let waitNumber: number | undefined = undefined;
+
+    if (isFixedQuota && room.targetTotalPlayers && currentActiveCount >= room.targetTotalPlayers) {
+      if (isGuest) {
+        // 현장 게스트는 정원 자동 확장 수용
+        room.targetTotalPlayers = currentActiveCount + 1;
+      } else {
+        // 일반 신청자는 정원 초과 시 대기자 번호 자동 부여
+        waitNumber = room.waitingPool.filter((p) => Boolean(p.waitNumber)).length + 1;
+      }
     }
 
     const newPlayer: ClubPlayer = {
@@ -717,6 +727,7 @@ export const ClubStorage = {
       holesCompleted: 0,
       gender: player.gender || 'M',
       handicapTier: player.handicapTier || 'INTERMEDIATE',
+      ...(waitNumber ? { waitNumber } : {}),
     };
 
     room.waitingPool.push(newPlayer);
@@ -1557,6 +1568,7 @@ export const ClubStorage = {
     selectedCourseLetters: string[];
     groupCount?: number;
     targetTotalPlayers?: number;
+    recruitPolicy?: 'OPEN_ALL' | 'FIXED_QUOTA';
     clubId?: string;
     clubName?: string;
     tournamentType?: 'CLUB_MATCH' | 'REGIONAL_OPEN' | 'CLUB_INTERNAL';
@@ -1615,6 +1627,9 @@ export const ClubStorage = {
       ? `신페리오 방식(${totalHolesCount}홀 중 ${(totalHolesCount / 9) * 6}개 숨은 홀 핸디캡 산출 / 기준 Par ${(totalHolesCount / 9) * 33}), 컨시드 1클럽 샤프트 길이 이내 인정, OB 시 2벌타 후 특설티 진행`
       : `정통 스트로크 최저타수 순위(${totalHolesCount}홀 / 기준 Par ${(totalHolesCount / 9) * 33}), 동타 시 마지막 9홀 백카운트 우선, 컨시드 1클럽 샤프트 길이 이내 인정, OB 시 2벌타 후 특설티 진행`;
 
+    const effectivePolicy: 'OPEN_ALL' | 'FIXED_QUOTA' =
+      params.recruitPolicy || (params.targetTotalPlayers ? 'FIXED_QUOTA' : 'OPEN_ALL');
+
     const newRoom: ClubEventRoom = {
       id,
       clubId: params.clubId,
@@ -1641,7 +1656,9 @@ export const ClubStorage = {
       hostName: params.hostName.trim() || '총무',
       selectedCourseLetters: letters,
       totalHoles: totalHolesCount,
-      targetTotalPlayers: params.targetTotalPlayers || cnt * 4,
+      recruitPolicy: effectivePolicy,
+      targetTotalPlayers:
+        effectivePolicy === 'OPEN_ALL' ? undefined : (params.targetTotalPlayers || cnt * 4),
       entryFee: params.entryFee ?? 10000,
       bankAccount: params.bankAccount?.trim() || '농협 352-1234-5678 김대희(총무)',
       gameMode: effectiveGameMode,
@@ -2372,11 +2389,18 @@ ${link}`;
       rulesInfo += isJapanese ? `\n📌 大会ルール: ${room.gameRuleNotes}` : `\n📌 대회 룰: ${room.gameRuleNotes}`;
     }
 
+    const isOpenAll = room.recruitPolicy === 'OPEN_ALL' || !room.targetTotalPlayers;
     if (isJapanese) {
-      return `⛳ [PARKY (パキ) クラブ招集招待]\n\n🏆 ${room.title}\n📍 コース: ${room.courseName}\n👥 参加人数: ${totalCurrentPlayers}名 / ${room.targetTotalPlayers}名 (${room.groups.length}組 編成)${feeInfo}${rulesInfo}\n\n以下のリンクから自分の組を確認し、リアルタイム電光掲示板へご参加ください:\n${link}`;
+      const countLine = isOpenAll
+        ? `👥 参加人数: 現在 ${totalCurrentPlayers}名 応募中 (定員無制限・自由募集)`
+        : `👥 参加人数: ${totalCurrentPlayers}名 / 先着定員 ${room.targetTotalPlayers}名 (${room.groups.length}組 編成)`;
+      return `⛳ [PARKY (パキ) クラブ招集招待]\n\n🏆 ${room.title}\n📍 コース: ${room.courseName}\n${countLine}${feeInfo}${rulesInfo}\n\n以下のリンクから自分の組を確認し、リアルタイム電光掲示板へご参加ください:\n${link}`;
     }
 
-    return `⛳ [파키 앱 (PARKY APP) 클럽 모임 초대]\n\n🏆 ${room.title}\n📍 구장: ${room.courseName}\n👥 참가 인원: ${totalCurrentPlayers}명 / ${room.targetTotalPlayers}명 (${room.groups.length}개 조 편성)${feeInfo}${rulesInfo}\n\n아래 링크를 누르면 본인 조 확인 및 실시간 스코어보드로 입장합니다:\n${link}`;
+    const countLine = isOpenAll
+      ? `👥 참가 인원: 현재 ${totalCurrentPlayers}명 신청 (정원 무제한 자유 모집)`
+      : `👥 참가 인원: ${totalCurrentPlayers}명 / 선착순 정원 ${room.targetTotalPlayers}명 (${room.groups.length}개 조 편성)`;
+    return `⛳ [파키 앱 (PARKY APP) 클럽 모임 초대]\n\n🏆 ${room.title}\n📍 구장: ${room.courseName}\n${countLine}${feeInfo}${rulesInfo}\n\n아래 링크를 누르면 본인 조 확인 및 실시간 스코어보드로 입장합니다:\n${link}`;
   },
 
   // 12. 대회 최종 결과 텍스트 리포트 생성 (총무 복사용)

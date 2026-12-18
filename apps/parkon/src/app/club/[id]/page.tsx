@@ -4361,8 +4361,20 @@ ${origin}/club/${room.id}`;
 
                 <div className="bg-white/10 p-3.5 rounded-2xl backdrop-blur-xs border border-white/10 space-y-2 text-xs">
                   <div className="flex items-center justify-between text-purple-200 font-bold">
-                    <span>{isJapanese ? '募集定員' : '모집 예정 정원'}</span>
-                    <span className="text-amber-300 font-black">{room.targetTotalPlayers || 10}{isJapanese ? '人 (3組編成予定)' : '명 (3개 조 편성 예정)'}</span>
+                    <span>
+                      {room.recruitPolicy === 'OPEN_ALL' || !room.targetTotalPlayers
+                        ? (isJapanese ? '募集方式' : '모집 방식')
+                        : (isJapanese ? '募集定員' : '모집 정원')}
+                    </span>
+                    <span className="text-amber-300 font-black">
+                      {room.recruitPolicy === 'OPEN_ALL' || !room.targetTotalPlayers
+                        ? (isJapanese
+                            ? `定員無制限 自由募集 (現在 ${(room.waitingPool?.length || 0) + room.groups.reduce((a, g) => a + g.players.length, 0)}名 応募)`
+                            : `정원 무제한 자유 모집 (현재 ${(room.waitingPool?.length || 0) + room.groups.reduce((a, g) => a + g.players.length, 0)}명 신청)`)
+                        : (isJapanese
+                            ? `先着定員 ${room.targetTotalPlayers}名 (${Math.ceil(room.targetTotalPlayers / 4)}組編成予定)`
+                            : `선착순 정원 ${room.targetTotalPlayers}명 (${Math.ceil(room.targetTotalPlayers / 4)}개 조 편성 예정)`)}
+                    </span>
                   </div>
                   <p className="text-[11px] text-stone-300 leading-relaxed font-medium">
                     {isJapanese

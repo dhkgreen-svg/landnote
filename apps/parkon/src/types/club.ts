@@ -93,6 +93,7 @@ export interface ClubEventRoom {
   selectedCourseLetters: string[]; // ['A', 'B']
   totalHoles: number;  // 18
   targetTotalPlayers?: number; // 예상 정원 (자유 인원 시 선택 사항)
+  recruitPolicy?: 'OPEN_ALL' | 'FIXED_QUOTA'; // 정원 무제한 자유 모집 vs 정원 제한 선착순
   entryFee?: number;   // [NEW] 1인 참가비 (예: 10000원, 0이면 무료)
   bankAccount?: string; // [NEW] 총무 입금 계좌 안내 (예: '농협 352-1234-5678-93 홍길동')
   startMode?: 'SEQUENTIAL' | 'SHOTGUN'; // [NEW] 'SEQUENTIAL' (1번홀 순차 출발) | 'SHOTGUN' (전 홀 동시 분산 출발)

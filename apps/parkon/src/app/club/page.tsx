@@ -654,6 +654,25 @@ export default function ClubGatheringHomePage() {
   const [hostName, setHostName] = useState('김총무');
   const [targetPlayers, setTargetPlayers] = useState<number>(30); // 기본 30명 (대표님 요청)
   const [recruitPolicy, setRecruitPolicy] = useState<'OPEN_ALL' | 'FIXED_QUOTA'>('OPEN_ALL');
+  const [recruitPolicyPopup, setRecruitPolicyPopup] = useState<'OPEN_ALL' | 'FIXED_QUOTA' | null>(null);
+  const [tempQuotaInput, setTempQuotaInput] = useState<number>(30);
+  useBackHandler(Boolean(recruitPolicyPopup), () => setRecruitPolicyPopup(null));
+  const formatOptimalGroupSummary = (count: number, isJa: boolean): string => {
+    const opt = ClubStorage.calculateOptimalGroups(count);
+    const k = opt.groupCount;
+    const fourCount = Math.max(0, count - 3 * k);
+    const threeCount = Math.max(0, 4 * k - count);
+    if (isJa) {
+      if (count <= 4) return `計 1組 (${count}人)`;
+      if (threeCount === 0) return `計 ${k}組 (4人組 ${fourCount}組)`;
+      if (fourCount === 0) return `計 ${k}組 (3人組 ${threeCount}組)`;
+      return `計 ${k}組 (4人組 ${fourCount}組 + 3人組 ${threeCount}組)`;
+    }
+    if (count <= 4) return `총 1개 조 (${count}명)`;
+    if (threeCount === 0) return `총 ${k}개 조 (4인 조 ${fourCount}개 조)`;
+    if (fourCount === 0) return `총 ${k}개 조 (3인 조 ${threeCount}개 조)`;
+    return `총 ${k}개 조 (4인 ${fourCount}개 조 + 3인 ${threeCount}개 조)`;
+  };
   const [groupCount, setGroupCount] = useState<number>(8);
   const [selectedLetters, setSelectedLetters] = useState<string[]>(['A', 'B']);
   const [entryFee, setEntryFee] = useState<number>(10000); // 1인 참가비 (기본 10,000원)
@@ -1170,13 +1189,16 @@ export default function ClubGatheringHomePage() {
       pClubs = list.length > 0 ? list : undefined;
     }
 
+    const effectivePolicy: 'OPEN_ALL' | 'FIXED_QUOTA' =
+      tournamentType === 'CLUB_MATCH' ? 'FIXED_QUOTA' : recruitPolicy;
+
     const calculatedTotal = tournamentType === 'CLUB_MATCH'
       ? matchTeamCount * playersPerTeam
-      : targetPlayers;
+      : (effectivePolicy === 'FIXED_QUOTA' ? targetPlayers : undefined);
 
     const calculatedGroups = tournamentType === 'CLUB_MATCH'
-      ? Math.ceil(calculatedTotal / 4)
-      : (Number(groupCount) || 5);
+      ? Math.ceil((calculatedTotal || 8) / 4)
+      : (effectivePolicy === 'FIXED_QUOTA' ? (Number(groupCount) || Math.ceil(targetPlayers / 4)) : 4);
 
     const newRoom = ClubStorage.createRoom({
       title: title || `${course.name} 정기 모임`,
@@ -1186,6 +1208,7 @@ export default function ClubGatheringHomePage() {
       selectedCourseLetters: selectedLetters,
       groupCount: calculatedGroups,
       targetTotalPlayers: calculatedTotal,
+      recruitPolicy: effectivePolicy,
       clubId: linkedClub?.id,
       clubName: linkedClub?.name,
       tournamentType,
@@ -3848,20 +3871,37 @@ ${shareUrl}`;
                   </div>
 
                   {/* 참가 인원 현황 프로그레스 */}
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-[11px] font-bold">
-                      <span className="text-stone-600">
-                        {isJapanese ? <>現在の登録人数: <strong>{totalPlayers}名</strong> / 定員 {targetCapacity}名</> : <>현재 등록 인원: <strong>{totalPlayers}명</strong> / 정원 {targetCapacity}명</>}
-                      </span>
-                      <span className="text-purple-700 font-black">{percent}%</span>
-                    </div>
-                    <div className="w-full bg-stone-100 h-2 rounded-full overflow-hidden">
-                      <div
-                        className="bg-gradient-to-r from-purple-500 to-indigo-600 h-full rounded-full transition-all duration-500"
-                        style={{ width: `${percent}%` }}
-                      />
-                    </div>
-                  </div>
+                  {(() => {
+                    const isOpenAll = room.recruitPolicy === 'OPEN_ALL' || !room.targetTotalPlayers;
+                    if (isOpenAll) {
+                      return (
+                        <div className="flex items-center justify-between bg-purple-50/70 border border-purple-200 rounded-xl px-3 py-1.5 text-[11px] font-bold">
+                          <span className="text-stone-700">
+                            {isJapanese ? <>現在の応募人数: <strong className="text-purple-900">計 {totalPlayers}名</strong></> : <>현재 신청 인원: <strong className="text-purple-900">총 {totalPlayers}명</strong></>}
+                          </span>
+                          <span className="bg-emerald-100 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-md font-black text-[10px]">
+                            {isJapanese ? '定員無制限 自由募集' : '정원 무제한 자유 모집'}
+                          </span>
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[11px] font-bold">
+                          <span className="text-stone-600">
+                            {isJapanese ? <>現在の登録人数: <strong>{totalPlayers}名</strong> / 先着定員 {targetCapacity}名</> : <>현재 등록 인원: <strong>{totalPlayers}명</strong> / 선착순 정원 {targetCapacity}명</>}
+                          </span>
+                          <span className="text-purple-700 font-black">{percent}%</span>
+                        </div>
+                        <div className="w-full bg-stone-100 h-2 rounded-full overflow-hidden">
+                          <div
+                            className="bg-gradient-to-r from-purple-500 to-indigo-600 h-full rounded-full transition-all duration-500"
+                            style={{ width: `${percent}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* 6단계 대회 진행 타임라인 바 (컴팩트) */}
                   <TournamentTimelineBar room={room} compact />
@@ -12191,6 +12231,7 @@ ${shareUrl}`;
       {/* ========================================================================= */}
       {showCreateModal && (() => {
         const handleCloseCreateModal = () => {
+          setRecruitPolicyPopup(null);
           setShowCreateModal(false);
           if (createModalSource === 'MANAGING_CLUB' && tournamentClubId) {
             const cl = clubs.find((c) => c.id === tournamentClubId);
@@ -12259,7 +12300,7 @@ ${shareUrl}`;
                     : 'bg-white text-stone-700 hover:bg-stone-200 text-xs font-bold border border-stone-300'
                 }`}
               >
-                <span>② 몇 명이</span>
+                <span>{isJapanese ? '② 参加人数' : '② 인원수'}</span>
               </button>
               <span className="text-stone-400 font-black">➔</span>
               <button
@@ -12880,7 +12921,7 @@ ${shareUrl}`;
                   onClick={() => setTournamentWizardStep(2)}
                   className="w-2/3 min-h-[54px] py-3 bg-purple-700 hover:bg-purple-800 text-white font-black text-sm sm:text-base rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer active:scale-98 transition"
                 >
-                  <span>다음: 참가 인원 선택 (몇 명이) ➔</span>
+                  <span>{isJapanese ? '確認' : '확인'}</span>
                 </button>
               </div>
             </div>
@@ -12982,184 +13023,92 @@ ${shareUrl}`;
                 </div>
               ) : (
                 (() => {
-                  const opt = ClubStorage.calculateOptimalGroups(targetPlayers);
-                  const k = opt.groupCount;
-                  const fourCount = Math.max(0, targetPlayers - 3 * k);
-                  const threeCount = Math.max(0, 4 * k - targetPlayers);
-
-                  let summaryText = '';
-                  if (isJapanese) {
-                    if (targetPlayers <= 4) {
-                      summaryText = `計 1組 (${targetPlayers}人)`;
-                    } else if (threeCount === 0) {
-                      summaryText = `計 ${k}組 (4人組 ${fourCount}組)`;
-                    } else if (fourCount === 0) {
-                      summaryText = `計 ${k}組 (3人組 ${threeCount}組)`;
-                    } else {
-                      summaryText = `計 ${k}組 (4人組 ${fourCount}組 + 3人組 ${threeCount}組)`;
-                    }
-                  } else {
-                    if (targetPlayers <= 4) {
-                      summaryText = `총 1개 조 (${targetPlayers}명)`;
-                    } else if (threeCount === 0) {
-                      summaryText = `총 ${k}개 조 (4인 조 ${fourCount}개 조)`;
-                    } else if (fourCount === 0) {
-                      summaryText = `총 ${k}개 조 (3인 조 ${threeCount}개 조)`;
-                    } else {
-                      summaryText = `총 ${k}개 조 (4인 ${fourCount}개 조 + 3인 ${threeCount}개 조)`;
-                    }
-                  }
+                  const summaryText = formatOptimalGroupSummary(targetPlayers, isJapanese);
 
                   return (
                     <div className="space-y-2.5 bg-purple-50/70 p-3.5 rounded-2xl border border-purple-200">
-                      {/* 1. 모집 방식 선택 (자유 모집 vs 정원 제한) */}
-                      <div className="space-y-1">
+                      {/* 1. 모집 방식 선택 (정원 무제한 자유 모집 vs 정원 제한 선착순 — 클릭 시 설정 팝업 열림) */}
+                      <div className="space-y-1.5">
                         <div className="flex items-center justify-between">
                           <span className="text-xs font-black text-stone-800 flex items-center gap-1.5">
                             <Users className="w-4 h-4 text-purple-700" />
                             <span>{isJapanese ? '参加人数募集方式' : '참가 인원 모집 방식'}</span>
                           </span>
-                          <span className="text-purple-700 font-bold text-[10px]">{isJapanese ? '幹事集計・カスタム割当' : '총무 집계 및 맞춤 배정'}</span>
+                          <span className="text-purple-700 font-bold text-[10px]">
+                            {isJapanese ? '方式選択で設定ポップアップ表示' : '방식 선택 시 설정 팝업 열림'}
+                          </span>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                        <div className="grid grid-cols-2 gap-2 pt-0.5">
                           <button
                             type="button"
-                            onClick={() => setRecruitPolicy('OPEN_ALL')}
-                            className={`py-2 px-2 rounded-xl text-xs font-black border transition cursor-pointer flex flex-col items-center justify-center text-center ${
+                            data-testid="btn-recruit-open-all"
+                            onClick={() => {
+                              setRecruitPolicy('OPEN_ALL');
+                              setRecruitPolicyPopup('OPEN_ALL');
+                            }}
+                            className={`py-3 px-2 rounded-xl text-xs font-black border transition cursor-pointer flex flex-col items-center justify-center text-center min-h-[64px] ${
                               recruitPolicy === 'OPEN_ALL'
-                                ? 'bg-purple-700 text-white border-purple-800 shadow-xs'
+                                ? 'bg-purple-700 text-white border-purple-800 shadow-sm'
                                 : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
                             }`}
                           >
-                            <span>{isJapanese ? '👥 全会員対象 自由募集' : '👥 전 회원 대상 자유 모집'}</span>
-                            <span className="text-[9px] opacity-90 mt-0.5">{isJapanese ? '(定員無制限・自由受付・推奨)' : '(인원 무제한 자율 접수 · 권장)'}</span>
+                            <span>{isJapanese ? '👥 定員無制限 自由募集' : '👥 정원 무제한 자유 모집'}</span>
+                            <span className="text-[10px] opacity-90 mt-1">
+                              {isJapanese ? '(応募者全員を自動登録)' : '(신청한 인원 전원 자동 입력)'}
+                            </span>
                           </button>
 
                           <button
                             type="button"
-                            onClick={() => setRecruitPolicy('FIXED_QUOTA')}
-                            className={`py-2 px-2 rounded-xl text-xs font-black border transition cursor-pointer flex flex-col items-center justify-center text-center ${
+                            data-testid="btn-recruit-fixed-quota"
+                            onClick={() => {
+                              setTempQuotaInput(targetPlayers > 0 ? targetPlayers : 30);
+                              setRecruitPolicyPopup('FIXED_QUOTA');
+                            }}
+                            className={`py-3 px-2 rounded-xl text-xs font-black border transition cursor-pointer flex flex-col items-center justify-center text-center min-h-[64px] ${
                               recruitPolicy === 'FIXED_QUOTA'
-                                ? 'bg-purple-700 text-white border-purple-800 shadow-xs'
+                                ? 'bg-purple-700 text-white border-purple-800 shadow-sm'
                                 : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
                             }`}
                           >
                             <span>{isJapanese ? '🎯 定員制限 先着順' : '🎯 정원 제한 선착순'}</span>
-                            <span className="text-[9px] opacity-90 mt-0.5">{isJapanese ? '(目標人数で締切)' : '(목표 인원 마감)'}</span>
+                            <span className="text-[10px] opacity-90 mt-1">
+                              {isJapanese ? '(指定定員で先着締切)' : '(지정 정원 선착순 마감)'}
+                            </span>
                           </button>
                         </div>
                       </div>
 
-                      {/* 안내 문구 배너 */}
-                      <div className="p-2.5 rounded-xl bg-purple-100/70 border border-purple-200 text-[11px] text-purple-950 font-medium leading-relaxed">
-                        {isJapanese ? (
-                          recruitPolicy === 'OPEN_ALL' ? (
-                            <>
-                              📢 <strong>全会員自由募集</strong>: 開設後すぐにクラブ全会員を対象に参加募集が開始されます。締切後に幹事が参加人数を集計し、<strong>ゲスト(招待者)や当日参加者</strong>を追加して3〜4人の最適組に柔軟に一括編成します。
-                            </>
-                          ) : (
-                            <>
-                              🎯 <strong>定員制限モード</strong>: 設定された定員まで先着順で受け付け、超過分はキャンセル待ち名簿に自動配置されます。
-                            </>
-                          )
-                        ) : (
-                          recruitPolicy === 'OPEN_ALL' ? (
-                            <>
-                              📢 <strong>전 회원 자유 모집</strong>: 개설 즉시 클럽 전 회원을 대상으로 참가 신청이 열립니다. 신청 마감 후 총무가 신청 인원을 집계하고, <strong>게스트(초청자)나 현장 참가자</strong>를 추가하여 3~4인 최적 조로 유연하게 일괄 배정합니다.
-                            </>
-                          ) : (
-                            <>
-                              🎯 <strong>정원 제한 모드</strong>: 설정된 정원까지만 선착순 접수되며, 초과 신청자는 대기자 명단에 자동 배치됩니다.
-                            </>
-                          )
-                        )}
-                      </div>
-
-                      {/* 4의 배수 대형 원터치 칩 그리드 (6070 시니어 맞춤) */}
-                      <div className="space-y-1">
-                        <span className="text-[11px] font-bold text-stone-700">⚡ 4의 배수 원터치 정원 선택:</span>
-                        <div className="grid grid-cols-2 gap-1.5 pt-0.5">
-                          {[
-                            { count: 4, label: '4명 (1개 조)' },
-                            { count: 8, label: '8명 (2개 조)' },
-                            { count: 12, label: '12명 (3개 조)' },
-                            { count: 16, label: '16명 (4개 조)' },
-                            { count: 20, label: '20명 (5개 조)' },
-                            { count: 24, label: '24명 (6개 조)' },
-                            { count: 28, label: '28명 (7개 조)' },
-                            { count: 32, label: '32명 (8개 조)' },
-                            { count: 36, label: '36명 (9개 조)' },
-                            { count: 40, label: '40명 (10개 조)' },
-                          ].map((item) => {
-                            const isSelected = targetPlayers === item.count;
-                            return (
-                              <button
-                                key={`chip-${item.count}`}
-                                type="button"
-                                onClick={() => {
-                                  setTargetPlayers(item.count);
-                                  setGroupCount(item.count / 4);
-                                }}
-                                className={`py-3 px-3 min-h-[52px] rounded-xl text-xs sm:text-sm font-black border transition cursor-pointer flex items-center justify-between active:scale-98 ${
-                                  isSelected
-                                    ? 'bg-purple-800 text-white border-purple-900 shadow-md ring-2 ring-purple-400'
-                                    : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'
-                                }`}
-                              >
-                                <span>👥 {item.label}</span>
-                                {isSelected && <span className="font-black text-yellow-300 text-sm">✓</span>}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {/* 인원수 미세 조절 (+ / - 버튼 및 직접 입력) */}
-                      <div className="bg-white p-3.5 rounded-xl border border-purple-200 space-y-2">
-                        <div className="flex items-center justify-between text-xs font-bold text-stone-700">
-                          <span>{recruitPolicy === 'OPEN_ALL' ? (isJapanese ? '予想参加人数 (基準値)' : '기타 인원 직접 조절') : (isJapanese ? '最大参加定員' : '최대 참가 정원')}</span>
-                          <span className="text-purple-800 font-bold">+ / - 버튼 또는 직접 입력</span>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-3">
-                          <button
-                            type="button"
-                            onClick={() => handleTargetPlayersChange(Math.max(1, targetPlayers - 1))}
-                            className="w-14 h-14 min-h-[52px] rounded-xl bg-purple-100 hover:bg-purple-200 active:scale-95 text-purple-900 flex items-center justify-center font-black text-3xl border border-purple-300 transition cursor-pointer shadow-xs shrink-0"
-                            title={isJapanese ? '1人減らす' : '1명 내림'}
-                          >
-                            <Minus className="w-6 h-6 stroke-[3]" />
-                          </button>
-
-                          <div className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 bg-purple-50/70 rounded-xl border-2 border-purple-400 text-center min-h-[52px]">
-                            <input
-                              type="number"
-                              min={1}
-                              max={999}
-                              value={targetPlayers}
-                              onChange={(e) => handleTargetPlayersChange(Number(e.target.value))}
-                              className="w-20 text-center text-3xl font-black text-purple-950 bg-transparent focus:outline-none"
-                            />
-                            <span className="text-lg font-black text-purple-800">{isJapanese ? '人' : '명'}</span>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => handleTargetPlayersChange(Math.min(999, targetPlayers + 1))}
-                            className="w-14 h-14 min-h-[52px] rounded-xl bg-purple-700 hover:bg-purple-800 active:scale-95 text-white flex items-center justify-center font-black text-3xl border border-purple-800 transition cursor-pointer shadow-md shrink-0"
-                            title={isJapanese ? '1人増やす' : '1명 올림'}
-                          >
-                            <Plus className="w-6 h-6 stroke-[3]" />
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* 3~4인 최적 조 편성 요약 */}
-                      <div className="bg-purple-100 p-3 rounded-xl border border-purple-300 text-xs sm:text-sm font-black text-purple-950 flex items-center justify-between">
-                        <span>🎯 {targetPlayers}{isJapanese ? '人基準 最適組編成:' : '명 기준 최적 조 편성:'}</span>
-                        <span className="text-purple-800 font-extrabold text-sm">{summaryText}</span>
-                      </div>
+                      {/* 2. 현재 적용된 인원 설정 1줄 요약 (클릭 시 설정 팝업 재오픈) */}
+                      <button
+                        type="button"
+                        data-testid="btn-recruit-summary-reopen"
+                        onClick={() => {
+                          if (recruitPolicy === 'FIXED_QUOTA') {
+                            setTempQuotaInput(targetPlayers > 0 ? targetPlayers : 30);
+                            setRecruitPolicyPopup('FIXED_QUOTA');
+                          } else {
+                            setRecruitPolicyPopup('OPEN_ALL');
+                          }
+                        }}
+                        className="w-full bg-white hover:bg-purple-50 p-3 rounded-xl border border-purple-300 flex items-center justify-between gap-2 text-xs font-black text-purple-950 cursor-pointer transition text-left"
+                      >
+                        <span>
+                          {recruitPolicy === 'OPEN_ALL'
+                            ? (isJapanese ? '👥 定員無制限 自由募集 適用中' : '👥 정원 무제한 자유 모집 적용됨')
+                            : (isJapanese ? '🎯 定員制限 先着順 適用中' : '🎯 정원 제한 선착순 적용됨')}
+                        </span>
+                        <span className={`px-2.5 py-1 rounded-lg text-[11px] font-black shrink-0 ${
+                          recruitPolicy === 'OPEN_ALL'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-purple-100 text-purple-800'
+                        }`}>
+                          {recruitPolicy === 'OPEN_ALL'
+                            ? (isJapanese ? '応募者全員自動入力 (無制限)' : '지원자 전원 자동 입력 (무제한)')
+                            : (isJapanese ? `先着 ${targetPlayers}名 (${summaryText})` : `선착순 정원 ${targetPlayers}명 (${summaryText})`)}
+                        </span>
+                      </button>
                     </div>
                   );
                 })()
@@ -13365,6 +13314,149 @@ ${shareUrl}`;
             </form>
           </div>
         </div>
+        );
+      })()}
+
+      {/* ------------------------------------------------------------------------- */}
+      {/* SUB-MODAL: 참가 인원 모집 방식 단계별 전용 팝업 (정원 무제한 자유 모집 vs 정원 제한 선착순) */}
+      {/* ------------------------------------------------------------------------- */}
+      {recruitPolicyPopup && (() => {
+        const safeQuota = Math.max(1, Math.min(999, tempQuotaInput || 1));
+        const popupSummaryText = formatOptimalGroupSummary(safeQuota, isJapanese);
+        return (
+          <div
+            className="fixed inset-0 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+            style={{ zIndex: 99999 }}
+          >
+            <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl border border-purple-200 overflow-hidden flex flex-col">
+              {/* 상단 헤더 */}
+              <div className="bg-gradient-to-r from-purple-800 to-indigo-900 text-white p-4 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRecruitPolicyPopup(null)}
+                  className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-black cursor-pointer shrink-0"
+                >
+                  ← {isJapanese ? '戻る' : '이전'}
+                </button>
+                <h3 className="font-extrabold text-sm sm:text-base truncate">
+                  {recruitPolicyPopup === 'OPEN_ALL'
+                    ? (isJapanese ? '👥 定員無制限 自由募集' : '👥 정원 무제한 자유 모집')
+                    : (isJapanese ? '🎯 定員制限 先着順 人数設定' : '🎯 정원 제한 선착순 인원 설정')}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setRecruitPolicyPopup(null)}
+                  className="text-purple-200 hover:text-white p-1 rounded-lg cursor-pointer shrink-0"
+                  aria-label="닫기"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* 본문 */}
+              <div className="p-4 space-y-4 text-stone-800">
+                {recruitPolicyPopup === 'OPEN_ALL' ? (
+                  <div className="bg-purple-50/80 border border-purple-200 rounded-2xl p-4 space-y-2 text-xs sm:text-sm leading-relaxed">
+                    <div className="font-black text-purple-950 text-sm">
+                      📢 {isJapanese ? '応募者全員を制限なく自動登録します' : '지원한 인원 전원을 제한 없이 자동 입력합니다'}
+                    </div>
+                    <p className="text-stone-700 font-medium">
+                      {isJapanese
+                        ? '事前の上限人数を設定せず、参加申請した会員・ゲスト全員がそのまま大会名簿へ自動登録されます。大会カードとダッシュボードには現在の累計申請人数(計 ○名 応募)が自動表示されます。'
+                        : '정원 상한 없이 참가를 신청한 회원과 게스트 전원이 대회 명단에 자동으로 입력되며, 대회 카드와 대시보드에 실제 지원 총인원(총 ○명 신청)이 자동 집계되어 표시됩니다.'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <p className="text-xs font-bold text-stone-600">
+                      {isJapanese
+                        ? '先着順で締め切る最大定員を設定してください。（超過時はキャンセル待ちへ自動登録）'
+                        : '선착순으로 마감할 최대 정원 숫자를 입력하세요. (정원 초과 신청 시 대기자 명단으로 자동 배치됩니다)'}
+                    </p>
+
+                    <div className="bg-purple-50/70 p-3.5 rounded-2xl border border-purple-200 space-y-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setTempQuotaInput(Math.max(1, safeQuota - 1))}
+                          className="w-14 h-14 min-h-[52px] rounded-xl bg-white hover:bg-purple-100 active:scale-95 text-purple-900 flex items-center justify-center font-black text-3xl border border-purple-300 transition cursor-pointer shadow-xs shrink-0"
+                          title={isJapanese ? '1人減らす' : '1명 내림'}
+                        >
+                          <Minus className="w-6 h-6 stroke-[3]" />
+                        </button>
+
+                        <div className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 bg-white rounded-xl border-2 border-purple-500 text-center min-h-[52px]">
+                          <input
+                            type="number"
+                            min={1}
+                            max={999}
+                            value={tempQuotaInput}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              setTempQuotaInput(Number.isNaN(val) ? 1 : Math.max(0, Math.min(999, val)));
+                            }}
+                            className="w-24 text-center text-3xl font-black text-purple-950 bg-transparent focus:outline-none"
+                          />
+                          <span className="text-lg font-black text-purple-800">{isJapanese ? '人' : '명'}</span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setTempQuotaInput(Math.min(999, safeQuota + 1))}
+                          className="w-14 h-14 min-h-[52px] rounded-xl bg-purple-700 hover:bg-purple-800 active:scale-95 text-white flex items-center justify-center font-black text-3xl border border-purple-800 transition cursor-pointer shadow-md shrink-0"
+                          title={isJapanese ? '1人増やす' : '1명 올림'}
+                        >
+                          <Plus className="w-6 h-6 stroke-[3]" />
+                        </button>
+                      </div>
+
+                      <div className="bg-purple-100 p-3 rounded-xl border border-purple-300 text-xs sm:text-sm font-black text-purple-950 flex items-center justify-between">
+                        <span>🎯 {isJapanese ? `先着定員 ${safeQuota}名` : `선착순 정원 ${safeQuota}명`}</span>
+                        <span className="text-purple-800 font-extrabold">➔ {popupSummaryText}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 하단 버튼 */}
+              <div className="p-4 pt-0 flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => setRecruitPolicyPopup(null)}
+                  className="w-1/3 min-h-[50px] py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-sm rounded-xl cursor-pointer transition border border-stone-300"
+                >
+                  ← {isJapanese ? '戻る' : '이전'}
+                </button>
+                {recruitPolicyPopup === 'OPEN_ALL' ? (
+                  <button
+                    type="button"
+                    data-testid="btn-confirm-open-all"
+                    onClick={() => {
+                      setRecruitPolicy('OPEN_ALL');
+                      setRecruitPolicyPopup(null);
+                    }}
+                    className="w-2/3 min-h-[50px] py-2.5 bg-purple-700 hover:bg-purple-800 text-white font-black text-sm rounded-xl shadow-md cursor-pointer transition"
+                  >
+                    {isJapanese ? '確認' : '확인'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="btn-confirm-fixed-quota"
+                    onClick={() => {
+                      setRecruitPolicy('FIXED_QUOTA');
+                      handleTargetPlayersChange(safeQuota);
+                      setRecruitPolicyPopup(null);
+                    }}
+                    className="w-2/3 min-h-[50px] py-2.5 bg-purple-700 hover:bg-purple-800 text-white font-black text-sm rounded-xl shadow-md cursor-pointer transition"
+                  >
+                    {isJapanese ? `確認 (${safeQuota}名 適用)` : `확인 (${safeQuota}명 적용)`}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
         );
       })()}
 
@@ -15590,9 +15682,11 @@ ${shareUrl}`;
                     <span className="truncate">{createdSuccessRoom.title}</span>
                   </span>
                   <span className="text-[10px] font-black bg-purple-200/80 text-purple-900 px-2 py-0.5 rounded-md shrink-0">
-                    {isJapanese
-                      ? `${createdSuccessRoom.targetTotalPlayers || 30}人規模`
-                      : `${createdSuccessRoom.targetTotalPlayers || 30}명 규모`}
+                    {createdSuccessRoom.recruitPolicy === 'OPEN_ALL' || !createdSuccessRoom.targetTotalPlayers
+                      ? (isJapanese ? '定員無制限 自由募集' : '정원 무제한 자유 모집')
+                      : (isJapanese
+                          ? `先着定員 ${createdSuccessRoom.targetTotalPlayers}名`
+                          : `선착순 정원 ${createdSuccessRoom.targetTotalPlayers}명`)}
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-purple-200/60">
