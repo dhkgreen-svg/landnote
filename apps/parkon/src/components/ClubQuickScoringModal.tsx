@@ -75,6 +75,16 @@ import {
   drawStandardNewPerioHolesForCourse,
   validateNewPerioCourseHoles,
 } from '@/lib/newPerioSealer';
+import {
+  ScorecardSignature,
+  StagedPhotoDuplicateMatch,
+  StagedPhotoEntry,
+  buildSignatureFromSavedGroup,
+  clearStagedPhotoDraft,
+  detectStagedPhotoDuplicates,
+  loadStagedPhotoDraft,
+  saveStagedPhotoDraft,
+} from '@/lib/scorecardPhotoDedupe';
 
 export interface QuickScorePlayer {
   id: string;
@@ -1003,11 +1013,23 @@ export function ClubQuickScoringModal({
   const isDeletedRef = useRef<boolean>(false);
 
   // Photo staging before OCR
-  const [stagedPhotos, setStagedPhotos] = useState<string[]>([]);
+  const [stagedPhotos, setStagedPhotos] = useState<StagedPhotoEntry[]>([]);
   const [lastPhotoSource, setLastPhotoSource] = useState<'CAMERA' | 'GALLERY'>('CAMERA');
   const [isParsingOcr, setIsParsingOcr] = useState<boolean>(false);
   const [ocrProgress, setOcrProgress] = useState<{ done: number; total: number } | null>(null);
   const [ocrNotice, setOcrNotice] = useState<string>('');
+  const [forceIncludeDupIds, setForceIncludeDupIds] = useState<Record<string, boolean>>({});
+  const [showBatchCheckpointPopup, setShowBatchCheckpointPopup] = useState<boolean>(false);
+  const [checkpointDismissedAtCount, setCheckpointDismissedAtCount] = useState<number>(0);
+  const [compressProgress, setCompressProgress] = useState<{ done: number; total: number } | null>(null);
+  const [restoredDraftCount, setRestoredDraftCount] = useState<number>(0);
+  const savedGroupPhotoKeysRef = useRef<Map<string, string[]>>(new Map());
+  const draftHydratedScopeRef = useRef<string | null>(null);
+  const stagedDraftScopeKey = isIndividual
+    ? 'individual'
+    : club
+    ? `club:${club.id}`
+    : 'open_tournament';
 
   // Parsed or manually entered groups
   const [groups, setGroups] = useState<QuickScoreGroup[]>([]);
@@ -1150,6 +1172,13 @@ export function ClubQuickScoringModal({
       setInputPopupMode(null);
       setStagedPhotos([]);
       clearPreOcrCache();
+      setForceIncludeDupIds({});
+      setShowBatchCheckpointPopup(false);
+      setCheckpointDismissedAtCount(0);
+      setCompressProgress(null);
+      setRestoredDraftCount(0);
+      savedGroupPhotoKeysRef.current.clear();
+      draftHydratedScopeRef.current = null;
       setOcrNotice('');
       setSavedArchiveMsg('');
       setEditingPlayerCtx(null);
@@ -1467,6 +1496,7 @@ export function ClubQuickScoringModal({
   useBackHandler(Boolean(isOpen && confirmDeleteChronicle), () => setConfirmDeleteChronicle(false));
   useBackHandler(Boolean(isOpen && editingPlayerCtx), () => setEditingPlayerCtx(null));
   useBackHandler(Boolean(isOpen && generatedCardUrl), () => setGeneratedCardUrl(null));
+  useBackHandler(Boolean(isOpen && showBatchCheckpointPopup), () => setShowBatchCheckpointPopup(false));
   useBackHandler(Boolean(isOpen && zoomedPhotoUrl), () => setZoomedPhotoUrl(null));
 
   const matchedCourseObj = useMemo(
@@ -2289,6 +2319,176 @@ export function ClubQuickScoringModal({
     isResultConfirmed,
   ]);
 
+  const MAX_PARALLEL_OCR_WORKERS = 4;
+
+  const acquireOcrWorkerSlot = (): Promise<void> => {
+    if (preOcrActiveWorkersRef.current < MAX_PARALLEL_OCR_WORKERS) {
+      preOcrActiveWorkersRef.current += 1;
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      preOcrWaitQueueRef.current.push(() => {
+        preOcrActiveWorkersRef.current += 1;
+        resolve();
+      });
+    });
+  };
+
+  const releaseOcrWorkerSlot = () => {
+    preOcrActiveWorkersRef.current = Math.max(0, preOcrActiveWorkersRef.current - 1);
+    const nextWaiter = preOcrWaitQueueRef.current.shift();
+    if (nextWaiter) nextWaiter();
+  };
+
+  const requestSinglePhotoOcrApi = async (photoSrc: string): Promise<{ ok: boolean; groups: any[] }> => {
+    await acquireOcrWorkerSlot();
+    try {
+      const callOnce = async () => {
+        const res = await fetch('/api/scorecard/ocr', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            images: [photoSrc],
+            clubMemberNames,
+            strictMode: true,
+            targetCourses: selectedCourses,
+            courseNameHint: courseName,
+          }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      };
+
+      let data: any;
+      try {
+        data = await callOnce();
+      } catch {
+        await new Promise((r) => setTimeout(r, 400));
+        data = await callOnce();
+      }
+
+      const rawGroups: any[] = Array.isArray(data?.groups) ? data.groups : [];
+      const hasValidPlayers = rawGroups.some((g) => Array.isArray(g?.players) && g.players.length > 0);
+      return { ok: hasValidPlayers, groups: rawGroups };
+    } catch {
+      return { ok: false, groups: [] };
+    } finally {
+      releaseOcrWorkerSlot();
+    }
+  };
+
+  const getOrStartSinglePhotoOcr = (
+    photoSrc: string,
+    forceRetryIfFailed = false
+  ): Promise<{ ok: boolean; groups: any[] }> => {
+    const key = getPhotoOcrKey(photoSrc);
+    const existing = preOcrTaskMapRef.current.get(key);
+    if (existing) {
+      if (existing.status === 'DONE' || existing.status === 'LOADING') {
+        return existing.promise;
+      }
+      if (!forceRetryIfFailed) {
+        return existing.promise;
+      }
+      preOcrTaskMapRef.current.delete(key);
+    }
+
+    setPreOcrStatusMap((prev) => ({ ...prev, [key]: 'LOADING' }));
+    const taskRecord: {
+      status: 'LOADING' | 'DONE' | 'FAILED';
+      promise: Promise<{ ok: boolean; groups: any[] }>;
+      groups?: any[];
+    } = {
+      status: 'LOADING',
+      promise: Promise.resolve({ ok: false, groups: [] }),
+    };
+
+    const promise = requestSinglePhotoOcrApi(photoSrc).then((outcome) => {
+      taskRecord.status = outcome.ok ? 'DONE' : 'FAILED';
+      taskRecord.groups = outcome.groups;
+      setPreOcrStatusMap((prev) => ({ ...prev, [key]: outcome.ok ? 'DONE' : 'FAILED' }));
+      return outcome;
+    });
+
+    taskRecord.promise = promise;
+    preOcrTaskMapRef.current.set(key, taskRecord);
+    return promise;
+  };
+
+  const stagedPhotosCountRef = useRef<number>(0);
+  stagedPhotosCountRef.current = stagedPhotos.length;
+
+  // 🔄 촬영 대기열(stagedPhotos) IndexedDB 자동 복구 & 자동 저장 (6시간 TTL)
+  useEffect(() => {
+    if (!isOpen || initialChronicle) return;
+    let cancelled = false;
+    const scopeKey = stagedDraftScopeKey;
+    loadStagedPhotoDraft(scopeKey)
+      .then((entries) => {
+        if (cancelled) return;
+        draftHydratedScopeRef.current = scopeKey;
+        if (entries.length > 0 && stagedPhotosCountRef.current === 0) {
+          setStagedPhotos(entries);
+          setRestoredDraftCount(entries.length);
+          entries.forEach((entry) => {
+            void getOrStartSinglePhotoOcr(entry.src, false);
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          draftHydratedScopeRef.current = scopeKey;
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, stagedDraftScopeKey, initialChronicle?.id]);
+
+  useEffect(() => {
+    if (!isOpen || initialChronicle) return;
+    if (draftHydratedScopeRef.current !== stagedDraftScopeKey) return;
+    void saveStagedPhotoDraft(stagedDraftScopeKey, stagedPhotos);
+  }, [isOpen, stagedPhotos, stagedDraftScopeKey, initialChronicle]);
+
+  // 2단계 스마트 중복 판별 (동일 이미지 해시 + OCR 선수/코스/타수 비교, 전반·후반 세트 보호)
+  const savedGroupSignatures = useMemo<ScorecardSignature[]>(() => {
+    return groups.map((g) =>
+      buildSignatureFromSavedGroup(g, savedGroupPhotoKeysRef.current.get(g.groupId) || [])
+    );
+  }, [groups]);
+
+  const duplicateInfoById = useMemo<Record<string, StagedPhotoDuplicateMatch>>(() => {
+    const preOcrGroupsByKey: Record<string, any[] | undefined> = {};
+    for (const entry of stagedPhotos) {
+      const task = preOcrTaskMapRef.current.get(entry.key);
+      if (task?.status === 'DONE' && Array.isArray(task.groups)) {
+        preOcrGroupsByKey[entry.key] = task.groups;
+      }
+    }
+    return detectStagedPhotoDuplicates(
+      stagedPhotos,
+      preOcrGroupsByKey,
+      savedGroupSignatures,
+      groups.length
+    );
+  }, [stagedPhotos, preOcrStatusMap, savedGroupSignatures, groups.length]);
+
+  const effectiveStagedEntries = useMemo(
+    () => stagedPhotos.filter((e) => !duplicateInfoById[e.id] || forceIncludeDupIds[e.id]),
+    [stagedPhotos, duplicateInfoById, forceIncludeDupIds]
+  );
+  const excludedDupCount = stagedPhotos.length - effectiveStagedEntries.length;
+  const savedCount = groups.length;
+  const totalEffectiveCount = savedCount + effectiveStagedEntries.length;
+  const preDoneCount = effectiveStagedEntries.filter(
+    (entry) => preOcrStatusMap[entry.key] === 'DONE'
+  ).length;
+  const preLoadingCount = effectiveStagedEntries.filter(
+    (entry) => preOcrStatusMap[entry.key] === 'LOADING'
+  ).length;
+
   if (!isOpen || (!isIndividual && !isOpenTournament && !club)) return null;
 
   const handleLoadSavedOpenTournament = (
@@ -2469,117 +2669,46 @@ export function ClubQuickScoringModal({
     }
   };
 
-  const MAX_PARALLEL_OCR_WORKERS = 4;
-
-  const acquireOcrWorkerSlot = (): Promise<void> => {
-    if (preOcrActiveWorkersRef.current < MAX_PARALLEL_OCR_WORKERS) {
-      preOcrActiveWorkersRef.current += 1;
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      preOcrWaitQueueRef.current.push(() => {
-        preOcrActiveWorkersRef.current += 1;
-        resolve();
-      });
-    });
-  };
-
-  const releaseOcrWorkerSlot = () => {
-    preOcrActiveWorkersRef.current = Math.max(0, preOcrActiveWorkersRef.current - 1);
-    const nextWaiter = preOcrWaitQueueRef.current.shift();
-    if (nextWaiter) nextWaiter();
-  };
-
-  const requestSinglePhotoOcrApi = async (photoSrc: string): Promise<{ ok: boolean; groups: any[] }> => {
-    await acquireOcrWorkerSlot();
-    try {
-      const callOnce = async () => {
-        const res = await fetch('/api/scorecard/ocr', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            images: [photoSrc],
-            clubMemberNames,
-            strictMode: true,
-            targetCourses: selectedCourses,
-            courseNameHint: courseName,
-          }),
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      };
-
-      let data: any;
-      try {
-        data = await callOnce();
-      } catch {
-        await new Promise((r) => setTimeout(r, 400));
-        data = await callOnce();
-      }
-
-      const rawGroups: any[] = Array.isArray(data?.groups) ? data.groups : [];
-      const hasValidPlayers = rawGroups.some((g) => Array.isArray(g?.players) && g.players.length > 0);
-      return { ok: hasValidPlayers, groups: rawGroups };
-    } catch {
-      return { ok: false, groups: [] };
-    } finally {
-      releaseOcrWorkerSlot();
-    }
-  };
-
-  const getOrStartSinglePhotoOcr = (
-    photoSrc: string,
-    forceRetryIfFailed = false
-  ): Promise<{ ok: boolean; groups: any[] }> => {
-    const key = getPhotoOcrKey(photoSrc);
-    const existing = preOcrTaskMapRef.current.get(key);
-    if (existing) {
-      if (existing.status === 'DONE' || existing.status === 'LOADING') {
-        return existing.promise;
-      }
-      if (!forceRetryIfFailed) {
-        return existing.promise;
-      }
-      preOcrTaskMapRef.current.delete(key);
-    }
-
-    setPreOcrStatusMap((prev) => ({ ...prev, [key]: 'LOADING' }));
-    const taskRecord: {
-      status: 'LOADING' | 'DONE' | 'FAILED';
-      promise: Promise<{ ok: boolean; groups: any[] }>;
-      groups?: any[];
-    } = {
-      status: 'LOADING',
-      promise: Promise.resolve({ ok: false, groups: [] }),
-    };
-
-    const promise = requestSinglePhotoOcrApi(photoSrc).then((outcome) => {
-      taskRecord.status = outcome.ok ? 'DONE' : 'FAILED';
-      taskRecord.groups = outcome.groups;
-      setPreOcrStatusMap((prev) => ({ ...prev, [key]: outcome.ok ? 'DONE' : 'FAILED' }));
-      return outcome;
-    });
-
-    taskRecord.promise = promise;
-    preOcrTaskMapRef.current.set(key, taskRecord);
-    return promise;
-  };
-
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
     setOcrNotice('');
+    const stagedBefore = stagedPhotosCountRef.current;
+    let processedCount = 0;
     try {
-      const compressed = await Promise.all(files.map((f) => compressImageToDataUrl(f)));
-      setStagedPhotos((prev) => [...prev, ...compressed]);
-      // ⚡ [속도 혁명 - 정확도 100% 유지]: 다음 사진을 찍거나 썸네일을 확인하는 동안 백그라운드에서 즉시 AI 선발 판독 시작!
-      compressed.forEach((src) => {
-        void getOrStartSinglePhotoOcr(src, false);
-      });
+      if (files.length > 1) {
+        setCompressProgress({ done: 0, total: files.length });
+      }
+      // 🛡️ 2장씩 순차 안전 압축: 갤러리에서 20~30장 한꺼번에 선택해도 스마트폰 RAM 튕김 방지
+      const CHUNK_SIZE = 2;
+      for (let i = 0; i < files.length; i += CHUNK_SIZE) {
+        const chunk = files.slice(i, i + CHUNK_SIZE);
+        const compressedChunk = await Promise.all(chunk.map((f) => compressImageToDataUrl(f)));
+        const chunkEntries: StagedPhotoEntry[] = compressedChunk.map((src, cIdx) => ({
+          id: `sp_${Date.now()}_${i + cIdx}_${Math.random().toString(36).slice(2, 7)}`,
+          src,
+          key: getPhotoOcrKey(src),
+        }));
+        setStagedPhotos((prev) => [...prev, ...chunkEntries]);
+        // ⚡ [속도 혁명 - 정확도 100% 유지]: 다음 사진을 찍거나 썸네일을 확인하는 동안 백그라운드에서 즉시 AI 선발 판독 시작!
+        chunkEntries.forEach((entry) => {
+          void getOrStartSinglePhotoOcr(entry.src, false);
+        });
+        processedCount += chunk.length;
+        if (files.length > 1) {
+          setCompressProgress({ done: processedCount, total: files.length });
+        }
+      }
+
+      const nextTotalStaged = stagedBefore + processedCount;
+      if (!isIndividual && nextTotalStaged >= 10 && nextTotalStaged >= checkpointDismissedAtCount + 10) {
+        setShowBatchCheckpointPopup(true);
+      }
     } catch (err) {
       console.error('Image compress error:', err);
       setOcrNotice('이미지 불러오기 중 오류가 발생했습니다. 다시 시도해 주세요.');
     } finally {
+      setCompressProgress(null);
       if (cameraInputRef.current) cameraInputRef.current.value = '';
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
@@ -2743,14 +2872,40 @@ export function ClubQuickScoringModal({
     }
   };
 
-  const handleRunOcr = async () => {
+  const handleRunOcr = async (options?: { stayInPhotoPopup?: boolean } | React.MouseEvent) => {
     if (stagedPhotos.length === 0) return;
+    const stayInPhotoPopup = Boolean(
+      options && typeof options === 'object' && 'stayInPhotoPopup' in options && options.stayInPhotoPopup
+    );
+    const entriesToProcess = stagedPhotos.filter(
+      (e) => !duplicateInfoById[e.id] || forceIncludeDupIds[e.id]
+    );
+    const skippedDupCount = stagedPhotos.length - entriesToProcess.length;
+
+    if (entriesToProcess.length === 0) {
+      setStagedPhotos([]);
+      clearPreOcrCache();
+      setForceIncludeDupIds({});
+      setCheckpointDismissedAtCount(0);
+      setRestoredDraftCount(0);
+      setShowBatchCheckpointPopup(false);
+      void clearStagedPhotoDraft(stagedDraftScopeKey);
+      const dupMsg = `⚠️ 중복 사진 ${skippedDupCount}장을 모두 제외했습니다.`;
+      setOcrNotice(dupMsg);
+      onShowToast?.(dupMsg);
+      if (!stayInPhotoPopup && groups.length > 0) {
+        setInputPopupMode(null);
+        setStep('REVIEW');
+      }
+      return;
+    }
+
     setIsParsingOcr(true);
     setOcrNotice('');
-    const photosSnapshot = [...stagedPhotos];
+    const photosSnapshot = [...entriesToProcess];
     const submittedPhotoCount = photosSnapshot.length;
     const initialDone = photosSnapshot.filter(
-      (src) => preOcrTaskMapRef.current.get(getPhotoOcrKey(src))?.status === 'DONE'
+      (entry) => preOcrTaskMapRef.current.get(entry.key)?.status === 'DONE'
     ).length;
     setOcrProgress({ done: initialDone, total: submittedPhotoCount });
     if (groups.length === 0) {
@@ -2758,13 +2913,15 @@ export function ClubQuickScoringModal({
     }
     const warnings: string[] = [];
     const baseGroupIndex = groups.length;
+    const thumbToPhotoKeyMap = new Map<string, string>();
 
     try {
       let finishedCount = initialDone;
       // ⚡ 1장 단위 4병렬 워커 풀 + 백그라운드 선발 판독(Pre-OCR) 즉시 재사용 (직렬 대기 제거!)
       const perPhotoGroupLists = await Promise.all(
-        photosSnapshot.map(async (photoSrc, photoIdx) => {
-          const key = getPhotoOcrKey(photoSrc);
+        photosSnapshot.map(async (entry, photoIdx) => {
+          const photoSrc = entry.src;
+          const key = entry.key;
           const wasAlreadyDone = preOcrTaskMapRef.current.get(key)?.status === 'DONE';
 
           const thumbPromise =
@@ -2778,6 +2935,7 @@ export function ClubQuickScoringModal({
           }
 
           const thumbUrl = await thumbPromise;
+          thumbToPhotoKeyMap.set(thumbUrl, key);
           if (!wasAlreadyDone) {
             finishedCount = Math.min(submittedPhotoCount, finishedCount + 1);
             setOcrProgress({ done: finishedCount, total: submittedPhotoCount });
@@ -2794,7 +2952,9 @@ export function ClubQuickScoringModal({
               imageUrl: thumbUrl,
               players: [],
             };
-            return [mapServerGroupToClientGroup(fallbackRaw, baseGroupIndex + photoIdx, thumbUrl)];
+            const mappedFallback = mapServerGroupToClientGroup(fallbackRaw, baseGroupIndex + photoIdx, thumbUrl);
+            savedGroupPhotoKeysRef.current.set(mappedFallback.groupId, [key]);
+            return [mappedFallback];
           }
 
           return outcome.groups.map((g: any, subIdx: number) => {
@@ -2803,7 +2963,9 @@ export function ClubQuickScoringModal({
               outcome.groups.length === 1 && (!g.groupNumber || /^1조$/.test(String(g.groupNumber).trim()))
                 ? `${baseGroupIndex + photoIdx + 1}조`
                 : g.groupNumber;
-            return mapServerGroupToClientGroup({ ...g, groupNumber: cleanGroupNum }, globalIdx, thumbUrl);
+            const mapped = mapServerGroupToClientGroup({ ...g, groupNumber: cleanGroupNum }, globalIdx, thumbUrl);
+            savedGroupPhotoKeysRef.current.set(mapped.groupId, [key]);
+            return mapped;
           });
         })
       );
@@ -2821,11 +2983,29 @@ export function ClubQuickScoringModal({
 
         const rosterPriorityRes = applyClubRosterPriorityToGroups(allParsedGroups, groups, activeRosterClub);
         const mergeResult = mergeSameRosterOcrGroups(groups, rosterPriorityRes.groups, selectedCourses);
+
+        // 병합된 조 포함 각 조의 원본 이미지 키 목록을 안전하게 보존 (다음 배치와 Stage-1 중복 대조용)
+        mergeResult.groups.forEach((mg) => {
+          const collected = new Set<string>(savedGroupPhotoKeysRef.current.get(mg.groupId) || []);
+          const urls = mg.imageUrls && mg.imageUrls.length > 0 ? mg.imageUrls : mg.imageUrl ? [mg.imageUrl] : [];
+          urls.forEach((u) => {
+            const matchedKey = thumbToPhotoKeyMap.get(u);
+            if (matchedKey) collected.add(matchedKey);
+          });
+          if (collected.size > 0) {
+            savedGroupPhotoKeysRef.current.set(mg.groupId, Array.from(collected));
+          }
+        });
+
         setGroups(mergeResult.groups);
         setActiveGroupIdx(Math.min(baseGroupIndex, Math.max(0, mergeResult.groups.length - 1)));
         setActivePhotoIndex(0);
         setStagedPhotos([]);
         clearPreOcrCache();
+        setForceIncludeDupIds({});
+        setCheckpointDismissedAtCount(0);
+        setRestoredDraftCount(0);
+        void clearStagedPhotoDraft(stagedDraftScopeKey);
 
         const totalRecognizedPlayers = mergeResult.groups.reduce(
           (acc, mg) => acc + mg.players.filter((p) => p.name.trim()).length,
@@ -2845,6 +3025,7 @@ export function ClubQuickScoringModal({
         });
         const infoMessages: string[] = [
           `📸 사진 ${submittedPhotoCount}장 판독 ➔ 총 ${mergeResult.groups.length}개 조 · ${totalRecognizedPlayers}명 확인 (자동 임시보관됨)`,
+          ...(skippedDupCount > 0 ? [`중복 ${skippedDupCount}장 자동 제외`] : []),
           ...warnings.slice(0, 2),
         ];
         if (rosterPriorityRes.correctedPairs.length > 0 && activeRosterClub) {
@@ -2874,9 +3055,17 @@ export function ClubQuickScoringModal({
             `🎯 전체 판독 코스(${sampleDet}) 중 시합 지정 [${selectedCourses.join('·')}코스]만 자동 발췌·채점되었습니다`
           );
         }
-        setOcrNotice(infoMessages.join(' · '));
-        setInputPopupMode(null);
+
         setStep('REVIEW');
+        setShowBatchCheckpointPopup(false);
+        if (stayInPhotoPopup) {
+          const stayMsg = `💾 앞선 ${submittedPhotoCount}장 임시 저장 완료! (누적 총 ${mergeResult.groups.length}장 · 이어서 촬영하세요)`;
+          setOcrNotice(stayMsg);
+          onShowToast?.(stayMsg);
+        } else {
+          setOcrNotice(infoMessages.join(' · '));
+          setInputPopupMode(null);
+        }
       } else {
         setOcrNotice('판독 결과가 없습니다. 사진을 다시 촬영하거나 직접 입력해 주세요.');
       }
@@ -3587,6 +3776,13 @@ export function ClubQuickScoringModal({
                             setEventTitle(`${m}월 파크골프 시합 성적표`);
                             setGroups([]);
                             setStagedPhotos([]);
+                            clearPreOcrCache();
+                            setForceIncludeDupIds({});
+                            setCheckpointDismissedAtCount(0);
+                            setRestoredDraftCount(0);
+                            setShowBatchCheckpointPopup(false);
+                            savedGroupPhotoKeysRef.current.clear();
+                            void clearStagedPhotoDraft(stagedDraftScopeKey);
                             setAutoSavedAt('');
                             setIsResultConfirmed(false);
                             setEnteredFromHistory(false);
@@ -3751,6 +3947,7 @@ export function ClubQuickScoringModal({
                         setActiveChronicleId(`open_tourney_${Date.now()}`);
                         setEventTitle(`${m}월 파크골프 시합 성적표`);
                         setGroups([]);
+                        savedGroupPhotoKeysRef.current.clear();
                         setAutoSavedAt('');
                         setIsResultConfirmed(false);
                         setEnteredFromHistory(false);
@@ -4038,7 +4235,7 @@ export function ClubQuickScoringModal({
                   type="button"
                   data-testid="btn-step2-add-more-photos"
                   onClick={() => setInputPopupMode('PHOTO')}
-                  title="대량 등록 시 10장 이내씩 끊어 올리고 판독 후 다시 [사진 추가]를 누르세요"
+                  title="추가 스코어카드 사진을 촬영하거나 앨범에서 선택해 이어서 판독합니다"
                   className="px-2.5 py-1.5 rounded-xl text-xs font-black bg-emerald-700 hover:bg-emerald-600 text-white border border-emerald-800 shrink-0 cursor-pointer flex items-center gap-1 shadow-2xs"
                 >
                   <Plus className="w-3.5 h-3.5 text-amber-300 stroke-[3]" />
@@ -6093,134 +6290,258 @@ export function ClubQuickScoringModal({
                   />
 
                   {stagedPhotos.length === 0 ? (
-                    <div className="bg-emerald-50/80 border-2 border-dashed border-emerald-400 rounded-2xl p-4 space-y-3">
-                      <div className="space-y-1">
-                        <p className="text-sm font-black text-emerald-950">
-                          {isIndividual
-                            ? '스코어카드 사진을 카메라로 찍거나 갤러리에서 선택하세요'
-                            : '1장 먼저 찍거나 선택한 뒤, 옆 [+] 버튼으로 계속 추가하세요'}
-                        </p>
-                        <p className="text-[11px] text-emerald-800 font-bold">
-                          3장이면 3장 · 5장이면 5장 모두 넣은 뒤 아래 [확인]을 누르면 한꺼번에 분석됩니다
-                        </p>
-                        {!isIndividual && (
-                          <div className="bg-amber-50 border border-amber-300 rounded-xl px-3 py-2 text-left">
-                            <p className="text-[11px] leading-relaxed font-black text-amber-950">
-                              💡 대량 등록 팁 (10장 이내 권장)
-                            </p>
-                            <p className="text-[11px] leading-relaxed font-bold text-amber-900 mt-0.5">
-                              사진이 많을 때는 한 번에 <strong className="text-rose-700">10장 이내</strong>로 올려 먼저 판독하시고, 결과 화면에서 <strong className="text-emerald-800">[+ 사진 추가]</strong>를 눌러 다음 10장을 이어서 올리시면 스마트폰이 멈추지 않고 가장 빠릅니다.
-                            </p>
+                    <div className="space-y-3">
+                      {!isIndividual && savedCount > 0 && (
+                        <div
+                          data-testid="photo-staging-dashboard"
+                          className="bg-emerald-950 text-white rounded-2xl p-3.5 shadow-md border border-emerald-700 text-left space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <div className="text-[11px] font-bold text-emerald-300">📊 촬영 현황 계기판</div>
+                              <div className="text-base sm:text-lg font-black text-white">
+                                📸 지금까지 총 {savedCount}장 저장됨
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              data-testid="btn-go-review-from-empty-dashboard"
+                              onClick={() => {
+                                setInputPopupMode(null);
+                                setStep('REVIEW');
+                              }}
+                              className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-black cursor-pointer shrink-0 shadow-xs"
+                            >
+                              📊 {savedCount}장 결과 보기
+                            </button>
                           </div>
-                        )}
-                      </div>
+                          <p className="text-[11px] font-bold text-emerald-100">
+                            다음 {savedCount + 1}번째 사진부터 이어서 촬영하세요 (앞선 {savedCount}장과 중복 자동 체크)
+                          </p>
+                        </div>
+                      )}
 
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <button
-                          type="button"
-                          data-testid="btn-quick-scoring-camera"
-                          onClick={() => {
-                            setLastPhotoSource('CAMERA');
-                            cameraInputRef.current?.click();
-                          }}
-                          className="py-3.5 px-2.5 bg-gradient-to-r from-emerald-700 to-emerald-800 hover:from-emerald-600 hover:to-emerald-700 text-white font-black text-xs sm:text-sm rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition whitespace-nowrap"
-                        >
-                          <Camera className="w-4 h-4 text-amber-300 shrink-0" />
-                          <span>카메라로 촬영</span>
-                        </button>
-                        <button
-                          type="button"
-                          data-testid="btn-quick-scoring-gallery"
-                          onClick={() => {
-                            setLastPhotoSource('GALLERY');
-                            fileInputRef.current?.click();
-                          }}
-                          className="py-3.5 px-2.5 bg-gradient-to-r from-teal-700 to-cyan-800 hover:from-teal-600 hover:to-cyan-700 text-white font-black text-xs sm:text-sm rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition whitespace-nowrap"
-                        >
-                          <ImageIcon className="w-4 h-4 text-amber-300 shrink-0" />
-                          <span>갤러리에서 선택</span>
-                        </button>
+                      <div className="bg-emerald-50/80 border-2 border-dashed border-emerald-400 rounded-2xl p-4 space-y-3">
+                        <div className="space-y-1">
+                          <p className="text-sm font-black text-emerald-950">
+                            {isIndividual
+                              ? '스코어카드 사진을 카메라로 찍거나 갤러리에서 선택하세요'
+                              : '1장 먼저 찍거나 선택한 뒤, [+] 버튼으로 계속 이어서 추가하세요'}
+                          </p>
+                          <p className="text-[11px] text-emerald-800 font-bold">
+                            찍는 즉시 AI가 미리 읽고 중복 촬영까지 자동 체크합니다 (10장마다 안전 임시저장 안내)
+                          </p>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <button
+                            type="button"
+                            data-testid="btn-quick-scoring-camera"
+                            onClick={() => {
+                              setLastPhotoSource('CAMERA');
+                              cameraInputRef.current?.click();
+                            }}
+                            className="py-3.5 px-2.5 bg-gradient-to-r from-emerald-700 to-emerald-800 hover:from-emerald-600 hover:to-emerald-700 text-white font-black text-xs sm:text-sm rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition whitespace-nowrap"
+                          >
+                            <Camera className="w-4 h-4 text-amber-300 shrink-0" />
+                            <span>카메라로 촬영</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="btn-quick-scoring-gallery"
+                            onClick={() => {
+                              setLastPhotoSource('GALLERY');
+                              fileInputRef.current?.click();
+                            }}
+                            className="py-3.5 px-2.5 bg-gradient-to-r from-teal-700 to-cyan-800 hover:from-teal-600 hover:to-cyan-700 text-white font-black text-xs sm:text-sm rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition whitespace-nowrap"
+                          >
+                            <ImageIcon className="w-4 h-4 text-amber-300 shrink-0" />
+                            <span>갤러리에서 선택</span>
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ) : (
                     <div className="space-y-3 text-left">
-                      {/* 상단 요약 바 */}
-                      <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
-                        <span className="text-xs font-black text-emerald-950">
-                          📸 추가된 스코어카드 사진 ({stagedPhotos.length}장)
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            clearPreOcrCache();
-                            setStagedPhotos([]);
-                          }}
-                          className="text-[11px] font-black text-rose-600 hover:underline cursor-pointer"
-                        >
-                          전체 비우기
-                        </button>
-                      </div>
-
-                      {!isIndividual && (
-                        <div
-                          className={`rounded-xl px-3 py-2 border text-[11px] font-bold leading-relaxed ${
-                            stagedPhotos.length > 10
-                              ? 'bg-rose-50 border-rose-300 text-rose-900'
-                              : 'bg-amber-50 border-amber-200 text-amber-900'
-                          }`}
-                        >
-                          {stagedPhotos.length > 10
-                            ? `⚠️ 현재 ${stagedPhotos.length}장이 선택되었습니다. 스마트폰 멈춤 방지를 위해 한 번에 10장 이내로 먼저 판독하신 뒤, [+ 사진 추가]를 눌러 다음 10장을 이어서 올려주세요.`
-                            : '💡 10장 이내로 올려 먼저 판독하신 뒤, [+ 사진 추가]를 눌러 다음 10장을 이어서 올리시면 가장 안정적입니다.'}
+                      {/* 📊 통합 촬영 현황 계기판 (기존 초록 요약 바 + 노란 경고 박스 통합) */}
+                      <div
+                        data-testid="photo-staging-dashboard"
+                        className="bg-gradient-to-br from-emerald-950 via-emerald-900 to-teal-900 text-white rounded-2xl p-3.5 shadow-md border border-emerald-600/60 space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-[10.5px] font-bold text-emerald-300">📊 촬영 현황 계기판</div>
+                            <div className="text-base sm:text-lg font-black tracking-tight text-white">
+                              📸 지금까지 총 <span className="text-amber-300">{totalEffectiveCount}</span>장 촬영됨
+                            </div>
+                            {(savedCount > 0 || excludedDupCount > 0) && (
+                              <div className="text-[11px] font-bold text-emerald-100 mt-0.5">
+                                {savedCount > 0
+                                  ? `앞선 저장 ${savedCount}장 + 지금 대기 ${effectiveStagedEntries.length}장`
+                                  : `대기 ${effectiveStagedEntries.length}장`}
+                                {excludedDupCount > 0
+                                  ? ` · 총 ${savedCount + stagedPhotos.length}장 중 중복 ${excludedDupCount}장 자동 제외`
+                                  : ''}
+                              </div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            data-testid="btn-clear-all-staged-photos"
+                            onClick={() => {
+                              clearPreOcrCache();
+                              setStagedPhotos([]);
+                              setForceIncludeDupIds({});
+                              setCheckpointDismissedAtCount(0);
+                              setRestoredDraftCount(0);
+                              setShowBatchCheckpointPopup(false);
+                              void clearStagedPhotoDraft(stagedDraftScopeKey);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-300/40 text-[11px] font-black text-rose-200 cursor-pointer shrink-0 transition"
+                          >
+                            전체 비우기
+                          </button>
                         </div>
-                      )}
+
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-black">
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-600/80 border border-emerald-400/40 text-white">
+                            ✅ 판독완료 {preDoneCount}장
+                          </span>
+                          {preLoadingCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-400 text-stone-950">
+                              ⚡ AI 읽는 중 {preLoadingCount}장
+                            </span>
+                          )}
+                          {compressProgress && (
+                            <span className="px-2 py-0.5 rounded-full bg-sky-400 text-stone-950">
+                              📦 최적화 중 ({compressProgress.done}/{compressProgress.total})
+                            </span>
+                          )}
+                          {excludedDupCount > 0 && (
+                            <span
+                              data-testid="badge-dashboard-dup-count"
+                              className="px-2 py-0.5 rounded-full bg-orange-500 text-white"
+                            >
+                              ⚠️ 중복 {excludedDupCount}장 제외
+                            </span>
+                          )}
+                          {restoredDraftCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-white/15 border border-white/25 text-emerald-100">
+                              🔄 직전 촬영 복구됨
+                            </span>
+                          )}
+                        </div>
+                      </div>
 
                       {/* 썸네일 이미지 + 바로 옆 [ + ] 추가 버튼 그리드 */}
                       <div
                         data-testid="staged-photos-plus-grid"
                         className="grid grid-cols-3 gap-2.5"
                       >
-                        {stagedPhotos.map((pSrc, idx) => {
-                          const preSt = preOcrStatusMap[getPhotoOcrKey(pSrc)];
+                        {stagedPhotos.map((entry, idx) => {
+                          const preSt = preOcrStatusMap[entry.key];
+                          const dupInfo = duplicateInfoById[entry.id];
+                          const isForceIncluded = Boolean(forceIncludeDupIds[entry.id]);
+                          const isExcludedDup = Boolean(dupInfo && !isForceIncluded);
+                          const displayNum = savedCount + idx + 1;
+
                           return (
                             <div
-                              key={idx}
+                              key={entry.id}
                               data-testid={`staged-photo-item-${idx}`}
-                              onClick={() => setZoomedPhotoUrl(pSrc)}
-                              className="relative rounded-2xl overflow-hidden border-2 border-emerald-500 bg-stone-900 aspect-[4/3] shadow-xs cursor-pointer group"
+                              onClick={() => setZoomedPhotoUrl(entry.src)}
+                              className={`relative rounded-2xl overflow-hidden border-2 bg-stone-900 aspect-[4/3] shadow-xs cursor-pointer group ${
+                                isExcludedDup
+                                  ? 'border-amber-500 ring-2 ring-amber-300/70'
+                                  : 'border-emerald-500'
+                              }`}
                             >
                               {/* eslint-disable-next-line @next/next/no-img-element */}
-                              <img src={pSrc} alt={`${idx + 1}번 스코어카드`} className="w-full h-full object-cover" />
+                              <img
+                                src={entry.src}
+                                alt={`${displayNum}번 스코어카드`}
+                                className={`w-full h-full object-cover ${isExcludedDup ? 'opacity-55' : ''}`}
+                              />
                               <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 bg-emerald-950/90 text-amber-300 text-[10px] font-black rounded-md border border-amber-400/40">
-                                {idx + 1}번장
+                                {displayNum}번장
                               </span>
-                              {preSt && (
-                                <span
-                                  data-testid={`staged-photo-ocr-status-${idx}`}
-                                  className={`absolute bottom-1.5 left-1.5 right-1.5 px-1.5 py-0.5 rounded-md text-[9.5px] font-black text-center truncate shadow-2xs ${
-                                    preSt === 'DONE'
-                                      ? 'bg-emerald-600/95 text-white border border-emerald-300/60'
-                                      : preSt === 'LOADING'
-                                      ? 'bg-amber-400/95 text-stone-950 border border-amber-600/40'
-                                      : 'bg-stone-800/90 text-amber-200'
-                                  }`}
+
+                              {isExcludedDup && dupInfo ? (
+                                <div
+                                  data-testid={`staged-photo-dup-badge-${idx}`}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="absolute bottom-1 left-1 right-1 px-1.5 py-1 rounded-lg bg-amber-500/95 text-stone-950 text-[9px] font-black flex items-center justify-between gap-1 shadow-xs"
                                 >
-                                  {preSt === 'DONE'
-                                    ? '✅ 미리 판독완료'
-                                    : preSt === 'LOADING'
-                                    ? '⚡ AI 미리 읽는중'
-                                    : '대기 중'}
-                                </span>
+                                  <span className="truncate">
+                                    ⚠️ {dupInfo.matchedLabel} 중복 (제외)
+                                  </span>
+                                  <button
+                                    type="button"
+                                    data-testid={`btn-toggle-dup-include-${idx}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setForceIncludeDupIds((prev) => ({ ...prev, [entry.id]: true }));
+                                    }}
+                                    className="px-1.5 py-0.5 rounded bg-stone-950 text-white text-[8.5px] font-black shrink-0 cursor-pointer"
+                                  >
+                                    포함
+                                  </button>
+                                </div>
+                              ) : dupInfo && isForceIncluded ? (
+                                <div
+                                  data-testid={`staged-photo-dup-badge-${idx}`}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="absolute bottom-1 left-1 right-1 px-1.5 py-1 rounded-lg bg-emerald-700/95 text-white text-[9px] font-black flex items-center justify-between gap-1 shadow-xs"
+                                >
+                                  <span className="truncate">✅ 포함됨 (중복 해제)</span>
+                                  <button
+                                    type="button"
+                                    data-testid={`btn-toggle-dup-include-${idx}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setForceIncludeDupIds((prev) => ({ ...prev, [entry.id]: false }));
+                                    }}
+                                    className="px-1.5 py-0.5 rounded bg-white/20 text-white text-[8.5px] font-black shrink-0 cursor-pointer"
+                                  >
+                                    제외
+                                  </button>
+                                </div>
+                              ) : (
+                                preSt && (
+                                  <span
+                                    data-testid={`staged-photo-ocr-status-${idx}`}
+                                    className={`absolute bottom-1.5 left-1.5 right-1.5 px-1.5 py-0.5 rounded-md text-[9.5px] font-black text-center truncate shadow-2xs ${
+                                      preSt === 'DONE'
+                                        ? 'bg-emerald-600/95 text-white border border-emerald-300/60'
+                                        : preSt === 'LOADING'
+                                        ? 'bg-amber-400/95 text-stone-950 border border-amber-600/40'
+                                        : 'bg-stone-800/90 text-amber-200'
+                                    }`}
+                                  >
+                                    {preSt === 'DONE'
+                                      ? '✅ 미리 판독완료'
+                                      : preSt === 'LOADING'
+                                      ? '⚡ AI 미리 읽는중'
+                                      : '대기 중'}
+                                  </span>
+                                )
                               )}
+
                               <button
                                 type="button"
                                 data-testid={`btn-remove-staged-photo-${idx}`}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setStagedPhotos((prev) => prev.filter((_, i) => i !== idx));
+                                  setStagedPhotos((prev) => prev.filter((item) => item.id !== entry.id));
+                                  setForceIncludeDupIds((prev) => {
+                                    if (!(entry.id in prev)) return prev;
+                                    const next = { ...prev };
+                                    delete next[entry.id];
+                                    return next;
+                                  });
                                 }}
                                 className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center text-xs font-black cursor-pointer shadow-xs"
-                                aria-label={`${idx + 1}번 사진 삭제`}
+                                aria-label={`${displayNum}번 사진 삭제`}
                               >
                                 ✕
                               </button>
@@ -6294,43 +6615,41 @@ export function ClubQuickScoringModal({
                         </div>
                       </div>
 
-                      <p className="text-[11px] font-bold text-stone-600 text-center">
-                        💡 옆 <b>[+]</b> 버튼으로 3장이면 3장, 5장이면 5장 다 넣은 뒤 아래 <b>[확인]</b>을 눌러주세요
-                      </p>
-
                       {/* ✅ 다 넣고 난 뒤 누르는 하단 [확인] 버튼 */}
                       <button
                         type="button"
                         data-testid="btn-run-quick-ocr"
                         disabled={isParsingOcr}
-                        onClick={handleRunOcr}
-                        className="w-full py-4 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 hover:to-teal-600 disabled:opacity-50 text-white font-black text-base rounded-2xl shadow-lg cursor-pointer transition active:scale-[0.99] flex items-center justify-center gap-2 border-2 border-emerald-400/50"
+                        onClick={() => void handleRunOcr()}
+                        className="w-full py-3.5 px-4 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 hover:to-teal-600 disabled:opacity-50 text-white font-black rounded-2xl shadow-lg cursor-pointer transition active:scale-[0.99] flex flex-col items-center justify-center gap-0.5 border-2 border-emerald-400/50"
                       >
                         {isParsingOcr ? (
-                          <>
+                          <div className="flex items-center gap-2 text-base">
                             <Sparkles className="w-5 h-5 text-amber-300 animate-spin" />
                             <span>
                               {ocrProgress
                                 ? `AI 스코어카드 분석 중... (${ocrProgress.done} / ${ocrProgress.total}장)`
-                                : `${stagedPhotos.length}장 스코어카드 분석 중...`}
+                                : `${effectiveStagedEntries.length}장 스코어카드 분석 중...`}
                             </span>
-                          </>
+                          </div>
                         ) : (
                           <>
-                            <Check className="w-5 h-5 text-amber-300 stroke-[3]" />
-                            <span>
-                              {(() => {
-                                const preDoneCnt = stagedPhotos.filter(
-                                  (src) => preOcrStatusMap[getPhotoOcrKey(src)] === 'DONE'
-                                ).length;
-                                if (preDoneCnt === stagedPhotos.length && stagedPhotos.length > 0) {
-                                  return `확인 (${stagedPhotos.length}장 미리 판독완료 · 즉시 열기 ⚡)`;
-                                }
-                                if (preDoneCnt > 0) {
-                                  return `확인 (${stagedPhotos.length}장 중 ${preDoneCnt}장 미리 완료 · 바로 분석 ⚡)`;
-                                }
-                                return `확인 (${stagedPhotos.length}장 모두 넣기 · 고속 AI 분석)`;
-                              })()}
+                            <div className="flex items-center gap-1.5 text-sm sm:text-base font-black">
+                              <Check className="w-5 h-5 text-amber-300 stroke-[3] shrink-0" />
+                              <span>
+                                {excludedDupCount > 0
+                                  ? `확인 · 중복 ${excludedDupCount}장 제외, 총 ${totalEffectiveCount}장 결과 보기`
+                                  : `확인 · 지금까지 ${totalEffectiveCount}장의 사진이 있습니다`}
+                              </span>
+                            </div>
+                            <span className="text-[11px] font-bold text-emerald-100">
+                              {effectiveStagedEntries.length === 0
+                                ? `중복 사진 ${excludedDupCount}장 정리하기`
+                                : preDoneCount === effectiveStagedEntries.length
+                                ? '모두 미리 판독 완료 · 누르면 바로 결과 열기 ⚡'
+                                : preDoneCount > 0
+                                ? `${effectiveStagedEntries.length}장 중 ${preDoneCount}장 미리 완료 · 누르면 바로 분석`
+                                : '고속 AI 분석 후 결과표 열기'}
                             </span>
                           </>
                         )}
@@ -6459,8 +6778,92 @@ export function ClubQuickScoringModal({
                 onClick={() => setInputPopupMode(null)}
                 className="w-full py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-black text-xs rounded-xl cursor-pointer"
               >
-                ← 이전 (구장 · 코스 설정 화면)
+                {step === 'REVIEW' || groups.length > 0
+                  ? '← 이전 (점수 검수 화면)'
+                  : '← 이전 (구장 · 코스 설정 화면)'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-POPUP 0-B: 💾 10장 도달 시 자동 안전 임시 저장 및 이어찍기 권유 팝업 */}
+      {showBatchCheckpointPopup && (
+        <div
+          data-testid="batch-checkpoint-popup"
+          className="fixed inset-0 z-[105] bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 animate-fadeIn"
+          onClick={() => setShowBatchCheckpointPopup(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-md rounded-3xl shadow-2xl border-2 border-emerald-500 overflow-hidden animate-scaleUp"
+          >
+            <div className="px-4 py-3 bg-gradient-to-r from-emerald-900 to-teal-800 text-white flex items-center justify-between gap-2">
+              <h4 className="font-black text-sm truncate">
+                💾 {effectiveStagedEntries.length}장 촬영 완료 · 중간 저장 안내
+              </h4>
+              <button
+                type="button"
+                onClick={() => setShowBatchCheckpointPopup(false)}
+                aria-label="닫기"
+                className="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3.5 text-left">
+              <p className="text-xs sm:text-sm font-bold text-stone-800 leading-relaxed">
+                지금까지 찍은 <strong className="text-emerald-800">{effectiveStagedEntries.length}장</strong>을 안전하게 임시 저장한 뒤,{' '}
+                <strong className="text-emerald-800">{totalEffectiveCount + 1}번째</strong> 사진부터 이어서 촬영하시는 것을 권장합니다.
+              </p>
+              <p className="text-[11px] font-bold text-stone-600">
+                ※ 앞선 사진과의 중복 촬영도 계속 자동으로 체크됩니다.
+              </p>
+              <div className="flex flex-wrap gap-1.5 text-[11px] font-black">
+                <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300">
+                  유효 {effectiveStagedEntries.length}장
+                </span>
+                {excludedDupCount > 0 && (
+                  <span className="px-2.5 py-1 rounded-full bg-orange-100 text-orange-900 border border-orange-300">
+                    중복 {excludedDupCount}장 제외
+                  </span>
+                )}
+                <span className="px-2.5 py-1 rounded-full bg-stone-100 text-stone-900 border border-stone-300">
+                  누적 총 {totalEffectiveCount}장
+                </span>
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <button
+                  type="button"
+                  data-testid="btn-checkpoint-save-continue"
+                  disabled={isParsingOcr}
+                  onClick={() => void handleRunOcr({ stayInPhotoPopup: true })}
+                  className="w-full py-3.5 px-3 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 hover:to-teal-600 disabled:opacity-50 text-white font-black text-xs sm:text-sm rounded-2xl shadow-md cursor-pointer transition"
+                >
+                  ✅ {effectiveStagedEntries.length}장 임시 저장하고 이어서 촬영하기
+                </button>
+                <button
+                  type="button"
+                  data-testid="btn-checkpoint-save-review"
+                  disabled={isParsingOcr}
+                  onClick={() => void handleRunOcr({ stayInPhotoPopup: false })}
+                  className="w-full py-3 px-3 bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-stone-950 font-black text-xs sm:text-sm rounded-2xl shadow-xs cursor-pointer transition"
+                >
+                  📊 지금 총 {totalEffectiveCount}장 결과 바로 보기
+                </button>
+                <button
+                  type="button"
+                  data-testid="btn-checkpoint-dismiss"
+                  onClick={() => {
+                    setCheckpointDismissedAtCount(stagedPhotos.length);
+                    setShowBatchCheckpointPopup(false);
+                  }}
+                  className="w-full py-2.5 px-3 bg-stone-100 hover:bg-stone-200 text-stone-700 font-black text-xs rounded-xl cursor-pointer transition"
+                >
+                  그냥 이대로 계속 찍기
+                </button>
+              </div>
             </div>
           </div>
         </div>
