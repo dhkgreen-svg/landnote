@@ -49,9 +49,52 @@ const OCR_MODEL_CHAIN: Array<{
   thinkingBudget?: number;
   timeoutMs: number;
 }> = [
-  { model: 'gemini-2.5-flash', thinkingBudget: 0, timeoutMs: 22000 },
-  { model: 'gemini-2.0-flash', timeoutMs: 20000 },
+  { model: 'gemini-3.8-flash', timeoutMs: 22000 },
+  { model: 'gemini-3.5-flash-lite', timeoutMs: 20000 },
+  { model: 'gemini-flash-latest', timeoutMs: 20000 },
 ];
+
+let cachedDiscoveredModel: { name: string; expiresAt: number } | null = null;
+
+/**
+ * [안전장치] 지정된 모델이 Google 측에서 지원 종료(404)된 경우,
+ * v1beta/models 목록에서 사용 가능한 최신 Flash Vision 모델을 자동 탐색해 무중단 복구합니다.
+ */
+async function discoverActiveGeminiFlashModel(): Promise<string | null> {
+  if (!GEMINI_API_KEY) return null;
+  if (cachedDiscoveredModel && cachedDiscoveredModel.expiresAt > Date.now()) {
+    return cachedDiscoveredModel.name;
+  }
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${GEMINI_API_KEY}`,
+      { method: 'GET' }
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    const candidates: string[] = (data?.models || [])
+      .filter(
+        (m: any) =>
+          Array.isArray(m?.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes('generateContent') &&
+          typeof m?.name === 'string' &&
+          /models\/gemini-.*flash/i.test(m.name) &&
+          !/(tts|image|transcribe|computer-use|robotics|2\.0|2\.5)/i.test(m.name)
+      )
+      .map((m: any) => String(m.name).replace(/^models\//, ''));
+    // 최신 버전/안정 alias 우선 선택
+    const preferred =
+      candidates.find((n) => n === 'gemini-flash-latest') ||
+      candidates.sort().reverse()[0] ||
+      null;
+    if (preferred) {
+      cachedDiscoveredModel = { name: preferred, expiresAt: Date.now() + 30 * 60_000 };
+    }
+    return preferred;
+  } catch {
+    return null;
+  }
+}
 
 async function fetchSingleGeminiAttempt(params: {
   model: string;
@@ -132,6 +175,7 @@ async function callGeminiVisionForGroups(params: {
   imgData: string;
   indexOffset: number;
 }): Promise<ParsedScorecardGroup[]> {
+  let saw404 = false;
   for (const candidate of OCR_MODEL_CHAIN) {
     for (let retry = 0; retry < 2; retry++) {
       const res = await fetchSingleGeminiAttempt({
@@ -156,6 +200,10 @@ async function callGeminiVisionForGroups(params: {
         }
       }
 
+      if (res.status === 404) {
+        saw404 = true;
+      }
+
       if (res.status === 429 || res.status === 503 || res.status === 500 || res.status === 0) {
         if (retry === 0) {
           await new Promise((r) => setTimeout(r, 400 + (params.indexOffset % 4) * 120));
@@ -163,6 +211,32 @@ async function callGeminiVisionForGroups(params: {
         }
       }
       break;
+    }
+  }
+
+  // 모든 기본 모델이 404(지원 종료) 등으로 실패한 경우 동적 모델 자동 탐색 후 1회 복구 시도
+  if (saw404) {
+    const discovered = await discoverActiveGeminiFlashModel();
+    if (discovered && !OCR_MODEL_CHAIN.some((c) => c.model === discovered)) {
+      const res = await fetchSingleGeminiAttempt({
+        model: discovered,
+        timeoutMs: 22000,
+        mimeType: params.mimeType,
+        base64Content: params.base64Content,
+        promptText: params.promptText,
+      });
+      if (res.ok && res.parsed) {
+        const groups = normalizeParsedScorecardGroups(res.parsed, {
+          defaultGroupNum: params.defaultGroupNum,
+          courseNameHint: params.courseNameHint,
+          targetCourses: params.targetCourses,
+          imgData: params.imgData,
+          indexOffset: params.indexOffset,
+        });
+        if (groups.length > 0 && groups.some((g) => g.players.length > 0)) {
+          return groups;
+        }
+      }
     }
   }
   return [];
