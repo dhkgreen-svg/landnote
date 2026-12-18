@@ -131,6 +131,20 @@ export function consumePendingFallbackReplace(): boolean {
   return v;
 }
 
+export function getCurrentRouteGuardDepth(
+  expectedPath?: string,
+  expectedMountId?: string
+): number {
+  if (typeof window === 'undefined') return 0;
+  const state = window.history.state;
+  if (!state || typeof state !== 'object' || state.__parkyGuard !== true) return 0;
+  if (expectedPath && state.__parkyPath !== expectedPath) return 0;
+  if (expectedMountId && state.__parkyMountId !== expectedMountId) return 0;
+  return typeof state.__parkyDepth === 'number' && Number.isFinite(state.__parkyDepth)
+    ? Math.max(0, state.__parkyDepth)
+    : 0;
+}
+
 export function getSmartFallbackPath(pathname: string): string {
   const p = normalizePath(pathname);
   if (p.startsWith('/club/')) return '/club';
@@ -158,9 +172,13 @@ export function navigateBackOneStep(
   const nowPath = window.location.pathname || '/';
   const targetFallback = fallbackHref || getSmartFallbackPath(nowPath);
 
-  if (getInAppDepth() > 0 && window.history.length > 1) {
-    window.history.back();
-    return;
+  if (getInAppDepth() > 0) {
+    const depth = getCurrentRouteGuardDepth(nowPath);
+    const steps = depth + 1;
+    if (window.history.length > steps) {
+      window.history.go(-steps);
+      return;
+    }
   }
 
   markPendingFallbackReplace();

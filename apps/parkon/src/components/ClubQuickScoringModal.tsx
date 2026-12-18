@@ -1147,7 +1147,17 @@ export function ClubQuickScoringModal({
   const [groupsRenderLimit, setGroupsRenderLimit] = useState<number>(20);
   const [isResultConfirmed, setIsResultConfirmed] = useState<boolean>(false);
   const [enteredFromHistory, setEnteredFromHistory] = useState<boolean>(false);
+  const [visitedReviewStep, setVisitedReviewStep] = useState<boolean>(false);
+  const [baseRankingSubView, setBaseRankingSubView] = useState<'GROUPS' | 'OVERALL'>('OVERALL');
   const [retryingGroupId, setRetryingGroupId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (step === 'REVIEW') {
+      setVisitedReviewStep(true);
+    } else if (step === 'INPUT') {
+      setVisitedReviewStep(false);
+    }
+  }, [step]);
   const [showScanCamera, setShowScanCamera] = useState<boolean>(false);
   // 🏛️ 바탕화면 사진 분석 시 [그냥 일반 분석] vs [내 클럽 모임 분석 (회원명단 우선 자동교정)] 심플 모드
   const [ocrRosterMode, setOcrRosterMode] = useState<'GENERAL' | 'CLUB'>(club ? 'CLUB' : 'GENERAL');
@@ -1445,6 +1455,8 @@ export function ClubQuickScoringModal({
         }
         const initIsDraft = initialChronicle.quickScoreSettings?.recordStatus === 'DRAFT';
         setIsResultConfirmed(!initIsDraft);
+        setVisitedReviewStep(Boolean(initIsDraft));
+        setBaseRankingSubView('OVERALL');
         setRankingSubView('OVERALL');
         setActiveGroupIdx(0);
         setAutoSavedAt('불러옴');
@@ -1488,7 +1500,10 @@ export function ClubQuickScoringModal({
         );
         setSelectedCourseId(matchedInit?.id || '');
         const initFacilityLetters = getFacilityCourseLetters(matchedInit);
-        setRankingSubView(isOpenTournament ? 'OVERALL' : 'GROUPS');
+        const initSubView = isOpenTournament ? 'OVERALL' : 'GROUPS';
+        setVisitedReviewStep(false);
+        setBaseRankingSubView(initSubView);
+        setRankingSubView(initSubView);
         setHeldDate(new Date().toISOString().split('T')[0]);
         setSelectedCourses(initFacilityLetters.slice(0, Math.min(2, initFacilityLetters.length)));
         setStep('INPUT');
@@ -1524,6 +1539,12 @@ export function ClubQuickScoringModal({
   }, [isOpenTournament]);
 
   const handleBackFromRankingStep = useCallback(() => {
+    if (!initialChronicle && visitedReviewStep) {
+      // 결과 화면에서 점수 검수·수정 화면(REVIEW)으로 되돌아가면 다시 '집계 중(DRAFT)' 상태로 전환하여 중간 이탈 시 이어서 집계 보장
+      setIsResultConfirmed(false);
+      setStep('REVIEW');
+      return;
+    }
     if (enteredFromHistory) {
       returnToPastHistoryList();
       return;
@@ -1532,10 +1553,8 @@ export function ClubQuickScoringModal({
       onClose();
       return;
     }
-    // 결과 화면에서 점수 검수·수정 화면(REVIEW)으로 되돌아가면 다시 '집계 중(DRAFT)' 상태로 전환하여 중간 이탈 시 이어서 집계 보장
-    setIsResultConfirmed(false);
-    setStep('REVIEW');
-  }, [enteredFromHistory, initialChronicle, onClose, returnToPastHistoryList]);
+    setStep('INPUT');
+  }, [enteredFromHistory, initialChronicle, visitedReviewStep, onClose, returnToPastHistoryList]);
 
   const handleBackFromReviewStep = useCallback(() => {
     if (enteredFromHistory) {
@@ -1556,6 +1575,10 @@ export function ClubQuickScoringModal({
 
   const handleHeaderBackOrClose = useCallback(() => {
     if (step === 'RANKING') {
+      if (!isIndividual && rankingSubView !== baseRankingSubView) {
+        setRankingSubView(baseRankingSubView);
+        return;
+      }
       handleBackFromRankingStep();
       return;
     }
@@ -1564,12 +1587,12 @@ export function ClubQuickScoringModal({
       return;
     }
     onClose();
-  }, [step, handleBackFromRankingStep, handleBackFromReviewStep, onClose]);
+  }, [step, isIndividual, rankingSubView, baseRankingSubView, handleBackFromRankingStep, handleBackFromReviewStep, onClose]);
 
-  // 3-Layer Mobile Back Navigation (LIFO: sub-popups close first -> step back -> past history / club chronicle list -> main modal)
+  // 3-Layer Mobile Back Navigation (LIFO: sub-popups close first -> ranking subview -> step back -> past history / club chronicle list -> main modal)
   useBackHandler(Boolean(isOpen && (isIndividual || isOpenTournament || club)), onClose);
   useBackHandler(
-    Boolean(isOpen && !initialChronicle && (step === 'REVIEW' || step === 'RANKING')),
+    Boolean(isOpen && !initialChronicle && (step === 'REVIEW' || (step === 'RANKING' && visitedReviewStep))),
     handleBackFromReviewStep
   );
   useBackHandler(
@@ -1581,14 +1604,15 @@ export function ClubQuickScoringModal({
     ),
     initialChronicle ? () => setStep('RANKING') : handleBackFromRankingStep
   );
+  useBackHandler(
+    Boolean(isOpen && !isIndividual && step === 'RANKING' && rankingSubView !== baseRankingSubView),
+    () => setRankingSubView(baseRankingSubView)
+  );
   useBackHandler(Boolean(isOpen && inputPopupMode !== null), () => setInputPopupMode(null));
   useBackHandler(Boolean(isOpen && showCourseSearchPopup), () => setShowCourseSearchPopup(false));
   useBackHandler(Boolean(isOpen && showPastHistoryPopup), () => setShowPastHistoryPopup(false));
   useBackHandler(Boolean(isOpen && showOverflowChoicePopup), () => setShowOverflowChoicePopup(false));
   useBackHandler(Boolean(isOpen && showRankingOptionsPopup), () => setShowRankingOptionsPopup(false));
-  useBackHandler(Boolean(isOpen && tieDetailTargetScore !== null), () => setTieDetailTargetScore(null));
-  useBackHandler(Boolean(isOpen && showFirstPlacePlayoffModal), () => setShowFirstPlacePlayoffModal(false));
-  useBackHandler(Boolean(isOpen && specVerifyCtx !== null), () => setSpecVerifyCtx(null));
   useBackHandler(Boolean(isOpen && confirmDeleteChronicle), () => setConfirmDeleteChronicle(false));
   useBackHandler(Boolean(isOpen && editingPlayerCtx), () => setEditingPlayerCtx(null));
   useBackHandler(Boolean(isOpen && generatedCardUrl), () => setGeneratedCardUrl(null));
@@ -2726,9 +2750,12 @@ export function ClubQuickScoringModal({
     setRankingSearchQuery('');
     setRankingRenderLimit(100);
     setGroupsRenderLimit(20);
+    const nextStep = forceStep || (isDraft ? 'REVIEW' : 'RANKING');
+    setVisitedReviewStep(nextStep === 'REVIEW');
+    setBaseRankingSubView('OVERALL');
     setRankingSubView('OVERALL');
     setAutoSavedAt('불러옴');
-    setStep(forceStep || (isDraft ? 'REVIEW' : 'RANKING'));
+    setStep(nextStep);
   };
 
   const handleSyncOpenTournamentToClub = () => {
@@ -3952,7 +3979,13 @@ export function ClubQuickScoringModal({
               onClick={handleHeaderBackOrClose}
               className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-black cursor-pointer shrink-0 transition"
             >
-              {enteredFromHistory || (Boolean(initialChronicle) && step === 'RANKING') ? '← 목록' : '← 이전'}
+              {step === 'RANKING' && !isIndividual && rankingSubView !== baseRankingSubView
+                ? baseRankingSubView === 'OVERALL'
+                  ? '← 전체 순위'
+                  : '← 조별 보드'
+                : enteredFromHistory || (Boolean(initialChronicle) && step === 'RANKING')
+                ? '← 목록'
+                : '← 이전'}
             </button>
           )}
           <div className="min-w-0 flex-1">

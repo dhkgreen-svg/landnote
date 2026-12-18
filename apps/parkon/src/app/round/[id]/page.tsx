@@ -290,7 +290,6 @@ export default function RoundPlayPage() {
   useBackHandler(true, () => setShowExitConfirm(true));
   useBackHandler(showExitConfirm, () => setShowExitConfirm(false));
   useBackHandler(showCoursePicker, () => setShowCoursePicker(false));
-  useBackHandler(showConditionModal, () => setShowConditionModal(false));
   useBackHandler(showHoleSpecModal, () => setShowHoleSpecModal(false));
   useBackHandler(showTotalScoreModal, () => setShowTotalScoreModal(false));
   useBackHandler(showFinishOfficialModal, () => setShowFinishOfficialModal(false));
@@ -302,13 +301,6 @@ export default function RoundPlayPage() {
   useBackHandler(showRefereeAssignModal, () => setShowRefereeAssignModal(false));
   useBackHandler(showRefereeInviteModal, () => setShowRefereeInviteModal(false));
   useBackHandler(showLeaderTransferModal, () => setShowLeaderTransferModal(false));
-  useBackHandler(isExitModalOpen, () => setIsExitModalOpen(false));
-  useBackHandler(isRestModalOpen, () => setIsRestModalOpen(false));
-  useBackHandler(isLeaderDelegateModalOpen, () => setIsLeaderDelegateModalOpen(false));
-  useBackHandler(isSwitchCourseModalOpen, () => setIsSwitchCourseModalOpen(false));
-  useBackHandler(isSaveWarningModalOpen, () => setIsSaveWarningModalOpen(false));
-  useBackHandler(isHoleConfirmModalOpen, () => setIsHoleConfirmModalOpen(false));
-  useBackHandler(isRoundSaveOptionModalOpen, () => setIsRoundSaveOptionModalOpen(false));
   useBackHandler(Boolean(pendingParChange), () => setPendingParChange(null));
   const [yardageRevision, setYardageRevision] = useState<number>(0);
   const lastAutoOpenedYardageHoleRef = useRef<string>('');

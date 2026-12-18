@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   consumePendingFallbackReplace,
   getBackStackSize,
+  getCurrentRouteGuardDepth,
   getInAppDepth,
   getSmartFallbackPath,
   initInAppRoute,
@@ -14,6 +15,17 @@ import {
 } from '@/lib/backNavigation';
 
 const EXIT_TOAST_DURATION_MS = 2200;
+const SAME_TAP_PUSH_LOCK_MS = 25;
+
+function hasActiveUserGesture(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  if ('userActivation' in navigator) {
+    return Boolean(
+      (navigator as Navigator & { userActivation?: { isActive?: boolean } }).userActivation?.isActive
+    );
+  }
+  return true;
+}
 
 function getVisibleFixedOverlays(): HTMLElement[] {
   if (typeof document === 'undefined') return [];
@@ -74,7 +86,7 @@ function tryCloseTopDomModal(): boolean {
     return true;
   }
 
-  // Priority 2: Bottom footer "닫기" / "이전으로" / "돌아가기" / "취소" button
+  // Priority 2: Bottom footer "닫기" / "이전으로" / "돌아가기" / "취소" / step-back buttons
   const textClose = buttons.find((btn) => {
     const txt = (btn.innerText || btn.textContent || '').trim();
     return (
@@ -86,6 +98,9 @@ function tryCloseTopDomModal(): boolean {
       txt === '이전으로' ||
       txt === '← 이전' ||
       txt === '← 이전으로' ||
+      txt === '← 목록' ||
+      txt === '← 전체 순위' ||
+      txt === '← 조별 보드' ||
       txt === '< 이전으로' ||
       txt === '돌아가기'
     );
@@ -109,43 +124,67 @@ export function BackNavigationProvider() {
   const exitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isExitWindowOpenRef = useRef<boolean>(false);
   const steppingPastStaleGuardRef = useRef<boolean>(false);
-  const gestureArmedPathRef = useRef<string>('');
+  const isHandlingPopStateRef = useRef<boolean>(false);
+  const lastGesturePushAtRef = useRef<number>(0);
   const mountSessionIdRef = useRef<string>(`m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
   const prevStackSizeRef = useRef<number>(0);
-  const lastOverlayCountRef = useRef<number>(0);
 
-  const armGuard = (forcePush = false) => {
-    if (typeof window === 'undefined') return;
+  const clearExitToast = () => {
+    if (exitTimerRef.current) {
+      clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = null;
+    }
+    isExitWindowOpenRef.current = false;
+    setShowExitToast(false);
+  };
+
+  /**
+   * Pushes a depth-tracked guard entry onto browser history.
+   *
+   * Chromium History Manipulation Intervention rules:
+   * - Never call pushState without userActivation.isActive === true while a route has depth > 0
+   *   or during initial mount / popstate reactions, or Chrome marks entries as skippable.
+   * - At most 1 guard push per physical tap (25ms lock prevents label->input / Enter->click double push).
+   */
+  const pushRouteGuard = (allowUnactivatedAtZero = false): boolean => {
+    if (typeof window === 'undefined') return false;
     try {
+      const nowPath = window.location.pathname || '/';
+      const curDepth = getCurrentRouteGuardDepth(nowPath, mountSessionIdRef.current);
+      const bypassActivation = allowUnactivatedAtZero && curDepth === 0;
+
+      if (!bypassActivation) {
+        if (isHandlingPopStateRef.current) return false;
+        if (!hasActiveUserGesture()) return false;
+        if (Date.now() - lastGesturePushAtRef.current < SAME_TAP_PUSH_LOCK_MS) return false;
+      }
+
       const currentState =
         window.history.state && typeof window.history.state === 'object'
           ? window.history.state
           : {};
-      if (
-        !forcePush &&
-        currentState.__parkyGuard &&
-        currentState.__parkyMountId === mountSessionIdRef.current &&
-        currentState.__parkyPath === window.location.pathname
-      ) {
-        return;
-      }
+      const nextDepth = curDepth + 1;
+
       window.history.pushState(
         {
           ...currentState,
           __parkyGuard: true,
           __parkyMountId: mountSessionIdRef.current,
-          __parkyPath: window.location.pathname,
+          __parkyPath: nowPath,
+          __parkyDepth: nextDepth,
           __parkyGuardSeq: Date.now() + Math.random(),
         },
         '',
         window.location.href
       );
+      lastGesturePushAtRef.current = Date.now();
+      return true;
     } catch {
-      // ignore restricted history environments
+      return false;
     }
   };
 
-  // Track route changes and arm guard when needed
+  // Track route changes without poisoning Entry 0 via unactivated pushState on mount
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const currentPath = pathname || window.location.pathname || '/';
@@ -155,7 +194,6 @@ export function BackNavigationProvider() {
       lastPathRef.current = currentPath;
       initInAppRoute(currentPath);
       inAppDepthRef.current = getInAppDepth();
-      armGuard();
       return;
     }
 
@@ -169,85 +207,90 @@ export function BackNavigationProvider() {
       }
       inAppDepthRef.current = getInAppDepth();
       lastPathRef.current = currentPath;
-      gestureArmedPathRef.current = '';
-      lastOverlayCountRef.current = getVisibleFixedOverlays().length;
     }
 
-    if (exitTimerRef.current) {
-      clearTimeout(exitTimerRef.current);
-      exitTimerRef.current = null;
-    }
-    isExitWindowOpenRef.current = false;
-    setShowExitToast(false);
-
-    if (currentPath === '/' || inAppDepthRef.current === 0 || getBackStackSize() > 0) {
-      armGuard();
-    }
+    clearExitToast();
   }, [pathname]);
 
-  // Whenever a NEW modal/popup pushes onto backStack (during user tap), force-push a
-  // dedicated user-activated history sentinel so Android Chrome NEVER skips consecutive back presses!
+  // Clear exit toast when a modal registers, and push a single guard ONLY when user-activated at depth 0
   useEffect(() => {
     const unsubscribe = subscribeBackStack(() => {
       const nextSize = getBackStackSize();
       const grew = nextSize > prevStackSizeRef.current;
       prevStackSizeRef.current = nextSize;
       if (nextSize > 0) {
-        if (exitTimerRef.current) {
-          clearTimeout(exitTimerRef.current);
-          exitTimerRef.current = null;
-        }
-        isExitWindowOpenRef.current = false;
-        setShowExitToast(false);
-        armGuard(grew);
-        if (grew) {
-          setTimeout(() => {
-            lastOverlayCountRef.current = getVisibleFixedOverlays().length;
-          }, 30);
+        clearExitToast();
+        if (grew && !isHandlingPopStateRef.current && hasActiveUserGesture()) {
+          const nowPath = window.location.pathname || '/';
+          if (getCurrentRouteGuardDepth(nowPath, mountSessionIdRef.current) === 0) {
+            pushRouteGuard(false);
+          }
         }
       }
     });
     return unsubscribe;
   }, []);
 
-  // Android Chrome History Manipulation Intervention protection + DOM overlay detection:
-  // 1) Re-arm once on first gesture per route (pointerdown / keydown)
-  // 2) Whenever a click opens an unhooked inline fixed-inset-0 modal, push a user-activated guard
+  // Harvest real user activation (capture-phase click / keydown only — NEVER touch pointerdown!)
+  // Builds a small reservoir of 100%-Chromium-verified non-skippable history stops (max 1 per tap).
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const armFirstGesture = () => {
-      const currentPath = window.location.pathname || '/';
-      if (gestureArmedPathRef.current !== currentPath) {
-        if (
-          currentPath === '/' ||
-          inAppDepthRef.current === 0 ||
-          getBackStackSize() > 0
-        ) {
-          gestureArmedPathRef.current = currentPath;
-          if (!isExitWindowOpenRef.current) {
-            armGuard(true);
+
+    const handleTrustedGesture = (e: Event) => {
+      if (!e.isTrusted) return;
+      if (e.type === 'keydown') {
+        const ke = e as KeyboardEvent;
+        if (ke.key === 'Escape' || ke.key === 'Shift' || ke.key === 'Control' || ke.key === 'Alt' || ke.key === 'Meta') {
+          return;
+        }
+        if (ke.key === 'Enter' || ke.key === ' ') {
+          const target = ke.target as HTMLElement | null;
+          if (target?.closest('button, a, input, select, textarea, [role="button"]')) {
+            return;
           }
         }
       }
-    };
-    const onClickCheckOverlay = () => {
-      armFirstGesture();
-      // After React renders any unhooked inline modal triggered by this click, arm a fresh guard if overlay count grew
-      setTimeout(() => {
-        const count = getVisibleFixedOverlays().length;
-        if (count > lastOverlayCountRef.current) {
-          armGuard(true);
+
+      if (e.type === 'click') {
+        const me = e as MouseEvent;
+        if (me.metaKey || me.ctrlKey || me.shiftKey || me.altKey || me.button !== 0) {
+          // Non-standard link interaction
+        } else {
+          const anchor = (me.target as HTMLElement | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+          if (anchor && !anchor.hasAttribute('download') && anchor.target !== '_blank') {
+            try {
+              const targetUrl = new URL(anchor.href, window.location.href);
+              if (
+                targetUrl.origin === window.location.origin &&
+                targetUrl.pathname !== window.location.pathname
+              ) {
+                // Let Next.js <Link> consume this clean user activation for the real route transition
+                return;
+              }
+            } catch {
+              // ignore malformed href
+            }
+          }
         }
-        lastOverlayCountRef.current = count;
-      }, 80);
+      }
+
+      if (isExitWindowOpenRef.current) {
+        clearExitToast();
+      }
+
+      const nowPath = window.location.pathname || '/';
+      const curDepth = getCurrentRouteGuardDepth(nowPath, mountSessionIdRef.current);
+      const desiredDepth = Math.min(8, Math.max(getBackStackSize() + getVisibleFixedOverlays().length + 2, 3));
+      if (curDepth < desiredDepth) {
+        pushRouteGuard(false);
+      }
     };
-    window.addEventListener('pointerdown', armFirstGesture, { passive: true });
-    window.addEventListener('keydown', armFirstGesture, { passive: true });
-    window.addEventListener('click', onClickCheckOverlay, { passive: true });
+
+    window.addEventListener('click', handleTrustedGesture, true);
+    window.addEventListener('keydown', handleTrustedGesture, true);
     return () => {
-      window.removeEventListener('pointerdown', armFirstGesture);
-      window.removeEventListener('keydown', armFirstGesture);
-      window.removeEventListener('click', onClickCheckOverlay);
+      window.removeEventListener('click', handleTrustedGesture, true);
+      window.removeEventListener('keydown', handleTrustedGesture, true);
     };
   }, []);
 
@@ -256,93 +299,121 @@ export function BackNavigationProvider() {
     if (typeof window === 'undefined') return;
 
     const handlePopState = () => {
-      const nowPath = window.location.pathname || '/';
-      const prevPath = lastPathRef.current;
+      isHandlingPopStateRef.current = true;
+      try {
+        const nowPath = window.location.pathname || '/';
+        const prevPath = lastPathRef.current;
 
-      // Case 1: Real route navigation (e.g. /courses -> /)
-      if (nowPath !== prevPath) {
-        lastPathRef.current = nowPath;
-        recordInAppRouteChange(nowPath, 'pop');
-        inAppDepthRef.current = getInAppDepth();
-        steppingPastStaleGuardRef.current = false;
-        lastOverlayCountRef.current = 0;
-        if (nowPath === '/' || inAppDepthRef.current === 0) {
-          setTimeout(() => {
-            if (
-              window.location.pathname === nowPath &&
-              (nowPath !== '/' || !isExitWindowOpenRef.current)
-            ) {
-              armGuard();
-            }
-          }, 0);
-        }
-        return;
-      }
-
-      // Case 2: Same path (our __parkyGuard sentinel was just popped)
-      // 2-A: Close topmost registered modal/popup first (LIFO)
-      if (getBackStackSize() > 0) {
-        popAndRunBackHandler();
-        lastOverlayCountRef.current = Math.max(0, getVisibleFixedOverlays().length - 1);
-        if (
-          getBackStackSize() > 0 ||
-          window.location.pathname === '/' ||
-          inAppDepthRef.current === 0
-        ) {
-          armGuard();
-        }
-        return;
-      }
-
-      // 2-A-Fallback: Universal safety net for any inline fixed-inset-0 modal anywhere in the app
-      if (tryCloseTopDomModal()) {
-        lastOverlayCountRef.current = Math.max(0, getVisibleFixedOverlays().length - 1);
-        if (window.location.pathname === '/' || inAppDepthRef.current === 0) {
-          armGuard();
-        }
-        return;
-      }
-
-      // 2-B: No modal open on Home screen -> 2-second double-back exit confirmation
-      if (nowPath === '/') {
-        if (isExitWindowOpenRef.current) {
-          // Second back press within window -> step past any leftover guard entries and allow exit
-          if (window.history.state && window.history.state.__parkyGuard) {
-            setTimeout(() => window.history.back(), 0);
+        // Case 1: Real route navigation (e.g. /courses -> /)
+        if (nowPath !== prevPath) {
+          lastPathRef.current = nowPath;
+          recordInAppRouteChange(nowPath, 'pop');
+          inAppDepthRef.current = getInAppDepth();
+          steppingPastStaleGuardRef.current = false;
+          if (nowPath === '/') {
+            setTimeout(() => {
+              if (
+                window.location.pathname === '/' &&
+                getCurrentRouteGuardDepth('/', mountSessionIdRef.current) === 0 &&
+                !isExitWindowOpenRef.current
+              ) {
+                pushRouteGuard(true);
+              }
+            }, 0);
           }
           return;
         }
-        isExitWindowOpenRef.current = true;
-        setShowExitToast(true);
-        if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
-        exitTimerRef.current = setTimeout(() => {
-          isExitWindowOpenRef.current = false;
-          setShowExitToast(false);
-          if (window.location.pathname === '/') {
-            armGuard();
+
+        // Case 2: Same path (one of our __parkyGuard sentinels was just popped)
+        // 2-A: Close topmost registered modal/popup first (LIFO)
+        if (getBackStackSize() > 0) {
+          popAndRunBackHandler();
+          if (
+            getBackStackSize() === 0 &&
+            nowPath === '/' &&
+            getCurrentRouteGuardDepth('/', mountSessionIdRef.current) === 0 &&
+            !isExitWindowOpenRef.current
+          ) {
+            pushRouteGuard(true);
           }
-        }, EXIT_TOAST_DURATION_MS);
-        return;
-      }
+          return;
+        }
 
-      // 2-C: No modal open on a sub-page
-      if (inAppDepthRef.current === 0) {
-        // Direct entry (share link / bookmark) -> safely go to parent fallback instead of closing app
-        const targetFallback = getSmartFallbackPath(nowPath);
+        // 2-A-Fallback: Universal safety net for any inline fixed-inset-0 modal anywhere in the app
+        if (tryCloseTopDomModal()) {
+          if (
+            nowPath === '/' &&
+            getCurrentRouteGuardDepth('/', mountSessionIdRef.current) === 0 &&
+            !isExitWindowOpenRef.current
+          ) {
+            pushRouteGuard(true);
+          }
+          return;
+        }
+
+        // 2-B: No modal open on Home screen -> 2.2-second double-back exit confirmation
+        if (nowPath === '/') {
+          const remDepth = getCurrentRouteGuardDepth('/', mountSessionIdRef.current);
+          if (isExitWindowOpenRef.current) {
+            // Second back press within window -> unwind all remaining Home guards + Entry 0 atomically
+            setTimeout(() => {
+              window.history.go(-(remDepth + 1));
+            }, 0);
+            return;
+          }
+          isExitWindowOpenRef.current = true;
+          setShowExitToast(true);
+          if (remDepth === 0) {
+            pushRouteGuard(true);
+          }
+          if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
+          exitTimerRef.current = setTimeout(() => {
+            isExitWindowOpenRef.current = false;
+            setShowExitToast(false);
+            if (
+              window.location.pathname === '/' &&
+              getCurrentRouteGuardDepth('/', mountSessionIdRef.current) === 0
+            ) {
+              pushRouteGuard(true);
+            }
+          }, EXIT_TOAST_DURATION_MS);
+          return;
+        }
+
+        // 2-C: No modal open on a sub-page
+        const remDepth = getCurrentRouteGuardDepth(nowPath, mountSessionIdRef.current);
+        if (inAppDepthRef.current === 0) {
+          // Direct entry (share link / bookmark) -> safely go to logical parent fallback instead of closing app
+          const targetFallback = getSmartFallbackPath(nowPath);
+          steppingPastStaleGuardRef.current = true;
+          recordInAppRouteChange(targetFallback, 'replace');
+          inAppDepthRef.current = getInAppDepth();
+          setTimeout(() => {
+            router.replace(targetFallback);
+          }, 0);
+          return;
+        }
+
+        // Arrived from another in-app page -> unwind all same-route guards in 1 atomic jump
+        const steps = remDepth + 1;
         steppingPastStaleGuardRef.current = true;
-        recordInAppRouteChange(targetFallback, 'replace');
-        inAppDepthRef.current = getInAppDepth();
+        if (window.history.length > steps) {
+          setTimeout(() => {
+            window.history.go(-steps);
+          }, 0);
+        } else {
+          const targetFallback = getSmartFallbackPath(nowPath);
+          recordInAppRouteChange(targetFallback, 'replace');
+          inAppDepthRef.current = getInAppDepth();
+          setTimeout(() => {
+            router.replace(targetFallback);
+          }, 0);
+        }
+      } finally {
         setTimeout(() => {
-          router.replace(targetFallback);
+          isHandlingPopStateRef.current = false;
         }, 0);
-        return;
       }
-
-      // Came from another in-app page and had leftover modal guard(s) -> step back cleanly
-      steppingPastStaleGuardRef.current = true;
-      setTimeout(() => {
-        window.history.back();
-      }, 0);
     };
 
     window.addEventListener('popstate', handlePopState);
@@ -353,13 +424,11 @@ export function BackNavigationProvider() {
         e.preventDefault();
         e.stopPropagation();
         popAndRunBackHandler();
-        lastOverlayCountRef.current = Math.max(0, getVisibleFixedOverlays().length - 1);
         return;
       }
       if (tryCloseTopDomModal()) {
         e.preventDefault();
         e.stopPropagation();
-        lastOverlayCountRef.current = Math.max(0, getVisibleFixedOverlays().length - 1);
       }
     };
     window.addEventListener('keydown', handleEscapeKey, true);
