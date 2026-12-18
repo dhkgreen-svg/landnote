@@ -5348,7 +5348,7 @@ export function ClubQuickScoringModal({
                   data-testid="btn-generate-1080p-card"
                   disabled={isGeneratingCard}
                   onClick={() => (isIndividual ? handleGenerateOfficialGroupCard(groups[0]) : handleGenerate1080pCard())}
-                  className="py-3 px-3 bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-600 text-white font-black text-xs rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="sm:col-span-2 py-3 px-3 bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-600 text-white font-black text-xs rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Trophy className="w-4 h-4 text-amber-300" />
                   <span>
@@ -5358,15 +5358,6 @@ export function ClubQuickScoringModal({
                       ? '🖼️ 공식 스코어보드 저장'
                       : '🏆 전체 종합 순위표 이미지'}
                   </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleCopyKakaoText}
-                  className="py-3 px-3 bg-[#FEE500] hover:bg-[#FDD835] text-stone-950 font-black text-xs rounded-xl shadow-sm border border-[#E6CF00] flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  {copiedSummary ? <Check className="w-4 h-4 text-emerald-700" /> : <Copy className="w-4 h-4" />}
-                  <span>{copiedSummary ? '복사 완료!' : '📋 카톡 · 밴드 순위표 1초 복사'}</span>
                 </button>
 
                 {Boolean(club) && !isIndividual && !isOpenTournament && totalPlayersCount > 0 && (() => {
@@ -5392,77 +5383,35 @@ export function ClubQuickScoringModal({
                 })()}
 
                 {isOpenTournament && !club ? (
-                  <div className="sm:col-span-2 space-y-2">
-                    {myJoinedClubs.length > 0 && (
-                      <div className="p-2.5 bg-indigo-50 border border-indigo-200 rounded-2xl flex items-center justify-between gap-2 flex-wrap">
-                        {myJoinedClubs.length > 1 ? (
-                          <select
-                            value={targetSyncClubId}
-                            onChange={(e) => setTargetSyncClubId(e.target.value)}
-                            className="px-2.5 py-1.5 bg-white border border-indigo-300 rounded-xl text-xs font-black text-indigo-950"
-                          >
-                            {myJoinedClubs.map((mc) => (
-                              <option key={mc.id} value={mc.id}>
-                                {mc.name}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <span className="text-xs font-black text-indigo-950 px-1">
-                            ⛳ 내 클럽 연동: {myJoinedClubs[0].name}
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          data-testid="btn-sync-open-to-club"
-                          onClick={handleSyncOpenTournamentToClub}
-                          className="px-3 py-1.5 bg-indigo-700 hover:bg-indigo-800 text-white rounded-xl text-xs font-black cursor-pointer shrink-0"
+                  myJoinedClubs.length > 0 ? (
+                    <div className="sm:col-span-2 p-2.5 bg-indigo-50 border border-indigo-200 rounded-2xl flex items-center justify-between gap-2 flex-wrap">
+                      {myJoinedClubs.length > 1 ? (
+                        <select
+                          value={targetSyncClubId}
+                          onChange={(e) => setTargetSyncClubId(e.target.value)}
+                          className="px-2.5 py-1.5 bg-white border border-indigo-300 rounded-xl text-xs font-black text-indigo-950"
                         >
-                          📜 내 클럽 연대기에도 함께 저장
-                        </button>
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      data-testid="btn-open-host-publish-from-scoring"
-                      onClick={async () => {
-                        setHostPublishMsg('');
-                        setShowHostPublishPopup(true);
-                        const list = await listHostBrands();
-                        setHostBrandOptions(list);
-                        if (list[0]?.slug && !targetHostSlug) {
-                          setTargetHostSlug(list[0].slug);
-                        }
-                      }}
-                      className="w-full py-2.5 px-3 bg-amber-50 hover:bg-amber-100 text-amber-950 font-black text-xs rounded-xl border-2 border-amber-300 flex items-center justify-between gap-2 cursor-pointer shadow-2xs transition"
-                    >
-                      <span>🎙️ 유튜버 · 기업 주최자 연대기에 발행 (/host)</span>
-                      <span className="px-2 py-0.5 rounded-lg bg-amber-500 text-stone-950 text-[10.5px] font-black shrink-0">
-                        연대기 발행 ▶
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      data-testid="btn-finish-open-tournament"
-                      onClick={() => {
-                        setIsResultConfirmed(true);
-                        if (enteredFromHistory) {
-                          returnToPastHistoryList();
-                        } else {
-                          onClose();
-                        }
-                      }}
-                      className="w-full py-3.5 px-4 bg-stone-900 hover:bg-black text-white font-black text-sm rounded-2xl shadow-lg flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                      <span>
-                        {enteredFromHistory
-                          ? '← 지난 시합 성적 목록으로 돌아가기 (자동 저장됨)'
-                          : '✓ 시합 성적 · 등수 정리 완료 (자동 보관됨 · 닫기)'}
-                      </span>
-                    </button>
-                  </div>
+                          {myJoinedClubs.map((mc) => (
+                            <option key={mc.id} value={mc.id}>
+                              {mc.name}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="text-xs font-black text-indigo-950 px-1">
+                          ⛳ 내 클럽 연동: {myJoinedClubs[0].name}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        data-testid="btn-sync-open-to-club"
+                        onClick={handleSyncOpenTournamentToClub}
+                        className="px-3 py-1.5 bg-indigo-700 hover:bg-indigo-800 text-white rounded-xl text-xs font-black cursor-pointer shrink-0"
+                      >
+                        📜 내 클럽 연대기에도 함께 저장
+                      </button>
+                    </div>
+                  ) : null
                 ) : !isIndividual && initialChronicle ? (
                   <button
                     type="button"
