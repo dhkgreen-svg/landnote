@@ -9,6 +9,7 @@ import { getOrGenerateMemberCode, getSavedMemberCode, isPlaceholderName, syncMem
 import { supabase } from '@/lib/supabase';
 import { hydrateParkOnFromSupabaseUser, isLikelyKoreanRealName } from '@/lib/supabaseAuth';
 import { KakaoLoginModal } from './KakaoLoginModal';
+import { SocialNicknameConfirmModal } from './SocialNicknameConfirmModal';
 import { RoundSettingsModal } from './RoundSettingsModal';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { calculateTier, getUserCompleted9Holes } from '@/lib/courseBlockTier';
@@ -36,6 +37,11 @@ export function Header() {
   const [sportMode] = useSportMode();
   const [showGolfRulesModal, setShowGolfRulesModal] = useState(false);
   const [showKakaoModal, setShowKakaoModal] = useState(false);
+  const [socialConfirmCtx, setSocialConfirmCtx] = useState<{
+    userId: string;
+    provider: string;
+    suggestedName: string;
+  } | null>(null);
   const [showRoundSettingsModal, setShowRoundSettingsModal] = useState(false);
   const [modalMode, setModalMode] = useState<'login' | 'profile'>('login');
   const [kakaoUser, setKakaoUser] = useState<KakaoAuthUser | null>(null);
@@ -129,6 +135,16 @@ export function Header() {
             getOrGenerateMemberCode(true);
             syncMemberDataToCloud(true).catch(() => {});
             checkUser();
+            const lineUid = `line_${lp.userId}`;
+            try {
+              if (localStorage.getItem(`parkon_social_name_confirmed_${lineUid}`) !== '1') {
+                setSocialConfirmCtx({
+                  userId: lineUid,
+                  provider: 'line',
+                  suggestedName: disp,
+                });
+              }
+            } catch {}
           }
         } catch {}
         sp.delete('line_auth_profile');
@@ -214,15 +230,21 @@ export function Header() {
 
   useEffect(() => {
     const handleOpen = () => setShowRoundSettingsModal(true);
-    const handlePromptRealName = () => {
-      setModalMode('profile');
-      setShowKakaoModal(true);
+    const handlePromptSocialNickname = (e: Event) => {
+      const detail = (e as CustomEvent).detail || {};
+      if (!detail.userId) return;
+      setShowKakaoModal(false);
+      setSocialConfirmCtx({
+        userId: String(detail.userId),
+        provider: String(detail.provider || 'kakao'),
+        suggestedName: String(detail.suggestedName || ''),
+      });
     };
     window.addEventListener('parkon_open_round_settings', handleOpen);
-    window.addEventListener('parkon_prompt_realname_confirm', handlePromptRealName);
+    window.addEventListener('parkon_prompt_social_nickname', handlePromptSocialNickname);
     return () => {
       window.removeEventListener('parkon_open_round_settings', handleOpen);
-      window.removeEventListener('parkon_prompt_realname_confirm', handlePromptRealName);
+      window.removeEventListener('parkon_prompt_social_nickname', handlePromptSocialNickname);
     };
   }, []);
 
@@ -436,6 +458,25 @@ export function Header() {
         }}
         onLoginSuccess={(user) => {
           setKakaoUser(user);
+          setUserProfile(ParkOnStorage.getUserProfile());
+          setMemberCode(getSavedMemberCode());
+        }}
+      />
+
+      {/* 최초 1회 소셜 로그인 이름 확인 미니 팝업 (A안) */}
+      <SocialNicknameConfirmModal
+        isOpen={Boolean(socialConfirmCtx)}
+        userId={socialConfirmCtx?.userId || ''}
+        provider={socialConfirmCtx?.provider || 'kakao'}
+        suggestedName={socialConfirmCtx?.suggestedName || ''}
+        onClose={() => {
+          setSocialConfirmCtx(null);
+          setKakaoUser(ParkOnStorage.getKakaoUser());
+          setUserProfile(ParkOnStorage.getUserProfile());
+          setMemberCode(getSavedMemberCode());
+        }}
+        onConfirmed={() => {
+          setKakaoUser(ParkOnStorage.getKakaoUser());
           setUserProfile(ParkOnStorage.getUserProfile());
           setMemberCode(getSavedMemberCode());
         }}

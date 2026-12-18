@@ -52,6 +52,7 @@ const JAPAN_REGION_OPTIONS = [
   { value: '일본 규슈', label: '九州・沖縄 (후쿠오카/오키나와)' },
 ];
 import { useBackHandler } from '@/lib/backNavigation';
+import { escapeKakaoTalk, isInAppBrowser } from '@/lib/kakaoEscape';
 
 interface KakaoLoginModalProps {
   isOpen: boolean;
@@ -136,6 +137,8 @@ export function KakaoLoginModal({
   const [socialEmail, setSocialEmail] = useState<string>('');
   const [socialError, setSocialError] = useState<string>('');
   const [socialLoading, setSocialLoading] = useState<boolean>(false);
+  const [showPhoneAuthStep, setShowPhoneAuthStep] = useState<boolean>(false);
+  const [isInApp, setIsInApp] = useState<boolean>(false);
 
   const prof = typeof window !== 'undefined' ? ParkOnStorage.getUserProfile() : null;
   const savedCode = typeof window !== 'undefined' ? getSavedMemberCode() : '';
@@ -158,6 +161,8 @@ export function KakaoLoginModal({
     setForceNewForSameLast4(false);
     setSocialError('');
     setShowAddNickname(false);
+    setIsInApp(isInAppBrowser());
+    setShowPhoneAuthStep(initialMode === 'find' || initialMode === 'new');
 
     getParkOnSocialUser().then((sbUser) => {
       if (sbUser) {
@@ -208,6 +213,7 @@ export function KakaoLoginModal({
   }, [isOpen, initialMode, initialName]);
 
   useBackHandler(isOpen, onClose);
+  useBackHandler(isOpen && viewMode === 'SMART_AUTH' && showPhoneAuthStep, () => setShowPhoneAuthStep(false));
   if (!isOpen) return null;
 
   const flashNotice = (ok: boolean, text: string, ms = 3200) => {
@@ -279,13 +285,25 @@ export function KakaoLoginModal({
         <button
           type="button"
           disabled={socialLoading}
-          onClick={() => handleSocialLogin('google')}
+          onClick={() => {
+            if (isInApp) {
+              escapeKakaoTalk();
+            } else {
+              handleSocialLogin('google');
+            }
+          }}
           className="py-2.5 px-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs active:scale-[0.98] transition disabled:opacity-50 cursor-pointer"
         >
           <span className="w-4 h-4 rounded-full bg-white text-stone-900 text-[10px] font-black flex items-center justify-center shrink-0">
             G
           </span>
-          <span className="truncate">{isJapanese ? 'Google ログイン' : 'Google 시작'}</span>
+          <span className="truncate">
+            {isInApp
+              ? 'Google (외부 브라우저)'
+              : isJapanese
+              ? 'Google ログイン'
+              : 'Google 시작'}
+          </span>
         </button>
       </div>
       {socialError && (
@@ -702,26 +720,50 @@ export function KakaoLoginModal({
               : 'bg-emerald-700 py-2.5 px-3.5 sm:py-3 sm:px-4 flex items-center justify-between text-white shadow-xs shrink-0'
           }
         >
-          <div className="flex items-center gap-2">
-            <span className="text-lg sm:text-xl">{viewMode === 'PROFILE' ? '👑' : '⛳'}</span>
-            <div>
-              <h3 className="font-black text-xs sm:text-sm leading-tight tracking-tight">
+          <div className="flex items-center gap-2 min-w-0">
+            {viewMode === 'SMART_AUTH' && showPhoneAuthStep && (
+              <button
+                type="button"
+                data-testid="btn-back-phone-auth-step"
+                onClick={() => {
+                  setShowPhoneAuthStep(false);
+                  setAuthHint(null);
+                  setCandidates([]);
+                }}
+                className="px-2 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-black cursor-pointer shrink-0 transition"
+              >
+                ← 이전
+              </button>
+            )}
+            <span className="text-lg sm:text-xl shrink-0">
+              {viewMode === 'PROFILE' ? '👑' : showPhoneAuthStep ? '📱' : '⛳'}
+            </span>
+            <div className="min-w-0">
+              <h3 className="font-black text-xs sm:text-sm leading-tight tracking-tight truncate">
                 {viewMode === 'PROFILE'
                   ? isJapanese
                     ? 'マイアカウント ＆ ログイン連携'
                     : isEnglish
                     ? 'My Account & Linked Logins'
                     : '내 회원정보 & 로그인 연동 관리'
+                  : showPhoneAuthStep
+                  ? isJapanese
+                    ? '携帯番号で1秒スタート'
+                    : isEnglish
+                    ? 'Start with Phone Number'
+                    : '휴대폰 번호로 1초 시작'
                   : isJapanese
-                  ? 'PARKY 1秒スタート (登録・復元 自動)'
+                  ? 'PARKY 1秒スタート'
                   : isEnglish
                   ? 'PARKY 1-Second Start'
-                  : '파키 앱 1초 시작 · 내 기록 자동연동'}
+                  : '파키 앱 1초 시작'}
               </h3>
-              <p className="text-[9.5px] text-emerald-100 font-medium">
+              <p className="text-[9.5px] text-emerald-100 font-medium truncate">
                 {viewMode === 'PROFILE'
                   ? '휴대폰 · 카카오 · Google 어느 것으로 들어와도 하나로 자동 연동'
-                  : '비밀번호·고유번호 없이 휴대폰 번호나 카톡으로 바로 시작'}
+                  : showPhoneAuthStep
+                  ? '비밀번호 없이 번호와 성함만으로 바로 시작'
+                  : '버튼 한 번으로 바로 시작 · 비밀번호 없음'}
               </p>
             </div>
           </div>
@@ -1114,6 +1156,7 @@ export function KakaoLoginModal({
                     setCandidates([]);
                     setAuthHint(null);
                     setForceNewForSameLast4(false);
+                    setShowPhoneAuthStep(true);
                     setViewMode('SMART_AUTH');
                   }}
                   className="w-full py-2.5 px-3 bg-stone-100 hover:bg-emerald-50 text-stone-700 hover:text-emerald-900 border border-stone-300 hover:border-emerald-400 font-black text-xs rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
@@ -1123,11 +1166,112 @@ export function KakaoLoginModal({
                 </button>
               </div>
             </div>
+          ) : !showPhoneAuthStep ? (
+            /* ================= [2-A. 초간단 소셜 로그인 2버튼 화면 (A안)] ================= */
+            <div data-testid="simple-social-login-screen" className="space-y-3 text-xs text-stone-800 py-1">
+              <div className="space-y-2.5">
+                {isJapanese ? (
+                  <button
+                    type="button"
+                    disabled={socialLoading}
+                    data-testid="btn-login-line-primary"
+                    onClick={() => handleSocialLogin('line')}
+                    className="w-full py-3.5 px-4 rounded-2xl bg-[#06C755] hover:bg-[#05b34c] text-white text-sm font-black flex items-center justify-center gap-2 shadow-sm active:scale-[0.98] transition disabled:opacity-50 cursor-pointer"
+                  >
+                    <MessageSquare className="w-4 h-4 fill-white text-white shrink-0" />
+                    <span>LINEで1秒スタート</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={socialLoading}
+                    data-testid="btn-login-kakao-primary"
+                    onClick={() => handleSocialLogin('kakao')}
+                    className="w-full py-3.5 px-4 rounded-2xl bg-[#FEE500] hover:bg-[#f5dc00] text-[#191919] text-sm font-black flex items-center justify-center gap-2 shadow-sm active:scale-[0.98] transition disabled:opacity-50 cursor-pointer"
+                  >
+                    <MessageSquare className="w-4 h-4 fill-[#191919] text-[#191919] shrink-0" />
+                    <span>카카오로 1초 시작</span>
+                  </button>
+                )}
+
+                {isInApp ? (
+                  <div className="space-y-1">
+                    <button
+                      type="button"
+                      disabled={socialLoading}
+                      data-testid="btn-login-google-inapp-escape"
+                      onClick={() => escapeKakaoTalk()}
+                      className="w-full py-3 px-4 rounded-2xl bg-stone-100 hover:bg-stone-200 text-stone-800 border border-stone-300 text-xs font-black flex items-center justify-center gap-2 shadow-2xs active:scale-[0.98] transition disabled:opacity-50 cursor-pointer"
+                    >
+                      <span>🌐</span>
+                      <span>Google 로그인 (외부 브라우저에서 열기)</span>
+                    </button>
+                    <p className="text-[10px] text-stone-500 text-center font-semibold">
+                      카톡·인스타 앱 내 브라우저에서는 구글 보안 정책상 외부 브라우저가 필요합니다.
+                    </p>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={socialLoading}
+                    data-testid="btn-login-google-primary"
+                    onClick={() => handleSocialLogin('google')}
+                    className="w-full py-3.5 px-4 rounded-2xl bg-stone-900 hover:bg-stone-800 text-white text-sm font-black flex items-center justify-center gap-2 shadow-sm active:scale-[0.98] transition disabled:opacity-50 cursor-pointer"
+                  >
+                    <span className="w-5 h-5 rounded-full bg-white text-stone-900 text-xs font-black flex items-center justify-center shrink-0">
+                      G
+                    </span>
+                    <span>{isJapanese ? 'Googleで始める' : isEnglish ? 'Continue with Google' : 'Google로 시작'}</span>
+                  </button>
+                )}
+              </div>
+
+              {socialError && (
+                <p className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 font-bold text-center">
+                  {socialError}
+                </p>
+              )}
+
+              <p className="text-[11px] text-stone-500 text-center font-semibold">
+                {isJapanese
+                  ? '初回のみお名前を1回確認します · 再訪問はワンタッチで完了'
+                  : '최초 1회 이름만 확인하면 끝 · 다음 방문부터는 1터치 자동 로그인'}
+              </p>
+
+              {/* 보조: 휴대폰 번호 시작 접기 토글 (한 단계 팝업으로 이동) */}
+              <div className="pt-2 border-t border-stone-200 text-center">
+                <button
+                  type="button"
+                  data-testid="btn-open-phone-auth-step"
+                  onClick={() => {
+                    setAuthHint(null);
+                    setCandidates([]);
+                    setShowPhoneAuthStep(true);
+                  }}
+                  className="w-full py-2 text-[11.5px] font-extrabold text-stone-600 hover:text-emerald-800 cursor-pointer transition"
+                >
+                  {isJapanese
+                    ? 'SNSログインが難しいですか？ 携帯番号ですぐ始める ▸'
+                    : '소셜 로그인이 어려우신가요? 휴대폰 번호로 바로 시작 ▸'}
+                </button>
+              </div>
+
+              {hasRegisteredUser && (
+                <div className="pt-0.5 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('PROFILE')}
+                    className="text-[11px] text-stone-600 hover:text-emerald-800 font-bold underline cursor-pointer"
+                  >
+                    ← 현재 로그인된 내 회원정보로 돌아가기
+                  </button>
+                </div>
+              )}
+            </div>
           ) : (
-            /* ================= [2. 원스톱 통합 1초 시작 화면 (가입 + 내 기록 찾기 단일화)] ================= */
-            <div className="space-y-3 text-xs text-stone-800">
-              {/* (1) 카카오 / Google 원터치 시작 */}
-              {socialProvider ? (
+            /* ================= [2-B. 휴대폰 번호 1초 시작 / 소셜 연동 단계] ================= */
+            <div data-testid="phone-auth-step-screen" className="space-y-3 text-xs text-stone-800">
+              {socialProvider && (
                 <div className="bg-emerald-50 border-2 border-emerald-400 rounded-2xl p-2.5 text-center space-y-0.5">
                   <p className="text-[11.5px] font-black text-emerald-950">
                     🔗 {socialProvider === 'kakao' ? '카카오톡' : 'Google'} 계정({socialEmail || '연결됨'}) 연동 대기 중
@@ -1136,22 +1280,9 @@ export function KakaoLoginModal({
                     아래에 휴대폰 번호만 입력하시면 기존 기록과 소셜 계정이 하나로 영구 통합됩니다.
                   </p>
                 </div>
-              ) : (
-                renderSocialLoginBlock()
               )}
 
-              {/* 구분선 */}
-              <div className="flex items-center gap-2 text-[10.5px] text-stone-400 font-bold">
-                <div className="h-px bg-stone-200 flex-1" />
-                <span>
-                  {isJapanese
-                    ? 'または携帯番号で1秒スタート'
-                    : '또는 휴대폰 번호로 1초 시작'}
-                </span>
-                <div className="h-px bg-stone-200 flex-1" />
-              </div>
-
-              {/* (2) 휴대폰 번호 (전체 또는 뒷자리 4자리) + 성함 단일 통합 카드 */}
+              {/* 휴대폰 번호 (전체 또는 뒷자리 4자리) + 성함 단일 통합 카드 */}
               <div className="bg-white border-2 border-emerald-500 rounded-2xl p-3 sm:p-3.5 shadow-xs space-y-2.5">
                 <div className="space-y-1">
                   <label className="font-black text-stone-800 text-[11px] flex items-center justify-between">

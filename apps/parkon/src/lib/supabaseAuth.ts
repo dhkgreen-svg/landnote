@@ -129,6 +129,21 @@ export async function getParkOnSocialUser(): Promise<User | null> {
  * 현재 기기의 내부 계정 식별키와 휴대폰 번호·실명을 Google/카카오 소셜 계정에 영구 매칭하여
  * 어떤 기기에서 어떤 로그인 방법을 써도 100% 동일 계정으로 열리도록 보장합니다.
  */
+export async function confirmSocialNicknameInSupabase(confirmedName: string): Promise<void> {
+  try {
+    const clean = confirmedName.trim();
+    if (!clean) return;
+    await supabase.auth.updateUser({
+      data: {
+        parkon_social_name_confirmed: true,
+        nickname: clean,
+      },
+    });
+  } catch {
+    // ignore offline or unauthenticated update error
+  }
+}
+
 export async function bindMemberCodeToSocialAccount(
   memberCode: string,
   options?: { userName?: string; phoneNumber?: string }
@@ -279,14 +294,30 @@ export async function hydrateParkOnFromSupabaseUser(user: User): Promise<void> {
   };
   ParkOnStorage.setKakaoUser(socialAuthUser);
 
-  // 카톡 별명('산들바람' 등)만 있고 실명 또는 휴대폰 번호가 비어 있으면 1회 실명·번호 보완 안내 플래그 세팅
-  if (!preservedRealName || !effectivePhone) {
+  // 최초 1회 소셜 로그인 시: 닉네임 1칸 확인 미니 팝업 안내 (이미 확인 완료했거나 클라우드 복원된 기존 회원은 생략)
+  const confirmedKey = `parkon_social_name_confirmed_${user.id}`;
+  let isNameAlreadyConfirmed = Boolean(meta.parkon_social_name_confirmed) || Boolean(cloudMemberCode);
+  try {
+    if (localStorage.getItem(confirmedKey) === '1') {
+      isNameAlreadyConfirmed = true;
+    }
+  } catch {}
+
+  if (!isNameAlreadyConfirmed) {
     try {
-      if (sessionStorage.getItem('parkon_realname_prompted_once') !== '1') {
-        sessionStorage.setItem('parkon_realname_prompted_once', '1');
+      const promptedKey = `parkon_name_confirm_prompted_${user.id}`;
+      if (sessionStorage.getItem(promptedKey) !== '1') {
+        sessionStorage.setItem(promptedKey, '1');
+        const suggested =
+          (socialName && !isPlaceholderName(socialName) ? socialName : '') ||
+          (resolvedDisplayName && !isPlaceholderName(resolvedDisplayName) ? resolvedDisplayName : '');
         window.dispatchEvent(
-          new CustomEvent('parkon_prompt_realname_confirm', {
-            detail: { aliasName: preservedAliasName, missingPhone: !effectivePhone },
+          new CustomEvent('parkon_prompt_social_nickname', {
+            detail: {
+              userId: user.id,
+              provider: providerName,
+              suggestedName: suggested,
+            },
           })
         );
       }
