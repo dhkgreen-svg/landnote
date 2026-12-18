@@ -33,20 +33,46 @@ export default function AppError({
         <p className="text-xs text-stone-600 leading-relaxed">
           새 버전 업데이트 직후 이전 캐시와 충돌이 발생했습니다. 아래 버튼을 누르면 최신 화면으로 바로 복구됩니다.
         </p>
-        <div className="flex gap-2">
+        {error?.message && (
+          <p className="text-[10px] font-mono text-stone-400 bg-stone-100 rounded-xl px-3 py-2 break-all text-left">
+            {error.message}
+          </p>
+        )}
+        <div className="flex flex-col gap-2">
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="flex-1 py-3 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black cursor-pointer"
+            >
+              최신 버전 새로고침
+            </button>
+            <button
+              type="button"
+              onClick={() => reset()}
+              className="px-4 py-3 rounded-2xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-bold cursor-pointer"
+            >
+              다시 시도
+            </button>
+          </div>
           <button
             type="button"
-            onClick={() => window.location.reload()}
-            className="flex-1 py-3 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black cursor-pointer"
+            onClick={async () => {
+              try {
+                if ('caches' in window) {
+                  const keys = await caches.keys();
+                  await Promise.all(keys.map((k) => caches.delete(k)));
+                }
+                if ('serviceWorker' in navigator) {
+                  const regs = await navigator.serviceWorker.getRegistrations();
+                  await Promise.all(regs.map((r) => r.unregister()));
+                }
+              } catch {}
+              window.location.href = '/?source=pwa&v=' + Date.now();
+            }}
+            className="w-full py-2.5 rounded-2xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-black cursor-pointer"
           >
-            최신 버전 새로고침
-          </button>
-          <button
-            type="button"
-            onClick={() => reset()}
-            className="px-4 py-3 rounded-2xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-bold cursor-pointer"
-          >
-            다시 시도
+            🧹 앱 캐시 완전 비우고 다시 열기
           </button>
         </div>
       </div>
