@@ -271,6 +271,13 @@ export interface ClubChronicleTournament {
     playersCount: number;
   }[];
   notes?: string;
+  gameFeeRecord?: {
+    feePerPlayer: number;
+    paidPlayerNames: string[];
+    totalCollected: number;
+    ledgerEntryId?: string;
+    updatedAt: string;
+  };
   rosterSynced?: boolean;
   archivedAt: string;
 }
@@ -303,9 +310,23 @@ export interface ParkGolfClub {
   recruitTargetDate?: string;        // [NEW] 모집 예정 시기 (예: '2026년 10월 모집 예정')
   recruitNotes?: string;             // [NEW] 모집 요강 안내
   annualDuesAmount?: number;         // [NEW] 클럽 기준 연회비 금액 (기본값: 50,000원)
+  joinFeeAmount?: number;            // [NEW] 클럽 입회비(가입비) 금액 (1회성, 기본값: 30,000원)
   defaultMonthlyDuesAmount?: number; // [NEW] 클럽 기준 월회비 금액 (기본값: 20,000원)
+  duesPolicy?: {
+    useJoinFee: boolean;             // 입회비 있음/없음 (기본 false)
+    useAnnualDues: boolean;          // 연회비 있음/없음 (기본 true)
+    useMonthlyDues: boolean;         // 월회비 있음/없음 (기본 false)
+  };
   activeDuesPeriod?: string;         // [NEW] 현재 선택된 회비 수납 기준 ('ANNUAL' 또는 'YYYY-MM', 예: '2026-12')
   duesByRole?: { PRESIDENT: number; EXECUTIVE: number; MEMBER: number }; // [NEW] 직책별 차등 연회비
+  specialDuesByRole?: {
+    PRESIDENT?: number;
+    VICE_PRESIDENT?: number;
+    DIRECTOR?: number;
+    MANAGER?: number;
+    MEMBER?: number;
+  }; // [NEW] 직책별 특별회비 기준 금액
+  defaultGameEntryFee?: number; // [NEW] 기본 게임(정기전) 참가비 기준 금액
   accountingLedger?: ClubAccountingEntry[]; // [NEW] 클럽 회계 수입/지출 장부
   createdAt: string;
 }

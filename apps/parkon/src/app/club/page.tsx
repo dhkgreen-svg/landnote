@@ -57,6 +57,8 @@ import { TournamentTieRuleAccordion } from '@/components/BackCountRuleAndModals'
 import { DEFAULT_TIE_RULE, TournamentTieRule, computeAgeFromBirthDate, isSeniorPlayer } from '@/lib/backCountEngine';
 import { ClubChronicleManageModal } from '@/components/ClubChronicleManageModal';
 import { ClubMagazineTimelineModal } from '@/components/ClubMagazineTimelineModal';
+import { ClubDuesEditorPanel, type DuesEditorTabType } from '@/components/ClubDuesEditorPanel';
+import { ClubGameFeeModal } from '@/components/ClubGameFeeModal';
 import { CompanionStorage, Companionship, CompanionLightningRound } from '@/lib/companionStorage';
 import { ParkOnStorage } from '@/lib/storage';
 import { DEFAULT_COURSES } from '@/lib/defaultCourses';
@@ -429,6 +431,7 @@ export default function ClubGatheringHomePage() {
     duesPaid: boolean;
     duesAmount: string;
     hasActingManagerPermission: boolean;
+    duesDraft: Record<string, { paid: boolean; amount: number }>;
   } | null>(null);
   useBackHandler(Boolean(memberManageModal), () => setMemberManageModal(null));
   const [customRoleAddModalOpen, setCustomRoleAddModalOpen] = useState<boolean>(false);
@@ -472,12 +475,42 @@ export default function ClubGatheringHomePage() {
     clubName: string;
     memberId: string;
     memberName: string;
+    memberRole: string;
+    memberCustomRoleName: string;
     roleBadgeText: string;
     periodKey: string;
+    initialTab?: DuesEditorTabType;
     paid: boolean;
     amount: string;
+    duesDraft: Record<string, { paid: boolean; amount: number }>;
   } | null>(null);
   useBackHandler(Boolean(memberDuesModal), () => setMemberDuesModal(null));
+  const [duesConfigModal, setDuesConfigModal] = useState<{
+    clubId: string;
+    clubName: string;
+    useJoinFee: boolean;
+    useAnnualDues: boolean;
+    useMonthlyDues: boolean;
+    joinFeeAmount: string;
+    annualDuesAmount: string;
+    defaultMonthlyDuesAmount: string;
+    defaultGameEntryFee: string;
+    specialPresident: string;
+    specialVicePresident: string;
+    specialDirector: string;
+    specialManager: string;
+    specialMember: string;
+  } | null>(null);
+  useBackHandler(Boolean(duesConfigModal), () => setDuesConfigModal(null));
+  const [gameFeeModalCtx, setGameFeeModalCtx] = useState<{
+    club: ParkGolfClub;
+    gameId: string;
+    gameTitle: string;
+    gameDate: string;
+    playerNames: string[];
+    initialFeePerPlayer?: number;
+    initialPaidNames?: string[];
+  } | null>(null);
   const [accountingEntryModal, setAccountingEntryModal] = useState<{
     clubId: string;
     clubName: string;
@@ -1971,35 +2004,72 @@ ${shareUrl}`;
     showToast(`⚔️ '${titleText}'이 개설되었습니다! 우리 클럽 출전 선수 ${players.length}명이 등록되었습니다.`);
   };
 
-  // 회원 회비(일반·월별) 납부 상태 및 금액 변경 핸들러 (회계 자동 연동)
+  // 회원 회비(입회비·연회비·월별·특별회비) 납부 상태 및 금액 변경 핸들러 (회계 자동 연동)
+  const buildMemberDuesDraft = (
+    targetClub: ParkGolfClub,
+    member: ClubMember
+  ): Record<string, { paid: boolean; amount: number }> => {
+    const draft: Record<string, { paid: boolean; amount: number }> = {
+      ...(member.duesByPeriod || {}),
+    };
+    const nowAnnualKey = `ANNUAL-${new Date().getFullYear()}`;
+    if (!draft[nowAnnualKey]) {
+      const annualSt = ClubStorage.getMemberDuesForPeriod(targetClub, member, nowAnnualKey);
+      draft[nowAnnualKey] = { paid: annualSt.paid, amount: annualSt.amount };
+    }
+    if (!draft.JOIN_FEE && targetClub.duesPolicy?.useJoinFee) {
+      const jfSt = ClubStorage.getMemberDuesForPeriod(targetClub, member, 'JOIN_FEE');
+      draft.JOIN_FEE = { paid: jfSt.paid, amount: jfSt.amount };
+    }
+    return draft;
+  };
+
   const getSelectableDuesPeriods = (targetClub?: ParkGolfClub | null): string[] => {
     const monthSet = new Set<string>();
     const now = new Date();
+    const nowAnnualKey = `ANNUAL-${now.getFullYear()}`;
+    const specialYearKey = `SPECIAL-${now.getFullYear()}`;
     for (let offset = -3; offset <= 12; offset++) {
       const d = new Date(now.getFullYear(), now.getMonth() + offset, 1);
       const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
       monthSet.add(ym);
     }
-    if (targetClub?.activeDuesPeriod && targetClub.activeDuesPeriod !== 'ANNUAL') {
+    if (
+      targetClub?.activeDuesPeriod &&
+      targetClub.activeDuesPeriod !== 'ANNUAL' &&
+      targetClub.activeDuesPeriod !== nowAnnualKey &&
+      targetClub.activeDuesPeriod !== specialYearKey &&
+      targetClub.activeDuesPeriod !== 'JOIN_FEE'
+    ) {
       monthSet.add(targetClub.activeDuesPeriod);
     }
+    const annualKeys = new Set<string>([nowAnnualKey]);
+    const specialKeys = new Set<string>([specialYearKey]);
     (targetClub?.members || []).forEach((m) => {
       if (m.duesByPeriod && typeof m.duesByPeriod === 'object') {
         Object.keys(m.duesByPeriod).forEach((k) => {
-          if (k && k !== 'ANNUAL') monthSet.add(k);
+          if (k && k.startsWith('SPECIAL-')) {
+            specialKeys.add(k);
+          } else if (k && /^ANNUAL-\d{4}$/.test(k)) {
+            annualKeys.add(k);
+          } else if (k && k !== 'ANNUAL' && k !== 'JOIN_FEE') {
+            monthSet.add(k);
+          }
         });
       }
     });
     const sortedMonths = Array.from(monthSet).sort((a, b) => a.localeCompare(b));
-    return ['ANNUAL', ...sortedMonths];
+    const joinKeys = targetClub?.duesPolicy?.useJoinFee ? ['JOIN_FEE'] : [];
+    return [...joinKeys, ...Array.from(annualKeys).sort(), ...Array.from(specialKeys).sort(), ...sortedMonths];
   };
 
   const openMemberDuesPopup = (
     targetClub: ParkGolfClub,
     member: ClubMember,
-    overridePeriodKey?: string
+    overridePeriodKey?: string,
+    overrideInitialTab?: DuesEditorTabType
   ) => {
-    const pKey = overridePeriodKey || targetClub.activeDuesPeriod || 'ANNUAL';
+    const pKey = overridePeriodKey || targetClub.activeDuesPeriod || `ANNUAL-${new Date().getFullYear()}`;
     const st = ClubStorage.getMemberDuesForPeriod(targetClub, member, pKey);
     const rb = getRoleBadge(member.role, member.customRoleName);
     setMemberDuesModal({
@@ -2007,10 +2077,14 @@ ${shareUrl}`;
       clubName: targetClub.name,
       memberId: member.id,
       memberName: member.name,
+      memberRole: member.role || 'MEMBER',
+      memberCustomRoleName: member.customRoleName || '',
       roleBadgeText: rb.text,
       periodKey: pKey,
+      initialTab: overrideInitialTab,
       paid: st.paid,
       amount: String(st.amount),
+      duesDraft: buildMemberDuesDraft(targetClub, member),
     });
   };
 
@@ -5696,6 +5770,7 @@ ${shareUrl}`;
                                         duesPeriodKey: activeDuesPeriod,
                                         duesPaid: mDues.paid,
                                         duesAmount: String(mDues.amount),
+                                        duesDraft: buildMemberDuesDraft(managingClub, m),
                                       });
                                     }}
                                     className="px-2 py-1 bg-stone-100 hover:bg-emerald-700 text-stone-700 hover:text-white font-black text-[10.5px] rounded-lg border border-stone-300 hover:border-emerald-700 transition cursor-pointer shrink-0 shadow-2xs"
@@ -5771,20 +5846,24 @@ ${shareUrl}`;
                                 </button>
 
                                 {(() => {
-                                  const mDues = ClubStorage.getMemberDuesForPeriod(managingClub, m, activeDuesPeriod);
+                                  const overallDues = ClubStorage.getMemberOverallDuesStatus(managingClub, m);
                                   return (
                                     <button
                                       type="button"
                                       data-testid={`btn-quick-dues-${cleanMName}`}
-                                      onClick={() => openMemberDuesPopup(managingClub, m, activeDuesPeriod)}
+                                      onClick={() =>
+                                        openMemberDuesPopup(managingClub, m, activeDuesPeriod, overallDues.firstUnpaidTab)
+                                      }
                                       className={`px-2 py-0.5 rounded-lg border font-black cursor-pointer transition ${
-                                        mDues.paid
+                                        !overallDues.hasRequiredDues
+                                          ? 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
+                                          : overallDues.allPaid
                                           ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
                                           : 'bg-rose-50/70 text-rose-700 border-dashed border-rose-300 hover:bg-rose-100'
                                       }`}
-                                      title="회비 납부 여부 및 금액 입력 (회계 관리 자동 반영)"
+                                      title="입회비·연회비·월회비·특별회비 관리 (회계 자동 반영)"
                                     >
-                                      {mDues.paid ? `💰 납부 ${mDues.amount.toLocaleString()}원` : '💰 미납'}
+                                      {overallDues.badgeText}
                                     </button>
                                   );
                                 })()}
@@ -5925,7 +6004,7 @@ ${shareUrl}`;
                   <div className="space-y-3">
                     {/* 1. 클럽 통합 회계 대시보드 (총 잔액 + 수입/지출 합계 + 수입/지출 팝업 등록) */}
                     <div className="bg-gradient-to-br from-slate-900 via-emerald-950 to-slate-900 text-white rounded-2xl p-3.5 space-y-3 shadow-md border border-emerald-700/60">
-                      <div className="flex items-center justify-between border-b border-white/15 pb-2.5">
+                      <div className="flex items-center justify-between border-b border-white/15 pb-2.5 gap-2">
                         <div>
                           <span className="text-[10px] font-extrabold text-emerald-300 block">
                             🏦 클럽 통합 회계 관리 (회원 관리 회비 실시간 자동 합산)
@@ -5937,9 +6016,33 @@ ${shareUrl}`;
                             {accSummary.totalBalance.toLocaleString()}원
                           </strong>
                         </div>
-                        <span className="text-[10px] bg-emerald-800/80 text-emerald-200 px-2.5 py-1 rounded-xl font-black border border-emerald-600">
-                          현재 잔액
-                        </span>
+                        <button
+                          type="button"
+                          data-testid="btn-open-dues-config-modal"
+                          onClick={() => {
+                            const sp = managingClub.specialDuesByRole || {};
+                            const pol = ClubStorage.getClubDuesPolicy(managingClub);
+                            setDuesConfigModal({
+                              clubId: managingClub.id,
+                              clubName: managingClub.name,
+                              useJoinFee: pol.useJoinFee,
+                              useAnnualDues: pol.useAnnualDues,
+                              useMonthlyDues: pol.useMonthlyDues,
+                              joinFeeAmount: String(managingClub.joinFeeAmount ?? 30000),
+                              annualDuesAmount: String(managingClub.annualDuesAmount ?? 50000),
+                              defaultMonthlyDuesAmount: String(managingClub.defaultMonthlyDuesAmount ?? 20000),
+                              defaultGameEntryFee: String(managingClub.defaultGameEntryFee ?? 10000),
+                              specialPresident: String(sp.PRESIDENT ?? 300000),
+                              specialVicePresident: String(sp.VICE_PRESIDENT ?? 200000),
+                              specialDirector: String(sp.DIRECTOR ?? 100000),
+                              specialManager: String(sp.MANAGER ?? 100000),
+                              specialMember: String(sp.MEMBER ?? 0),
+                            });
+                          }}
+                          className="px-2.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 font-black text-[10.5px] cursor-pointer shrink-0 shadow-xs"
+                        >
+                          ⚙️ 회비 기준 설정
+                        </button>
                       </div>
 
                       {/* 총 수입 vs 총 지출 한눈 비교 */}
@@ -5992,6 +6095,26 @@ ${shareUrl}`;
                         </div>
                       </div>
 
+                      {/* 회비 세부 내역 (입회비 / 연회비 / 월회비 / 특별회비) */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-center">
+                        <div className="px-2 py-1 rounded-lg bg-white/5 border border-white/10 text-[10px]">
+                          <span className="text-emerald-200 font-bold">🎟️ 입회비 </span>
+                          <strong className="text-white font-mono">{accSummary.joinFeeTotal.toLocaleString()}원</strong>
+                        </div>
+                        <div className="px-2 py-1 rounded-lg bg-white/5 border border-white/10 text-[10px]">
+                          <span className="text-emerald-200 font-bold">📅 연회비 </span>
+                          <strong className="text-white font-mono">{accSummary.annualDuesTotal.toLocaleString()}원</strong>
+                        </div>
+                        <div className="px-2 py-1 rounded-lg bg-white/5 border border-white/10 text-[10px]">
+                          <span className="text-emerald-200 font-bold">🗓️ 월회비 </span>
+                          <strong className="text-white font-mono">{accSummary.monthlyDuesTotal.toLocaleString()}원</strong>
+                        </div>
+                        <div className="px-2 py-1 rounded-lg bg-white/5 border border-white/10 text-[10px]">
+                          <span className="text-amber-200 font-bold">⭐ 특별 </span>
+                          <strong className="text-white font-mono">{accSummary.specialDuesTotal.toLocaleString()}원</strong>
+                        </div>
+                      </div>
+
                       {/* 수입 등록 / 지출 등록 전용 팝업 버튼 */}
                       <div className="grid grid-cols-2 gap-2 pt-1">
                         <button
@@ -6036,6 +6159,63 @@ ${shareUrl}`;
                         </button>
                       </div>
                     </div>
+
+                    {/* 1-2. 월별 수입 · 지출 흐름 그래프 (1~12월) */}
+                    {(() => {
+                      const maxBarVal = Math.max(
+                        1,
+                        ...accSummary.monthlyChart.map((m) => Math.max(m.income, m.expense))
+                      );
+                      return (
+                        <div
+                          data-testid="club-monthly-accounting-chart"
+                          className="bg-white border border-stone-200 rounded-2xl p-3 space-y-2 shadow-2xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-black text-xs text-stone-900">
+                              📈 {new Date().getFullYear()}년 월별 수입 · 지출 현황
+                            </span>
+                            <div className="flex items-center gap-2 text-[10px] font-bold text-stone-500">
+                              <span className="inline-flex items-center gap-1">
+                                <span className="w-2 h-2 rounded-xs bg-emerald-600 inline-block" />
+                                수입
+                              </span>
+                              <span className="inline-flex items-center gap-1">
+                                <span className="w-2 h-2 rounded-xs bg-rose-500 inline-block" />
+                                지출
+                              </span>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-12 gap-1 items-end h-20 pt-2 border-b border-stone-200 pb-1">
+                            {accSummary.monthlyChart.map((mc) => {
+                              const inH = mc.income > 0 ? Math.max(10, Math.round((mc.income / maxBarVal) * 100)) : 0;
+                              const exH = mc.expense > 0 ? Math.max(10, Math.round((mc.expense / maxBarVal) * 100)) : 0;
+                              return (
+                                <div
+                                  key={mc.ym}
+                                  className="flex flex-col items-center justify-end h-full gap-0.5"
+                                  title={`${mc.monthLabel}: 수입 +${mc.income.toLocaleString()}원 / 지출 -${mc.expense.toLocaleString()}원`}
+                                >
+                                  <div className="w-full flex items-end justify-center gap-0.5 flex-1">
+                                    <div
+                                      className="w-1.5 rounded-t bg-emerald-600 transition-all"
+                                      style={{ height: `${inH}%` }}
+                                    />
+                                    <div
+                                      className="w-1.5 rounded-t bg-rose-500 transition-all"
+                                      style={{ height: `${exH}%` }}
+                                    />
+                                  </div>
+                                  <span className="text-[9px] font-bold text-stone-500 leading-none">
+                                    {mc.monthLabel.replace('월', '')}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     {/* 2. 일반 · 월별 회비 입금 현황 자동 집계표 ("몇 명 중 몇 명 납입, 금액 얼마") */}
                     <div
@@ -6741,6 +6921,26 @@ ${shareUrl}`;
                               )}
                             </div>
                             <div className="flex items-center gap-1.5 shrink-0">
+                              {(item.rankings?.length || 0) > 0 && (
+                                <button
+                                  type="button"
+                                  data-testid={`btn-chronicle-game-fee-${item.id}`}
+                                  onClick={() =>
+                                    setGameFeeModalCtx({
+                                      club: managingClub,
+                                      gameId: item.id,
+                                      gameTitle: item.title,
+                                      gameDate: item.heldAt || new Date().toISOString().slice(0, 10),
+                                      playerNames: (item.rankings || []).map((r) => r.playerName),
+                                      initialFeePerPlayer: item.gameFeeRecord?.feePerPlayer,
+                                      initialPaidNames: item.gameFeeRecord?.paidPlayerNames,
+                                    })
+                                  }
+                                  className="px-2.5 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-300 rounded-lg text-[10.5px] font-black cursor-pointer transition"
+                                >
+                                  💰 참가비{item.gameFeeRecord ? ` (${item.gameFeeRecord.paidPlayerNames.length}명)` : ''}
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 data-testid={`btn-open-chronicle-scoring-${item.id}`}
@@ -7600,6 +7800,7 @@ ${shareUrl}`;
                                     duesPeriodKey: detailActivePeriod,
                                     duesPaid: mDues.paid,
                                     duesAmount: String(mDues.amount),
+                                    duesDraft: buildMemberDuesDraft(selectedClubDetail, m),
                                   });
                                 }}
                                 className="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-emerald-700 text-stone-700 hover:text-white border border-stone-300 hover:border-emerald-700 text-[10.5px] font-black cursor-pointer transition shrink-0 shadow-2xs"
@@ -7655,19 +7856,23 @@ ${shareUrl}`;
                               </button>
 
                               {(() => {
-                                const mDues = ClubStorage.getMemberDuesForPeriod(selectedClubDetail, m, detailActivePeriod);
+                                const overallDues = ClubStorage.getMemberOverallDuesStatus(selectedClubDetail, m);
                                 return (
                                   <button
                                     type="button"
                                     data-testid={`btn-detail-quick-dues-${cleanMName}`}
-                                    onClick={() => openMemberDuesPopup(selectedClubDetail, m, detailActivePeriod)}
+                                    onClick={() =>
+                                      openMemberDuesPopup(selectedClubDetail, m, detailActivePeriod, overallDues.firstUnpaidTab)
+                                    }
                                     className={`px-2 py-0.5 rounded-lg border font-black cursor-pointer transition ${
-                                      mDues.paid
+                                      !overallDues.hasRequiredDues
+                                        ? 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
+                                        : overallDues.allPaid
                                         ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
                                         : 'bg-rose-50/70 text-rose-700 border-dashed border-rose-300 hover:bg-rose-100'
                                     }`}
                                   >
-                                    {mDues.paid ? `💰 납부 ${mDues.amount.toLocaleString()}원` : '💰 미납'}
+                                    {overallDues.badgeText}
                                   </button>
                                 );
                               })()}
@@ -8142,38 +8347,60 @@ ${shareUrl}`;
                                           : 'bg-white hover:bg-emerald-50/70 border-stone-200 hover:border-emerald-400'
                                       }`}
                                     >
-                                      <button
-                                        type="button"
-                                        data-testid={`btn-open-club-chronicle-${idx}`}
-                                        onClick={() => {
-                                          setEditingChronicle(chr);
-                                          setQuickScoringClub(selectedClubDetail);
-                                        }}
-                                        className="w-full min-w-0 flex items-center justify-between gap-2 text-left cursor-pointer"
-                                      >
-                                        <div className="min-w-0 flex-1 flex items-center gap-1.5">
-                                          {isDraftRec && (
-                                            <span className="px-1.5 py-0.5 rounded-md bg-amber-500 text-stone-950 text-[10px] font-black shrink-0">
-                                              ✏️ 수정중
-                                            </span>
-                                          )}
-                                          <span
-                                            data-testid={`label-club-chronicle-${idx}`}
-                                            className="text-xs sm:text-sm font-black text-stone-900 truncate"
-                                          >
-                                            {formatChronicleOneLineLabel(chr)}
-                                          </span>
-                                        </div>
-                                        <span
-                                          className={`px-2.5 py-1.5 rounded-xl text-[11px] font-black shrink-0 shadow-2xs ${
-                                            isDraftRec
-                                              ? 'bg-amber-500 text-stone-950'
-                                              : 'bg-emerald-700 text-white'
-                                          }`}
+                                      <div className="flex items-center gap-2">
+                                        <button
+                                          type="button"
+                                          data-testid={`btn-open-club-chronicle-${idx}`}
+                                          onClick={() => {
+                                            setEditingChronicle(chr);
+                                            setQuickScoringClub(selectedClubDetail);
+                                          }}
+                                          className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left cursor-pointer"
                                         >
-                                          {isJapanese ? '開く ▶' : '열기 ▶'}
-                                        </span>
-                                      </button>
+                                          <div className="min-w-0 flex-1 flex items-center gap-1.5">
+                                            {isDraftRec && (
+                                              <span className="px-1.5 py-0.5 rounded-md bg-amber-500 text-stone-950 text-[10px] font-black shrink-0">
+                                                ✏️ 수정중
+                                              </span>
+                                            )}
+                                            <span
+                                              data-testid={`label-club-chronicle-${idx}`}
+                                              className="text-xs sm:text-sm font-black text-stone-900 truncate"
+                                            >
+                                              {formatChronicleOneLineLabel(chr)}
+                                            </span>
+                                          </div>
+                                          <span
+                                            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-black shrink-0 shadow-2xs ${
+                                              isDraftRec
+                                                ? 'bg-amber-500 text-stone-950'
+                                                : 'bg-emerald-700 text-white'
+                                            }`}
+                                          >
+                                            {isJapanese ? '開く ▶' : '열기 ▶'}
+                                          </span>
+                                        </button>
+                                        {isClubExecutive(selectedClubDetail) && (chr.rankings?.length || 0) > 0 && (
+                                          <button
+                                            type="button"
+                                            data-testid={`btn-detail-chronicle-game-fee-${idx}`}
+                                            onClick={() =>
+                                              setGameFeeModalCtx({
+                                                club: selectedClubDetail,
+                                                gameId: chr.id,
+                                                gameTitle: chr.title,
+                                                gameDate: chr.heldAt || new Date().toISOString().slice(0, 10),
+                                                playerNames: (chr.rankings || []).map((r) => r.playerName),
+                                                initialFeePerPlayer: chr.gameFeeRecord?.feePerPlayer,
+                                                initialPaidNames: chr.gameFeeRecord?.paidPlayerNames,
+                                              })
+                                            }
+                                            className="px-2 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-300 text-[11px] font-black shrink-0 cursor-pointer transition"
+                                          >
+                                            💰 참가비{chr.gameFeeRecord ? ` (${chr.gameFeeRecord.paidPlayerNames.length})` : ''}
+                                          </button>
+                                        )}
+                                      </div>
                                       {dupInfo && (
                                         <div className="pt-1.5 border-t border-orange-200 flex items-center justify-between gap-1.5 flex-wrap">
                                           <span
@@ -9337,113 +9564,24 @@ ${shareUrl}`;
                 );
               })()}
 
-              {/* 4. 회비 납부 여부 · 납부 금액 (회계 관리 실시간 자동 반영 · 날짜 표시 없이 심플) */}
-              <div className="bg-amber-50/70 p-3 rounded-2xl border border-amber-200 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="font-black text-amber-950">💰 회비 납부 · 금액</label>
-                  <select
-                    data-testid="select-manage-modal-dues-period"
-                    value={memberManageModal.duesPeriodKey}
-                    onChange={(e) => {
-                      const nextKey = e.target.value;
-                      const clubObj = ClubStorage.getClubById(memberManageModal.clubId);
-                      const memObj = clubObj?.members.find((x) => x.id === memberManageModal.memberId);
-                      const st =
-                        clubObj && memObj
-                          ? ClubStorage.getMemberDuesForPeriod(clubObj, memObj, nextKey)
-                          : { paid: false, amount: 50000 };
+              {/* 4. 회비 납부 · 금액 (연회비 · 월회비 1~12월 · 특별회비 3탭) */}
+              {(() => {
+                const modalClub = ClubStorage.getClubById(memberManageModal.clubId);
+                if (!modalClub) return null;
+                return (
+                  <ClubDuesEditorPanel
+                    club={modalClub}
+                    memberRole={memberManageModal.role}
+                    memberCustomRoleName={memberManageModal.customRoleName}
+                    duesDraft={memberManageModal.duesDraft}
+                    onChangeDraft={(nextDraft) =>
                       setMemberManageModal((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              duesPeriodKey: nextKey,
-                              duesPaid: st.paid,
-                              duesAmount: String(st.amount),
-                            }
-                          : prev
-                      );
-                    }}
-                    className="px-2 py-1 bg-white border border-amber-300 rounded-lg font-black text-stone-900 text-[11px] focus:outline-none focus:border-emerald-600 cursor-pointer"
-                  >
-                    {getSelectableDuesPeriods(ClubStorage.getClubById(memberManageModal.clubId)).map((pk) => (
-                      <option key={pk} value={pk}>
-                        {ClubStorage.formatDuesPeriodLabel(pk)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    data-testid="btn-manage-dues-paid"
-                    onClick={() =>
-                      setMemberManageModal((prev) => (prev ? { ...prev, duesPaid: true } : prev))
+                        prev ? { ...prev, duesDraft: nextDraft } : prev
+                      )
                     }
-                    className={`py-2 rounded-xl font-black text-xs border cursor-pointer transition ${
-                      memberManageModal.duesPaid
-                        ? 'bg-emerald-700 text-white border-emerald-800 shadow-2xs'
-                        : 'bg-white text-stone-600 border-stone-300 hover:bg-emerald-50'
-                    }`}
-                  >
-                    ✅ 납부 완료
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="btn-manage-dues-unpaid"
-                    onClick={() =>
-                      setMemberManageModal((prev) => (prev ? { ...prev, duesPaid: false } : prev))
-                    }
-                    className={`py-2 rounded-xl font-black text-xs border cursor-pointer transition ${
-                      !memberManageModal.duesPaid
-                        ? 'bg-rose-600 text-white border-rose-700 shadow-2xs'
-                        : 'bg-white text-stone-600 border-stone-300 hover:bg-rose-50'
-                    }`}
-                  >
-                    ⏳ 미납
-                  </button>
-                </div>
-
-                <div>
-                  <label className="text-[11px] font-black text-amber-900 block mb-1">
-                    납부 금액 (원) — 직책별·개인별 자유 입력
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    data-testid="input-manage-dues-amount"
-                    value={
-                      memberManageModal.duesAmount
-                        ? Number(memberManageModal.duesAmount.replace(/\D/g, '') || 0).toLocaleString()
-                        : ''
-                    }
-                    onChange={(e) => {
-                      const digits = e.target.value.replace(/\D/g, '').slice(0, 9);
-                      setMemberManageModal((prev) =>
-                        prev ? { ...prev, duesAmount: digits } : prev
-                      );
-                    }}
-                    placeholder="금액 입력 (예: 50,000)"
-                    className="w-full px-3 py-2 bg-white border-2 border-amber-300 rounded-xl text-sm font-mono font-black text-stone-900 focus:border-emerald-600 focus:outline-hidden"
                   />
-                  <div className="flex items-center gap-1 flex-wrap mt-1.5">
-                    {[10000, 20000, 30000, 50000, 100000, 200000, 300000].map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() =>
-                          setMemberManageModal((prev) =>
-                            prev ? { ...prev, duesAmount: String(preset), duesPaid: true } : prev
-                          )
-                        }
-                        className="px-2 py-0.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-[10px] font-black text-amber-950 cursor-pointer transition"
-                      >
-                        {preset >= 10000 ? `${preset / 10000}만` : preset.toLocaleString()}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
+                );
+              })()}
 
               {/* 5. 하단 분리 안전 구역: 회원 탈퇴 · 명부 삭제 처리 */}
               {memberManageModal.canRemove && (
@@ -9547,16 +9685,10 @@ ${shareUrl}`;
                     isSavedTopAdmin ? false : memberManageModal.hasActingManagerPermission
                   );
 
-                  const parsedDuesAmt = parseInt(
-                    (memberManageModal.duesAmount || '').replace(/\D/g, ''),
-                    10
-                  );
-                  ClubStorage.setMemberPeriodDues(
+                  ClubStorage.setMemberDuesBatch(
                     memberManageModal.clubId,
                     memberManageModal.memberId,
-                    memberManageModal.duesPeriodKey || 'ANNUAL',
-                    memberManageModal.duesPaid,
-                    isNaN(parsedDuesAmt) ? 0 : parsedDuesAmt
+                    memberManageModal.duesDraft
                   );
 
                   const latestClub =
@@ -9789,115 +9921,36 @@ ${shareUrl}`;
             </div>
 
             <div className="p-4 space-y-3.5 text-xs">
-              <div>
-                <label className="font-black text-stone-700 block mb-1">📅 회비 구분 (일반 · 월별)</label>
-                <select
-                  data-testid="select-dues-modal-period"
-                  value={memberDuesModal.periodKey}
-                  onChange={(e) => {
-                    const nextKey = e.target.value;
-                    const clubObj = ClubStorage.getClubById(memberDuesModal.clubId);
-                    const memObj = clubObj?.members.find((x) => x.id === memberDuesModal.memberId);
-                    const st =
-                      clubObj && memObj
-                        ? ClubStorage.getMemberDuesForPeriod(clubObj, memObj, nextKey)
-                        : { paid: false, amount: 50000 };
-                    setMemberDuesModal((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            periodKey: nextKey,
-                            paid: st.paid,
-                            amount: String(st.amount),
-                          }
-                        : prev
-                    );
-                  }}
-                  className="w-full px-3 py-2 bg-stone-50 border-2 border-stone-300 rounded-xl font-black text-stone-900 text-xs focus:border-emerald-600 focus:outline-hidden cursor-pointer"
-                >
-                  {getSelectableDuesPeriods(ClubStorage.getClubById(memberDuesModal.clubId)).map((pk) => (
-                    <option key={pk} value={pk}>
-                      {ClubStorage.formatDuesPeriodLabel(pk)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="font-black text-stone-700 block mb-1">✅ 납부 여부</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    data-testid="btn-dues-modal-paid"
-                    onClick={() =>
-                      setMemberDuesModal((prev) => (prev ? { ...prev, paid: true } : prev))
+              {(() => {
+                const modalClub = ClubStorage.getClubById(memberDuesModal.clubId);
+                if (!modalClub) return null;
+                return (
+                  <ClubDuesEditorPanel
+                    club={modalClub}
+                    memberRole={memberDuesModal.memberRole}
+                    memberCustomRoleName={memberDuesModal.memberCustomRoleName}
+                    duesDraft={memberDuesModal.duesDraft}
+                    initialTab={
+                      memberDuesModal.initialTab ||
+                      (memberDuesModal.periodKey === 'JOIN_FEE'
+                        ? 'JOIN_FEE'
+                        : memberDuesModal.periodKey.startsWith('SPECIAL-')
+                        ? 'SPECIAL'
+                        : /^\d{4}-\d{2}$/.test(memberDuesModal.periodKey)
+                        ? 'MONTHLY'
+                        : 'ANNUAL')
                     }
-                    className={`py-2.5 rounded-xl font-black text-xs border cursor-pointer transition ${
-                      memberDuesModal.paid
-                        ? 'bg-emerald-700 text-white border-emerald-800 shadow-2xs'
-                        : 'bg-stone-50 text-stone-600 border-stone-300 hover:bg-emerald-50'
-                    }`}
-                  >
-                    ✅ 납부 완료
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="btn-dues-modal-unpaid"
-                    onClick={() =>
-                      setMemberDuesModal((prev) => (prev ? { ...prev, paid: false } : prev))
+                    onChangeDraft={(nextDraft) =>
+                      setMemberDuesModal((prev) =>
+                        prev ? { ...prev, duesDraft: nextDraft } : prev
+                      )
                     }
-                    className={`py-2.5 rounded-xl font-black text-xs border cursor-pointer transition ${
-                      !memberDuesModal.paid
-                        ? 'bg-rose-600 text-white border-rose-700 shadow-2xs'
-                        : 'bg-stone-50 text-stone-600 border-stone-300 hover:bg-rose-50'
-                    }`}
-                  >
-                    ⏳ 미납
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label className="font-black text-stone-700 block mb-1">
-                  💵 납부 금액 (원) — 임원 차등 · 추가 납부 자유 입력
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  data-testid="input-dues-modal-amount"
-                  value={
-                    memberDuesModal.amount
-                      ? Number(memberDuesModal.amount.replace(/\D/g, '') || 0).toLocaleString()
-                      : ''
-                  }
-                  onChange={(e) => {
-                    const digits = e.target.value.replace(/\D/g, '').slice(0, 9);
-                    setMemberDuesModal((prev) => (prev ? { ...prev, amount: digits } : prev));
-                  }}
-                  placeholder="예: 50,000"
-                  className="w-full px-3 py-2.5 bg-white border-2 border-amber-400 rounded-xl text-base font-mono font-black text-stone-900 focus:border-emerald-600 focus:outline-hidden"
-                />
-                <div className="grid grid-cols-4 gap-1.5 mt-2">
-                  {[10000, 20000, 30000, 50000, 100000, 200000, 300000, 500000].map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      data-testid={`btn-dues-preset-${preset}`}
-                      onClick={() =>
-                        setMemberDuesModal((prev) =>
-                          prev ? { ...prev, amount: String(preset), paid: true } : prev
-                        )
-                      }
-                      className="py-1.5 px-1 rounded-lg bg-amber-50 hover:bg-amber-200 border border-amber-300 text-[11px] font-black text-amber-950 cursor-pointer transition"
-                    >
-                      {preset / 10000}만원
-                    </button>
-                  ))}
-                </div>
-              </div>
+                  />
+                );
+              })()}
 
               <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 font-bold">
-                💡 저장 시 <strong>회계 관리</strong> 탭의 [{ClubStorage.formatDuesPeriodLabel(memberDuesModal.periodKey)}] 인원수 및 총 수입 잔액에 즉시 합산됩니다.
+                💡 저장 시 <strong>회계 관리</strong> 탭의 연회비·월회비·특별회비 집계 및 총 수입 잔액에 즉시 합산됩니다.
               </div>
 
               <div className="grid grid-cols-3 gap-2 pt-1">
@@ -9912,16 +9965,17 @@ ${shareUrl}`;
                   type="button"
                   data-testid="btn-confirm-dues-modal-save"
                   onClick={() => {
-                    const parsed = parseInt((memberDuesModal.amount || '').replace(/\D/g, ''), 10);
-                    const finalAmount = isNaN(parsed) ? 0 : parsed;
-                    handleToggleMemberDues(
+                    const updated = ClubStorage.setMemberDuesBatch(
                       memberDuesModal.clubId,
                       memberDuesModal.memberId,
-                      memberDuesModal.paid,
-                      memberDuesModal.memberName,
-                      memberDuesModal.periodKey,
-                      finalAmount
+                      memberDuesModal.duesDraft
                     );
+                    if (updated) {
+                      if (managingClub?.id === updated.id) setManagingClub({ ...updated });
+                      if (selectedClubDetail?.id === updated.id) setSelectedClubDetail({ ...updated });
+                      refreshAllData();
+                      showToast(`✅ '${memberDuesModal.memberName}' 회원 회비 내역이 회계에 반영되었습니다.`);
+                    }
                     setMemberDuesModal(null);
                   }}
                   className="col-span-2 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-black text-sm cursor-pointer shadow-md transition active:scale-[0.99]"
@@ -9985,14 +10039,15 @@ ${shareUrl}`;
               <div>
                 <label className="font-black text-stone-700 block mb-1">분류 선택</label>
                 {accountingEntryModal.mode === 'INCOME' ? (
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className="grid grid-cols-2 gap-1.5">
                     {[
                       { type: 'INCOME_SPONSOR' as const, label: '찬조금 수입' },
+                      { type: 'INCOME_DUES' as const, label: '🎟️ 가입비(입회비)' },
                       { type: 'INCOME_ENTRY_FEE' as const, label: '대회 참가비' },
                       { type: 'INCOME_DUES' as const, label: '이월·기타회비' },
                     ].map((opt) => (
                       <button
-                        key={opt.type}
+                        key={opt.label}
                         type="button"
                         onClick={() =>
                           setAccountingEntryModal((prev) =>
@@ -10002,7 +10057,7 @@ ${shareUrl}`;
                           )
                         }
                         className={`py-2 px-1 rounded-xl font-black text-[11px] border cursor-pointer transition ${
-                          accountingEntryModal.entryType === opt.type
+                          accountingEntryModal.categoryLabel === opt.label
                             ? 'bg-emerald-700 text-white border-emerald-800 shadow-2xs'
                             : 'bg-stone-50 text-stone-700 border-stone-300'
                         }`}
@@ -10186,6 +10241,292 @@ ${shareUrl}`;
             </div>
           </div>
         </div>
+      )}
+
+      {/* MODAL: ⚙️ 회비 · 특별회비 기준 금액 설정 팝업 (LIFO 뒤로가기 연동) */}
+      {duesConfigModal && (
+        <div
+          data-testid="modal-club-dues-config"
+          onClick={() => setDuesConfigModal(null)}
+          className="fixed inset-0 z-[125] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl w-full max-w-sm shadow-2xl border-2 border-amber-500 overflow-hidden"
+          >
+            <div className="px-4 py-3 bg-gradient-to-r from-amber-800 via-amber-700 to-emerald-800 text-white flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setDuesConfigModal(null)}
+                className="px-2.5 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-black cursor-pointer shrink-0"
+              >
+                ← 이전
+              </button>
+              <div className="min-w-0 flex-1 text-center">
+                <h4 className="font-black text-sm truncate">⚙️ 회비 기준 금액 설정</h4>
+                <p className="text-[10.5px] text-amber-100 font-bold truncate">
+                  {duesConfigModal.clubName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDuesConfigModal(null)}
+                className="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-xs cursor-pointer shrink-0"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3 text-xs max-h-[75vh] overflow-y-auto">
+              {/* 클럽별 필수 회비 운영 옵션 (있음 ON / 없음 OFF) */}
+              <div className="p-3 rounded-2xl bg-emerald-50/75 border border-emerald-200 space-y-2.5">
+                <span className="font-black text-emerald-950 block">
+                  ✅ 우리 클럽 회비 운영 항목 (ON 항목만 미납 체크)
+                </span>
+
+                {/* 1. 입회비 (최초 1회) */}
+                <div className="bg-white rounded-xl p-2.5 border border-stone-200 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-black text-stone-900">🎟️ 입회비 (가입 시 1회)</div>
+                      <div className="text-[10.5px] text-stone-500">1회 납부하면 평생 미납 안 뜸</div>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="toggle-policy-join-fee"
+                      onClick={() =>
+                        setDuesConfigModal((prev) =>
+                          prev ? { ...prev, useJoinFee: !prev.useJoinFee } : prev
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-black cursor-pointer transition shrink-0 ${
+                        duesConfigModal.useJoinFee
+                          ? 'bg-emerald-700 text-white'
+                          : 'bg-stone-200 text-stone-600'
+                      }`}
+                    >
+                      {duesConfigModal.useJoinFee ? '있음 ON' : '없음 OFF'}
+                    </button>
+                  </div>
+                  {duesConfigModal.useJoinFee && (
+                    <div className="flex items-center gap-2 pt-1 border-t border-stone-100">
+                      <span className="text-[11px] font-bold text-stone-600 shrink-0">기준 금액:</span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        data-testid="input-config-join-fee"
+                        value={Number(duesConfigModal.joinFeeAmount.replace(/\D/g, '') || 0).toLocaleString()}
+                        onChange={(e) =>
+                          setDuesConfigModal((prev) =>
+                            prev ? { ...prev, joinFeeAmount: e.target.value.replace(/\D/g, '') } : prev
+                          )
+                        }
+                        className="flex-1 px-2.5 py-1 bg-stone-50 border border-stone-300 rounded-lg font-mono font-black text-stone-900"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. 연회비 (매년 1회 자동 갱신) */}
+                <div className="bg-white rounded-xl p-2.5 border border-stone-200 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-black text-stone-900">📅 연회비 (매년 1회 갱신)</div>
+                      <div className="text-[10.5px] text-stone-500">해가 바뀌면 자동으로 새 연도 미납 표시</div>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="toggle-policy-annual-dues"
+                      onClick={() =>
+                        setDuesConfigModal((prev) =>
+                          prev ? { ...prev, useAnnualDues: !prev.useAnnualDues } : prev
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-black cursor-pointer transition shrink-0 ${
+                        duesConfigModal.useAnnualDues
+                          ? 'bg-emerald-700 text-white'
+                          : 'bg-stone-200 text-stone-600'
+                      }`}
+                    >
+                      {duesConfigModal.useAnnualDues ? '있음 ON' : '없음 OFF'}
+                    </button>
+                  </div>
+                  {duesConfigModal.useAnnualDues && (
+                    <div className="flex items-center gap-2 pt-1 border-t border-stone-100">
+                      <span className="text-[11px] font-bold text-stone-600 shrink-0">기준 금액:</span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        data-testid="input-config-annual-dues"
+                        value={Number(duesConfigModal.annualDuesAmount.replace(/\D/g, '') || 0).toLocaleString()}
+                        onChange={(e) =>
+                          setDuesConfigModal((prev) =>
+                            prev ? { ...prev, annualDuesAmount: e.target.value.replace(/\D/g, '') } : prev
+                          )
+                        }
+                        className="flex-1 px-2.5 py-1 bg-stone-50 border border-stone-300 rounded-lg font-mono font-black text-stone-900"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* 3. 월회비 (매월 자동 갱신) */}
+                <div className="bg-white rounded-xl p-2.5 border border-stone-200 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-black text-stone-900">🗓️ 월회비 (매월 1일 갱신)</div>
+                      <div className="text-[10.5px] text-stone-500">이번 달 미납 시 월별 미납으로 표시</div>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="toggle-policy-monthly-dues"
+                      onClick={() =>
+                        setDuesConfigModal((prev) =>
+                          prev ? { ...prev, useMonthlyDues: !prev.useMonthlyDues } : prev
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-black cursor-pointer transition shrink-0 ${
+                        duesConfigModal.useMonthlyDues
+                          ? 'bg-emerald-700 text-white'
+                          : 'bg-stone-200 text-stone-600'
+                      }`}
+                    >
+                      {duesConfigModal.useMonthlyDues ? '있음 ON' : '없음 OFF'}
+                    </button>
+                  </div>
+                  {duesConfigModal.useMonthlyDues && (
+                    <div className="flex items-center gap-2 pt-1 border-t border-stone-100">
+                      <span className="text-[11px] font-bold text-stone-600 shrink-0">기준 금액:</span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        data-testid="input-config-monthly-dues"
+                        value={Number(duesConfigModal.defaultMonthlyDuesAmount.replace(/\D/g, '') || 0).toLocaleString()}
+                        onChange={(e) =>
+                          setDuesConfigModal((prev) =>
+                            prev ? { ...prev, defaultMonthlyDuesAmount: e.target.value.replace(/\D/g, '') } : prev
+                          )
+                        }
+                        className="flex-1 px-2.5 py-1 bg-stone-50 border border-stone-300 rounded-lg font-mono font-black text-stone-900"
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label className="font-black text-stone-700 block mb-1 text-[11px]">🏆 기본 게임 참가비 (원 · 시합별 별도 체크)</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  data-testid="input-config-game-fee"
+                  value={Number(duesConfigModal.defaultGameEntryFee.replace(/\D/g, '') || 0).toLocaleString()}
+                  onChange={(e) =>
+                    setDuesConfigModal((prev) =>
+                      prev ? { ...prev, defaultGameEntryFee: e.target.value.replace(/\D/g, '') } : prev
+                    )
+                  }
+                  className="w-full px-2.5 py-2 bg-stone-50 border border-stone-300 rounded-xl font-mono font-black text-stone-900"
+                />
+              </div>
+
+              <div className="p-3 rounded-2xl bg-amber-50/75 border border-amber-200 space-y-2">
+                <span className="font-black text-amber-950 block">⭐ 직책별 특별회비 자동 기준액 (자율 · 미납 제외)</span>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { key: 'specialPresident' as const, label: '👑 회장' },
+                    { key: 'specialVicePresident' as const, label: '🥈 부회장' },
+                    { key: 'specialDirector' as const, label: '🏛️ 이사·감사·임원' },
+                    { key: 'specialManager' as const, label: '📋 총무' },
+                    { key: 'specialMember' as const, label: '👤 일반회원' },
+                  ].map((item) => (
+                    <div key={item.key}>
+                      <label className="text-[10.5px] font-bold text-stone-700 block mb-0.5">{item.label}</label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={Number(duesConfigModal[item.key].replace(/\D/g, '') || 0).toLocaleString()}
+                        onChange={(e) =>
+                          setDuesConfigModal((prev) =>
+                            prev ? { ...prev, [item.key]: e.target.value.replace(/\D/g, '') } : prev
+                          )
+                        }
+                        className="w-full px-2.5 py-1.5 bg-white border border-amber-300 rounded-xl font-mono font-black text-stone-900"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="p-3 bg-stone-50 border-t border-stone-200 grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => setDuesConfigModal(null)}
+                className="py-2.5 rounded-xl bg-stone-200 hover:bg-stone-300 text-stone-800 font-black text-xs cursor-pointer"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                data-testid="btn-save-dues-config"
+                onClick={() => {
+                  const toNum = (s: string) => Math.max(0, parseInt(s.replace(/\D/g, ''), 10) || 0);
+                  const updated = ClubStorage.updateClubDuesSettings(duesConfigModal.clubId, {
+                    duesPolicy: {
+                      useJoinFee: duesConfigModal.useJoinFee,
+                      useAnnualDues: duesConfigModal.useAnnualDues,
+                      useMonthlyDues: duesConfigModal.useMonthlyDues,
+                    },
+                    joinFeeAmount: toNum(duesConfigModal.joinFeeAmount),
+                    annualDuesAmount: toNum(duesConfigModal.annualDuesAmount),
+                    defaultMonthlyDuesAmount: toNum(duesConfigModal.defaultMonthlyDuesAmount),
+                    defaultGameEntryFee: toNum(duesConfigModal.defaultGameEntryFee),
+                    specialDuesByRole: {
+                      PRESIDENT: toNum(duesConfigModal.specialPresident),
+                      VICE_PRESIDENT: toNum(duesConfigModal.specialVicePresident),
+                      DIRECTOR: toNum(duesConfigModal.specialDirector),
+                      MANAGER: toNum(duesConfigModal.specialManager),
+                      MEMBER: toNum(duesConfigModal.specialMember),
+                    },
+                  });
+                  if (updated) {
+                    if (managingClub?.id === updated.id) setManagingClub({ ...updated });
+                    if (selectedClubDetail?.id === updated.id) setSelectedClubDetail({ ...updated });
+                    refreshAllData();
+                    showToast('✅ 연회비 · 월회비 · 특별회비 · 게임 참가비 기준이 저장되었습니다.');
+                  }
+                  setDuesConfigModal(null);
+                }}
+                className="col-span-2 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-black text-xs cursor-pointer shadow-xs"
+              >
+                ✓ 기준 금액 저장
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {gameFeeModalCtx && (
+        <ClubGameFeeModal
+          isOpen={Boolean(gameFeeModalCtx)}
+          onClose={() => setGameFeeModalCtx(null)}
+          club={gameFeeModalCtx.club}
+          gameId={gameFeeModalCtx.gameId}
+          gameTitle={gameFeeModalCtx.gameTitle}
+          gameDate={gameFeeModalCtx.gameDate}
+          playerNames={gameFeeModalCtx.playerNames}
+          initialFeePerPlayer={gameFeeModalCtx.initialFeePerPlayer}
+          initialPaidNames={gameFeeModalCtx.initialPaidNames}
+          onSaved={({ club: updClub, totalCollected, paidCount }) => {
+            if (managingClub?.id === updClub.id) setManagingClub({ ...updClub });
+            if (selectedClubDetail?.id === updClub.id) setSelectedClubDetail({ ...updClub });
+            refreshAllData();
+            showToast(
+              `💰 게임 참가비 ${paidCount}명 (+${totalCollected.toLocaleString()}원)이 회계 장부에 반영되었습니다.`
+            );
+          }}
+        />
       )}
 
       {/* MODAL: 회원 이름 · 전화번호 · 생년월일 1초 수정 팝업 (LIFO 뒤로가기 연동) */}

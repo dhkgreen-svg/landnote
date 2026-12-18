@@ -28,6 +28,7 @@ import { ParkGolfClub, ClubChronicleTournament } from '@/types/club';
 import { Course, HoleMetadata, RoundSession } from '@/types/parkon';
 import { CourseSpecVerifyModal } from '@/components/CourseSpecVerifyModal';
 import { CourseSearchModal } from '@/components/CourseSearchModal';
+import { ClubGameFeeModal } from '@/components/ClubGameFeeModal';
 import { resolveCourseSpecStatus } from '@/lib/courseSpecShared';
 import { matchesCourseAliases } from '@/lib/courseBigData';
 import { ClubStorage, isEmptyClubChronicle } from '@/lib/clubStorage';
@@ -1119,6 +1120,7 @@ export function ClubQuickScoringModal({
   const [isGeneratingCard, setIsGeneratingCard] = useState<boolean>(false);
   const [copiedSummary, setCopiedSummary] = useState<boolean>(false);
   const [savedArchiveMsg, setSavedArchiveMsg] = useState<string>('');
+  const [showGameFeeModal, setShowGameFeeModal] = useState<boolean>(false);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -5301,6 +5303,28 @@ export function ClubQuickScoringModal({
                   <span>{copiedSummary ? '복사 완료!' : '📋 카톡 · 밴드 순위표 1초 복사'}</span>
                 </button>
 
+                {Boolean(club) && !isIndividual && !isOpenTournament && totalPlayersCount > 0 && (() => {
+                  const latestFeeClub = club ? ClubStorage.getClubById(club.id) || club : null;
+                  const existingFeeRec =
+                    latestFeeClub?.chronicles?.find((c) => c.id === activeChronicleId)?.gameFeeRecord ||
+                    (initialChronicle?.id === activeChronicleId ? initialChronicle.gameFeeRecord : undefined);
+                  return (
+                    <button
+                      type="button"
+                      data-testid="btn-open-quick-scoring-game-fee"
+                      onClick={() => setShowGameFeeModal(true)}
+                      className="sm:col-span-2 py-2.5 px-3 bg-sky-50 hover:bg-sky-100 text-sky-950 font-black text-xs rounded-xl border-2 border-sky-300 flex items-center justify-between gap-2 cursor-pointer shadow-2xs transition"
+                    >
+                      <span>💰 게임 참가비 수납 체크 (당일 출전 선수 · 회계 자동 반영)</span>
+                      <span className="px-2 py-0.5 rounded-lg bg-sky-700 text-white text-[10.5px] font-black shrink-0">
+                        {existingFeeRec
+                          ? `${existingFeeRec.paidPlayerNames.length}/${totalPlayersCount}명 (+${existingFeeRec.totalCollected.toLocaleString()}원)`
+                          : `체크하기 (${totalPlayersCount}명) ▶`}
+                      </span>
+                    </button>
+                  );
+                })()}
+
                 {isOpenTournament && !club ? (
                   <div className="sm:col-span-2 space-y-2">
                     {myJoinedClubs.length > 0 && (
@@ -7928,6 +7952,38 @@ export function ClubQuickScoringModal({
           </div>
         </div>
       )}
+
+      {/* SUB-POPUP: 게임 참가비 수납 체크 (회계 장부 자동 반영) */}
+      {Boolean(club) && (() => {
+        const latestClubForFee = club ? ClubStorage.getClubById(club.id) || club : null;
+        if (!latestClubForFee) return null;
+        const playerNamesList = groups.flatMap((g) =>
+          g.players.map((p) => p.name.trim()).filter(Boolean)
+        );
+        const existingFeeRec =
+          latestClubForFee.chronicles?.find((c) => c.id === activeChronicleId)?.gameFeeRecord ||
+          (initialChronicle?.id === activeChronicleId ? initialChronicle.gameFeeRecord : undefined);
+        const effectiveGameId = activeChronicleId || `quick_stroke_${heldDate || Date.now()}`;
+        return (
+          <ClubGameFeeModal
+            isOpen={showGameFeeModal}
+            onClose={() => setShowGameFeeModal(false)}
+            club={latestClubForFee}
+            gameId={effectiveGameId}
+            gameTitle={eventTitle || `${latestClubForFee.name} 시합`}
+            gameDate={heldDate || new Date().toISOString().slice(0, 10)}
+            playerNames={playerNamesList}
+            initialFeePerPlayer={existingFeeRec?.feePerPlayer}
+            initialPaidNames={existingFeeRec?.paidPlayerNames}
+            onSaved={({ club: updClub, totalCollected, paidCount }) => {
+              onClubUpdated?.(updClub);
+              onShowToast?.(
+                `💰 게임 참가비 ${paidCount}명 (+${totalCollected.toLocaleString()}원)이 '${updClub.name}' 회계 장부에 자동 반영되었습니다.`
+              );
+            }}
+          />
+        );
+      })()}
 
       {/* SUB-POPUP: 종이 스코어카드 기반 구장 제원(코스수·파수) 제보 */}
       <CourseSpecVerifyModal

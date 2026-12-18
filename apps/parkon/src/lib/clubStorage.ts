@@ -5538,8 +5538,29 @@ ${shareUrl}`;
   // ==========================================
   // 💰 [통합 회비 & 회계 엔진] 개인별 납부 여부+금액(일반/월별) ↔ 회계 관리 자동 집계 + 수입/지출 장부
   // ==========================================
+  getClubDuesPolicy(club: ParkGolfClub): {
+    useJoinFee: boolean;
+    useAnnualDues: boolean;
+    useMonthlyDues: boolean;
+  } {
+    return {
+      useJoinFee: Boolean(club.duesPolicy?.useJoinFee),
+      useAnnualDues: club.duesPolicy?.useAnnualDues !== false,
+      useMonthlyDues: Boolean(club.duesPolicy?.useMonthlyDues),
+    };
+  },
+
   formatDuesPeriodLabel(periodKey: string): string {
-    if (!periodKey || periodKey === 'ANNUAL') return '일반 · 연회비';
+    if (!periodKey || periodKey === 'ANNUAL') return '연회비';
+    if (periodKey === 'JOIN_FEE') return '입회비 (1회)';
+    const am = periodKey.match(/^ANNUAL-(\d{4})$/);
+    if (am) {
+      return `${am[1]}년 연회비`;
+    }
+    const sp = periodKey.match(/^SPECIAL-(\d{4})$/);
+    if (sp) {
+      return `${sp[1]}년 특별회비`;
+    }
     const m = periodKey.match(/^(\d{4})-(\d{2})$/);
     if (m) {
       return `${m[1]}년 ${parseInt(m[2], 10)}월 회비`;
@@ -5547,22 +5568,63 @@ ${shareUrl}`;
     return periodKey;
   },
 
-  getSuggestedMemberDuesAmount(club: ParkGolfClub, member: ClubMember, periodKey: string): number {
-    if (periodKey && periodKey !== 'ANNUAL') {
-      return club.defaultMonthlyDuesAmount || 20000;
+  getSuggestedMemberDuesAmount(
+    club: ParkGolfClub,
+    member: Pick<ClubMember, 'role' | 'customRoleName'>,
+    periodKey: string
+  ): number {
+    if (periodKey === 'JOIN_FEE') {
+      return typeof club.joinFeeAmount === 'number' ? club.joinFeeAmount : 30000;
+    }
+    if (periodKey && periodKey.startsWith('SPECIAL-')) {
+      const defaults = {
+        PRESIDENT: 300000,
+        VICE_PRESIDENT: 200000,
+        DIRECTOR: 100000,
+        MANAGER: 100000,
+        MEMBER: 0,
+        ...(club.specialDuesByRole || {}),
+      };
+      const custom = (member.customRoleName || '').trim();
+      if (member.role === 'PRESIDENT' || (custom.includes('회장') && !custom.includes('부회장'))) {
+        return typeof defaults.PRESIDENT === 'number' ? defaults.PRESIDENT : 300000;
+      }
+      if (member.role === 'VICE_PRESIDENT' || custom.includes('부회장')) {
+        return typeof defaults.VICE_PRESIDENT === 'number' ? defaults.VICE_PRESIDENT : 200000;
+      }
+      if (
+        member.role === 'MANAGER' ||
+        (custom.includes('총무') && !custom.includes('보조') && !custom.includes('대행') && !custom.includes('부총무'))
+      ) {
+        return typeof defaults.MANAGER === 'number' ? defaults.MANAGER : 100000;
+      }
+      if (
+        ['DIRECTOR', 'AUDITOR', 'CAPTAIN', 'ADVISOR', 'ASSISTANT_MANAGER'].includes(String(member.role)) ||
+        (custom && custom !== '일반회원')
+      ) {
+        return typeof defaults.DIRECTOR === 'number' ? defaults.DIRECTOR : 100000;
+      }
+      return typeof defaults.MEMBER === 'number' ? defaults.MEMBER : 0;
+    }
+    if (periodKey && /^\d{4}-\d{2}$/.test(periodKey)) {
+      return typeof club.defaultMonthlyDuesAmount === 'number' ? club.defaultMonthlyDuesAmount : 20000;
+    }
+    if (periodKey && periodKey !== 'ANNUAL' && !/^ANNUAL-\d{4}$/.test(periodKey)) {
+      return typeof club.defaultMonthlyDuesAmount === 'number' ? club.defaultMonthlyDuesAmount : 20000;
     }
     const duesByRole = club.duesByRole;
     if (duesByRole) {
       const EXEC_ROLES = new Set(['VICE_PRESIDENT', 'MANAGER', 'AUDITOR', 'DIRECTOR', 'CAPTAIN', 'MATCH_CHAIR', 'ADVISOR']);
-      if (member.role === 'PRESIDENT' || member.customRoleName?.includes('회장')) {
+      const custom = (member.customRoleName || '').trim();
+      if (member.role === 'PRESIDENT' || (custom.includes('회장') && !custom.includes('부회장'))) {
         return duesByRole.PRESIDENT;
       }
-      if (EXEC_ROLES.has(String(member.role)) || (member.customRoleName && member.customRoleName !== '일반회원')) {
+      if (EXEC_ROLES.has(String(member.role)) || (custom && custom !== '일반회원')) {
         return duesByRole.EXECUTIVE;
       }
       return duesByRole.MEMBER;
     }
-    return club.annualDuesAmount || 50000;
+    return typeof club.annualDuesAmount === 'number' ? club.annualDuesAmount : 50000;
   },
 
   getMemberDuesForPeriod(
@@ -5579,7 +5641,41 @@ ${shareUrl}`;
         amount: typeof rec.amount === 'number' && rec.amount >= 0 ? rec.amount : suggested,
       };
     }
+    const annualYearMatch = key.match(/^ANNUAL-(\d{4})$/);
+    if (annualYearMatch) {
+      const yr = Number(annualYearMatch[1]);
+      if (yr === new Date().getFullYear()) {
+        const legacyRec = member.duesByPeriod?.ANNUAL;
+        if (legacyRec && typeof legacyRec === 'object') {
+          const suggested = this.getSuggestedMemberDuesAmount(club, member, key);
+          return {
+            paid: Boolean(legacyRec.paid),
+            amount: typeof legacyRec.amount === 'number' && legacyRec.amount >= 0 ? legacyRec.amount : suggested,
+          };
+        }
+        const suggested = this.getSuggestedMemberDuesAmount(club, member, key);
+        return {
+          paid: Boolean(member.duesPaid),
+          amount: typeof member.duesAmount === 'number' && member.duesAmount > 0 ? member.duesAmount : suggested,
+        };
+      }
+      return {
+        paid: false,
+        amount: this.getSuggestedMemberDuesAmount(club, member, key),
+      };
+    }
     if (key === 'ANNUAL') {
+      const currentYearRec = member.duesByPeriod?.[`ANNUAL-${new Date().getFullYear()}`];
+      if (currentYearRec && typeof currentYearRec === 'object') {
+        const suggested = this.getSuggestedMemberDuesAmount(club, member, key);
+        return {
+          paid: Boolean(currentYearRec.paid),
+          amount:
+            typeof currentYearRec.amount === 'number' && currentYearRec.amount >= 0
+              ? currentYearRec.amount
+              : suggested,
+        };
+      }
       const suggested = this.getSuggestedMemberDuesAmount(club, member, 'ANNUAL');
       return {
         paid: Boolean(member.duesPaid),
@@ -5589,6 +5685,79 @@ ${shareUrl}`;
     return {
       paid: false,
       amount: this.getSuggestedMemberDuesAmount(club, member, key),
+    };
+  },
+
+  getMemberOverallDuesStatus(
+    club: ParkGolfClub,
+    member: ClubMember
+  ): {
+    hasRequiredDues: boolean;
+    allPaid: boolean;
+    unpaidLabels: string[];
+    badgeText: string;
+    firstUnpaidTab: 'JOIN_FEE' | 'ANNUAL' | 'MONTHLY' | 'SPECIAL';
+  } {
+    const policy = this.getClubDuesPolicy(club);
+    const now = new Date();
+    const nowYear = now.getFullYear();
+    const nowMonth = now.getMonth() + 1;
+    const nowYm = `${nowYear}-${String(nowMonth).padStart(2, '0')}`;
+
+    const unpaidLabels: string[] = [];
+    let firstUnpaidTab: 'JOIN_FEE' | 'ANNUAL' | 'MONTHLY' | 'SPECIAL' | null = null;
+    let enabledCount = 0;
+
+    if (policy.useJoinFee) {
+      enabledCount += 1;
+      const st = this.getMemberDuesForPeriod(club, member, 'JOIN_FEE');
+      if (!st.paid) {
+        unpaidLabels.push('입회비');
+        if (!firstUnpaidTab) firstUnpaidTab = 'JOIN_FEE';
+      }
+    }
+    if (policy.useAnnualDues) {
+      enabledCount += 1;
+      const st = this.getMemberDuesForPeriod(club, member, `ANNUAL-${nowYear}`);
+      if (!st.paid) {
+        unpaidLabels.push('연회비');
+        if (!firstUnpaidTab) firstUnpaidTab = 'ANNUAL';
+      }
+    }
+    if (policy.useMonthlyDues) {
+      enabledCount += 1;
+      const st = this.getMemberDuesForPeriod(club, member, nowYm);
+      if (!st.paid) {
+        unpaidLabels.push(`${nowMonth}월`);
+        if (!firstUnpaidTab) firstUnpaidTab = 'MONTHLY';
+      }
+    }
+
+    const defaultFirstTab: 'JOIN_FEE' | 'ANNUAL' | 'MONTHLY' | 'SPECIAL' = policy.useAnnualDues
+      ? 'ANNUAL'
+      : policy.useMonthlyDues
+      ? 'MONTHLY'
+      : policy.useJoinFee
+      ? 'JOIN_FEE'
+      : 'SPECIAL';
+
+    if (enabledCount === 0) {
+      return {
+        hasRequiredDues: false,
+        allPaid: true,
+        unpaidLabels: [],
+        badgeText: '💰 회비 (자율)',
+        firstUnpaidTab: 'SPECIAL',
+      };
+    }
+
+    const allPaid = unpaidLabels.length === 0;
+    return {
+      hasRequiredDues: true,
+      allPaid,
+      unpaidLabels,
+      badgeText: allPaid ? '✅ 완납' : `💰 ${unpaidLabels.join('·')} 미납`,
+      firstUnpaidTab: firstUnpaidTab || defaultFirstTab,
     };
   },
 
@@ -5631,8 +5800,177 @@ ${shareUrl}`;
     club.activeDuesPeriod = key;
     clubs[clubIdx] = club;
     localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(clubs));
+    this.syncClubToSupabase(club).catch(() => {});
     triggerCloudClubSync();
     return club;
+  },
+
+  setMemberDuesBatch(
+    clubId: string,
+    memberId: string,
+    duesMap: Record<string, { paid: boolean; amount: number }>
+  ): ParkGolfClub | null {
+    if (typeof window === 'undefined') return null;
+    const clubs = this.getAllClubs();
+    const clubIdx = clubs.findIndex((c) => c.id === clubId);
+    if (clubIdx === -1) return null;
+
+    const club = { ...clubs[clubIdx], members: [...(clubs[clubIdx].members || [])] };
+    const mIdx = club.members.findIndex((m) => m.id === memberId);
+    if (mIdx === -1) return null;
+
+    const member = { ...club.members[mIdx] };
+    const nextMap: Record<string, { paid: boolean; amount: number }> = { ...(member.duesByPeriod || {}) };
+    Object.entries(duesMap || {}).forEach(([k, val]) => {
+      if (!k || !val || typeof val !== 'object') return;
+      const cleanAmt =
+        typeof val.amount === 'number' && !isNaN(val.amount) && val.amount >= 0 ? Math.round(val.amount) : 0;
+      nextMap[k] = {
+        paid: Boolean(val.paid),
+        amount: cleanAmt,
+      };
+    });
+    member.duesByPeriod = nextMap;
+
+    const currentAnnualKey = `ANNUAL-${new Date().getFullYear()}`;
+    if (nextMap[currentAnnualKey]) {
+      member.duesPaid = Boolean(nextMap[currentAnnualKey].paid);
+      member.duesAmount = nextMap[currentAnnualKey].amount;
+      member.duesPaidAt = nextMap[currentAnnualKey].paid
+        ? member.duesPaidAt || new Date().toISOString().slice(0, 10)
+        : undefined;
+      delete nextMap.ANNUAL;
+    } else if (nextMap.ANNUAL) {
+      member.duesPaid = Boolean(nextMap.ANNUAL.paid);
+      member.duesAmount = nextMap.ANNUAL.amount;
+      member.duesPaidAt = nextMap.ANNUAL.paid ? member.duesPaidAt || new Date().toISOString().slice(0, 10) : undefined;
+    }
+
+    club.members[mIdx] = member;
+    clubs[clubIdx] = club;
+    localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(clubs));
+    this.syncClubToSupabase(club).catch(() => {});
+    triggerCloudClubSync();
+    return club;
+  },
+
+  updateClubDuesSettings(
+    clubId: string,
+    settings: {
+      duesPolicy?: ParkGolfClub['duesPolicy'];
+      joinFeeAmount?: number;
+      annualDuesAmount?: number;
+      defaultMonthlyDuesAmount?: number;
+      defaultGameEntryFee?: number;
+      specialDuesByRole?: ParkGolfClub['specialDuesByRole'];
+    }
+  ): ParkGolfClub | null {
+    if (typeof window === 'undefined') return null;
+    const clubs = this.getAllClubs();
+    const idx = clubs.findIndex((c) => c.id === clubId);
+    if (idx === -1) return null;
+    const club = { ...clubs[idx] };
+    if (settings.duesPolicy && typeof settings.duesPolicy === 'object') {
+      club.duesPolicy = {
+        useJoinFee: Boolean(settings.duesPolicy.useJoinFee),
+        useAnnualDues: settings.duesPolicy.useAnnualDues !== false,
+        useMonthlyDues: Boolean(settings.duesPolicy.useMonthlyDues),
+      };
+    }
+    if (typeof settings.joinFeeAmount === 'number' && !isNaN(settings.joinFeeAmount) && settings.joinFeeAmount >= 0) {
+      club.joinFeeAmount = Math.round(settings.joinFeeAmount);
+    }
+    if (typeof settings.annualDuesAmount === 'number' && !isNaN(settings.annualDuesAmount) && settings.annualDuesAmount >= 0) {
+      club.annualDuesAmount = Math.round(settings.annualDuesAmount);
+      if (club.duesByRole) {
+        club.duesByRole = { ...club.duesByRole, MEMBER: club.annualDuesAmount };
+      }
+    }
+    if (typeof settings.defaultMonthlyDuesAmount === 'number' && !isNaN(settings.defaultMonthlyDuesAmount) && settings.defaultMonthlyDuesAmount >= 0) {
+      club.defaultMonthlyDuesAmount = Math.round(settings.defaultMonthlyDuesAmount);
+    }
+    if (typeof settings.defaultGameEntryFee === 'number' && !isNaN(settings.defaultGameEntryFee) && settings.defaultGameEntryFee >= 0) {
+      club.defaultGameEntryFee = Math.round(settings.defaultGameEntryFee);
+    }
+    if (settings.specialDuesByRole && typeof settings.specialDuesByRole === 'object') {
+      club.specialDuesByRole = { ...(club.specialDuesByRole || {}), ...settings.specialDuesByRole };
+    }
+    clubs[idx] = club;
+    localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(clubs));
+    this.syncClubToSupabase(club).catch(() => {});
+    triggerCloudClubSync();
+    return club;
+  },
+
+  upsertGameEntryFeeToAccounting(
+    clubId: string,
+    payload: {
+      gameId: string;
+      gameTitle: string;
+      gameDate: string;
+      feePerPlayer: number;
+      paidPlayerNames: string[];
+    }
+  ): { club: ParkGolfClub; ledgerEntryId: string; totalCollected: number } | null {
+    if (typeof window === 'undefined') return null;
+    const clubs = this.getAllClubs();
+    const idx = clubs.findIndex((c) => c.id === clubId);
+    if (idx === -1) return null;
+
+    const club = { ...clubs[idx] };
+    const uniquePaid = Array.from(
+      new Set((payload.paidPlayerNames || []).map((s) => String(s || '').trim()).filter(Boolean))
+    );
+    const cleanFee = Math.max(0, Math.round(Number(payload.feePerPlayer) || 0));
+    const totalCollected = uniquePaid.length * cleanFee;
+    const ledgerEntryId = `acc_gamefee_${payload.gameId}`;
+    const today = new Date().toISOString().slice(0, 10);
+    const entryDate = payload.gameDate && /^\d{4}-\d{2}-\d{2}$/.test(payload.gameDate) ? payload.gameDate : today;
+
+    const prevLedger = [...(club.accountingLedger || [])];
+    const existIdx = prevLedger.findIndex((e) => e.id === ledgerEntryId);
+    if (totalCollected > 0) {
+      const nextEntry: ClubAccountingEntry = {
+        id: ledgerEntryId,
+        type: 'INCOME_ENTRY_FEE',
+        category: '게임 참가비',
+        title: `[게임참가비] ${payload.gameTitle} (${uniquePaid.length}명)`,
+        amount: totalCollected,
+        date: entryDate,
+        notes: `1인 ${cleanFee.toLocaleString()}원 · 입금: ${uniquePaid.join(', ')}`,
+      };
+      if (existIdx >= 0) {
+        prevLedger[existIdx] = nextEntry;
+      } else {
+        prevLedger.unshift(nextEntry);
+      }
+    } else if (existIdx >= 0) {
+      prevLedger.splice(existIdx, 1);
+    }
+    club.accountingLedger = prevLedger;
+
+    if (Array.isArray(club.chronicles)) {
+      club.chronicles = club.chronicles.map((chr) =>
+        chr.id === payload.gameId
+          ? {
+              ...chr,
+              gameFeeRecord: {
+                feePerPlayer: cleanFee,
+                paidPlayerNames: uniquePaid,
+                totalCollected,
+                ledgerEntryId,
+                updatedAt: new Date().toISOString(),
+              },
+            }
+          : chr
+      );
+    }
+
+    clubs[idx] = club;
+    localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(clubs));
+    this.syncClubToSupabase(club).catch(() => {});
+    triggerCloudClubSync();
+    return { club, ledgerEntryId, totalCollected };
   },
 
   updateClubDuesConfig(
@@ -5688,14 +6026,28 @@ ${shareUrl}`;
   }> {
     const members = club.members || [];
     const totalMembers = members.length;
-    const periodSet = new Set<string>(['ANNUAL']);
-    if (club.activeDuesPeriod) periodSet.add(club.activeDuesPeriod);
+    const policy = this.getClubDuesPolicy(club);
+    const nowYear = new Date().getFullYear();
+    const currentAnnualKey = `ANNUAL-${nowYear}`;
+    const specialYearKey = `SPECIAL-${nowYear}`;
+    const periodSet = new Set<string>([specialYearKey]);
+    if (policy.useJoinFee) periodSet.add('JOIN_FEE');
+    if (policy.useAnnualDues) periodSet.add(currentAnnualKey);
     const nowYm = new Date().toISOString().slice(0, 7);
-    periodSet.add(nowYm);
+    if (policy.useMonthlyDues) periodSet.add(nowYm);
+    if (club.activeDuesPeriod && club.activeDuesPeriod !== 'ANNUAL') {
+      periodSet.add(club.activeDuesPeriod);
+    }
 
     members.forEach((m) => {
       if (m.duesByPeriod && typeof m.duesByPeriod === 'object') {
-        Object.keys(m.duesByPeriod).forEach((k) => periodSet.add(k));
+        Object.keys(m.duesByPeriod).forEach((k) => {
+          if (k === 'ANNUAL') {
+            periodSet.add(currentAnnualKey);
+          } else {
+            periodSet.add(k);
+          }
+        });
       }
     });
 
@@ -5719,14 +6071,26 @@ ${shareUrl}`;
       };
     });
 
-    // 납입 내역이 있거나 현재 선택된 기간을 상단 배치, 월별은 최신월 우선 정렬
+    // 납입 내역이 있거나 활성 정책 기간을 상단 배치
     return list
-      .filter((item) => item.paidCount > 0 || item.periodKey === (club.activeDuesPeriod || nowYm) || item.periodKey === 'ANNUAL')
+      .filter(
+        (item) =>
+          item.paidCount > 0 ||
+          item.periodKey === (club.activeDuesPeriod || nowYm) ||
+          (policy.useJoinFee && item.periodKey === 'JOIN_FEE') ||
+          (policy.useAnnualDues && item.periodKey === currentAnnualKey) ||
+          (policy.useMonthlyDues && item.periodKey === nowYm) ||
+          item.periodKey === specialYearKey
+      )
       .sort((a, b) => {
         if (a.periodKey === (club.activeDuesPeriod || '')) return -1;
         if (b.periodKey === (club.activeDuesPeriod || '')) return 1;
-        if (a.periodKey === 'ANNUAL') return -1;
-        if (b.periodKey === 'ANNUAL') return 1;
+        if (a.periodKey === currentAnnualKey) return -1;
+        if (b.periodKey === currentAnnualKey) return 1;
+        if (a.periodKey === 'JOIN_FEE') return -1;
+        if (b.periodKey === 'JOIN_FEE') return 1;
+        if (a.periodKey.startsWith('SPECIAL-') && !b.periodKey.startsWith('SPECIAL-')) return -1;
+        if (!a.periodKey.startsWith('SPECIAL-') && b.periodKey.startsWith('SPECIAL-')) return 1;
         return b.periodKey.localeCompare(a.periodKey);
       });
   },
@@ -5804,11 +6168,16 @@ ${shareUrl}`;
 
   getClubAccountingSummary(club: ParkGolfClub): {
     duesTotal: number;
+    joinFeeTotal: number;
+    annualDuesTotal: number;
+    monthlyDuesTotal: number;
+    specialDuesTotal: number;
     entryFeeTotal: number;
     sponsorTotal: number;
     totalIncome: number;
     expenseTotal: number;
     totalBalance: number;
+    monthlyChart: Array<{ ym: string; monthLabel: string; income: number; expense: number }>;
     periodSummaries: Array<{
       periodKey: string;
       label: string;
@@ -5819,20 +6188,39 @@ ${shareUrl}`;
     }>;
     ledger: ClubAccountingEntry[];
   } {
-    // 모든 기간(일반/연회비 + 월별 회비 'YYYY-MM')에서 회원들이 납부한 금액을 중복 없이 100% 합산
-    const allPeriodKeys = new Set<string>(['ANNUAL']);
-    (club.members || []).forEach((m) => {
-      if (m.duesByPeriod && typeof m.duesByPeriod === 'object') {
-        Object.keys(m.duesByPeriod).forEach((k) => allPeriodKeys.add(k));
-      }
-    });
-
+    // 모든 기간(입회비 + 연도별 연회비 + 월별 회비 'YYYY-MM' + 특별회비 'SPECIAL-YYYY')에서 회원별 납부 금액을 중복 없이 100% 합산
+    const currentYear = new Date().getFullYear();
     let memberDuesPaidSum = 0;
-    allPeriodKeys.forEach((pKey) => {
-      (club.members || []).forEach((m) => {
+    let joinFeeTotal = 0;
+    let annualDuesTotal = 0;
+    let monthlyDuesTotal = 0;
+    let specialDuesTotal = 0;
+    const monthlyDuesIncomeByYm: Record<string, number> = {};
+
+    (club.members || []).forEach((m) => {
+      const mMap = m.duesByPeriod && typeof m.duesByPeriod === 'object' ? m.duesByPeriod : {};
+      const mKeys = new Set<string>(Object.keys(mMap));
+      const hasYearAnnual = Array.from(mKeys).some((k) => /^ANNUAL-\d{4}$/.test(k));
+      if (hasYearAnnual) {
+        mKeys.delete('ANNUAL');
+      } else if (!mKeys.has('ANNUAL')) {
+        mKeys.add(`ANNUAL-${currentYear}`);
+      }
+
+      mKeys.forEach((pKey) => {
         const st = this.getMemberDuesForPeriod(club, m, pKey);
-        if (st.paid) {
-          memberDuesPaidSum += Math.max(0, st.amount);
+        if (!st.paid) return;
+        const amt = Math.max(0, st.amount);
+        memberDuesPaidSum += amt;
+        if (pKey === 'JOIN_FEE') {
+          joinFeeTotal += amt;
+        } else if (pKey === 'ANNUAL' || /^ANNUAL-\d{4}$/.test(pKey)) {
+          annualDuesTotal += amt;
+        } else if (pKey.startsWith('SPECIAL-')) {
+          specialDuesTotal += amt;
+        } else if (/^\d{4}-\d{2}$/.test(pKey)) {
+          monthlyDuesTotal += amt;
+          monthlyDuesIncomeByYm[pKey] = (monthlyDuesIncomeByYm[pKey] || 0) + amt;
         }
       });
     });
@@ -5851,6 +6239,24 @@ ${shareUrl}`;
       .filter((e) => e.type === 'EXPENSE')
       .reduce((s, e) => s + (Number(e.amount) || 0), 0);
 
+    const chartYear = new Date().getFullYear();
+    const monthlyChart = Array.from({ length: 12 }, (_, idx) => {
+      const mNum = idx + 1;
+      const ym = `${chartYear}-${String(mNum).padStart(2, '0')}`;
+      const ledgerIncome = ledger
+        .filter((e) => e.type !== 'EXPENSE' && (e.date || '').startsWith(ym))
+        .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+      const ledgerExpense = ledger
+        .filter((e) => e.type === 'EXPENSE' && (e.date || '').startsWith(ym))
+        .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+      return {
+        ym,
+        monthLabel: `${mNum}월`,
+        income: (monthlyDuesIncomeByYm[ym] || 0) + ledgerIncome,
+        expense: ledgerExpense,
+      };
+    });
+
     const duesTotal = memberDuesPaidSum + extraDues;
     const totalIncome = duesTotal + entryFeeTotal + sponsorTotal;
     const totalBalance = totalIncome - expenseTotal;
@@ -5858,11 +6264,16 @@ ${shareUrl}`;
 
     return {
       duesTotal,
+      joinFeeTotal,
+      annualDuesTotal,
+      monthlyDuesTotal,
+      specialDuesTotal,
       entryFeeTotal,
       sponsorTotal,
       totalIncome,
       expenseTotal,
       totalBalance,
+      monthlyChart,
       periodSummaries,
       ledger,
     };
@@ -6261,7 +6672,10 @@ ${shareUrl}`;
       const existing = Array.isArray(club.chronicles) ? [...club.chronicles] : [];
       const existingIdx = existing.findIndex((ch) => ch.id === dedupedChronicle.id);
       if (existingIdx >= 0) {
-        existing[existingIdx] = dedupedChronicle;
+        existing[existingIdx] = {
+          ...dedupedChronicle,
+          gameFeeRecord: dedupedChronicle.gameFeeRecord || existing[existingIdx].gameFeeRecord,
+        };
         club.chronicles = existing.slice(0, 60);
       } else {
         club.chronicles = [dedupedChronicle, ...existing].slice(0, 60);
