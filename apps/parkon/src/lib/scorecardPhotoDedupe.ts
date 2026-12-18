@@ -227,9 +227,50 @@ export function buildSignatureFromSavedGroup(
 }
 
 /**
+ * 어두운 사진 OCR 오독으로 이름 1글자가 다르게 읽힌 경우(예: 홍길동 vs 홍길둥)도
+ * 동일 선수로 매칭하기 위한 유사 이름 비교 유틸 (2글자 이하 이름은 완전 일치만 허용).
+ */
+function areFuzzyDedupeNamesEqual(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length < 3 || b.length < 3) return false;
+  if (Math.abs(a.length - b.length) > 1) return false;
+
+  if (a.length === b.length) {
+    let diff = 0;
+    for (let i = 0; i < a.length; i += 1) {
+      if (a[i] !== b[i]) {
+        diff += 1;
+        if (diff > 1) return false;
+      }
+    }
+    return diff === 1;
+  }
+
+  // 길이 1 차이: 1글자 삽입/누락 허용
+  const shorter = a.length < b.length ? a : b;
+  const longer = a.length < b.length ? b : a;
+  let si = 0;
+  let li = 0;
+  let skipped = false;
+  while (si < shorter.length && li < longer.length) {
+    if (shorter[si] === longer[li]) {
+      si += 1;
+      li += 1;
+    } else if (!skipped) {
+      skipped = true;
+      li += 1;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * 두 스코어카드 시그니처가 중복 촬영인지 2단계로 판정합니다.
  * - 1단계(EXACT_IMAGE): 이미지 해시 키가 동일
- * - 2단계(OCR_CONTENT): 선수 명단이 겹치고(>=65%), 서로 다른 코스(예: A·B vs C·D 전반/후반)가 아니며, 홀별 타수(>=72%) 또는 합계 타수가 일치
+ * - 2단계(OCR_CONTENT): 선수 명단(1글자 오차 유사 이름 포함)이 겹치고(>=65%), 서로 다른 코스(예: A·B vs C·D 전반/후반)가 아니며, 홀별 타수(>=70%) 또는 합계 타수가 일치
  */
 export function areScorecardSignaturesDuplicate(
   prev: ScorecardSignature,
@@ -244,20 +285,40 @@ export function areScorecardSignaturesDuplicate(
     }
   }
 
-  // Stage 2: OCR content comparison
+  // Stage 2: OCR content comparison (with 1-char fuzzy name matching for dark-photo typos)
   if (prev.playerNames.length === 0 || curr.playerNames.length === 0) {
     return null;
   }
 
-  const matchedNames = curr.playerNames.filter((nm) => prev.playerNames.includes(nm));
+  const matchedPairs: Array<{ prevName: string; currName: string }> = [];
+  const usedPrev = new Set<string>();
+  // 완전 일치 우선 매칭
+  for (const cName of curr.playerNames) {
+    if (prev.playerNames.includes(cName) && !usedPrev.has(cName)) {
+      usedPrev.add(cName);
+      matchedPairs.push({ prevName: cName, currName: cName });
+    }
+  }
+  // 미매칭 이름에 대해 1글자 오차 유사 이름 매칭
+  for (const cName of curr.playerNames) {
+    if (matchedPairs.some((p) => p.currName === cName)) continue;
+    const fuzzy = prev.playerNames.find(
+      (pName) => !usedPrev.has(pName) && areFuzzyDedupeNamesEqual(pName, cName)
+    );
+    if (fuzzy) {
+      usedPrev.add(fuzzy);
+      matchedPairs.push({ prevName: fuzzy, currName: cName });
+    }
+  }
+
   const minPlayerCount = Math.min(prev.playerNames.length, curr.playerNames.length);
   if (minPlayerCount === 0) return null;
 
   const hasEnoughMatchedPlayers =
-    matchedNames.length >= 2 || (minPlayerCount === 1 && matchedNames.length === 1);
+    matchedPairs.length >= 2 || (minPlayerCount === 1 && matchedPairs.length === 1);
   if (!hasEnoughMatchedPlayers) return null;
 
-  if (matchedNames.length / minPlayerCount < 0.65) {
+  if (matchedPairs.length / minPlayerCount < 0.65) {
     return null;
   }
 
@@ -276,9 +337,9 @@ export function areScorecardSignaturesDuplicate(
   // Compare hole-by-hole scores across matched players
   let comparedHoles = 0;
   let matchingHoles = 0;
-  for (const nm of matchedNames) {
-    const prevHoles = prev.holeScoreEntries[nm] || {};
-    const currHoles = curr.holeScoreEntries[nm] || {};
+  for (const pair of matchedPairs) {
+    const prevHoles = prev.holeScoreEntries[pair.prevName] || {};
+    const currHoles = curr.holeScoreEntries[pair.currName] || {};
     for (const [holeKey, currScore] of Object.entries(currHoles)) {
       const prevScore = prevHoles[holeKey];
       if (typeof prevScore === 'number' && prevScore > 0 && currScore > 0) {
@@ -291,15 +352,15 @@ export function areScorecardSignaturesDuplicate(
   }
 
   if (comparedHoles >= 6) {
-    return matchingHoles / comparedHoles >= 0.72 ? 'OCR_CONTENT' : null;
+    return matchingHoles / comparedHoles >= 0.7 ? 'OCR_CONTENT' : null;
   }
 
   // Fallback for sparse / total-only cards when courses overlap or are unspecified
   let comparedTotals = 0;
   let matchingTotals = 0;
-  for (const nm of matchedNames) {
-    const pTotal = prev.reportedTotals[nm] || 0;
-    const cTotal = curr.reportedTotals[nm] || 0;
+  for (const pair of matchedPairs) {
+    const pTotal = prev.reportedTotals[pair.prevName] || 0;
+    const cTotal = curr.reportedTotals[pair.currName] || 0;
     if (pTotal > 0 && cTotal > 0) {
       comparedTotals += 1;
       if (Math.abs(pTotal - cTotal) <= 1) {
@@ -308,7 +369,7 @@ export function areScorecardSignaturesDuplicate(
     }
   }
 
-  const requiredTotals = Math.max(1, Math.ceil(matchedNames.length * 0.7));
+  const requiredTotals = Math.max(1, Math.ceil(matchedPairs.length * 0.7));
   if (comparedTotals >= requiredTotals && matchingTotals / comparedTotals >= 0.7) {
     return 'OCR_CONTENT';
   }

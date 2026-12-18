@@ -879,7 +879,59 @@ function compressImageToDataUrl(file: File): Promise<string> {
           return;
         }
         ctx.drawImage(img, 0, 0, w, h);
-        const out = canvas.toDataURL('image/jpeg', 0.8);
+        // 어두운 조명·저대비 사진 자동 밝기/명암비 보정 (손글씨·정자 가독성 향상)
+        try {
+          const imgData = ctx.getImageData(0, 0, w, h);
+          const data = imgData.data;
+          let sumLuma = 0;
+          let sampleCount = 0;
+          const hist = new Uint32Array(256);
+          const stride = 4 * 8; // 고속 샘플링
+          for (let i = 0; i < data.length; i += stride) {
+            const luma = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+            sumLuma += luma;
+            hist[luma] += 1;
+            sampleCount += 1;
+          }
+          const avgLuma = sampleCount > 0 ? sumLuma / sampleCount : 160;
+          let p5 = 0;
+          let p95 = 255;
+          let acc = 0;
+          for (let b = 0; b < 256; b += 1) {
+            acc += hist[b];
+            if (acc >= sampleCount * 0.05) {
+              p5 = b;
+              break;
+            }
+          }
+          acc = 0;
+          for (let b = 255; b >= 0; b -= 1) {
+            acc += hist[b];
+            if (acc >= sampleCount * 0.05) {
+              p95 = b;
+              break;
+            }
+          }
+          const spread = Math.max(20, p95 - p5);
+          if (avgLuma < 145 || spread < 115) {
+            const lut = new Uint8ClampedArray(256);
+            const gamma = avgLuma < 95 ? 0.65 : avgLuma < 130 ? 0.78 : 0.92;
+            const low = Math.max(0, p5 - 5);
+            const high = Math.min(255, p95 + 8);
+            const range = Math.max(24, high - low);
+            for (let v = 0; v < 256; v += 1) {
+              const norm = Math.min(1, Math.max(0, (v - low) / range));
+              lut[v] = Math.round(Math.pow(norm, gamma) * 255);
+            }
+            for (let i = 0; i < data.length; i += 4) {
+              data[i] = lut[data[i]];
+              data[i + 1] = lut[data[i + 1]];
+              data[i + 2] = lut[data[i + 2]];
+            }
+            ctx.putImageData(imgData, 0, 0);
+          }
+        } catch {}
+        const out = canvas.toDataURL('image/jpeg', 0.82);
         cleanup?.();
         resolve(out);
       } catch (e) {
@@ -3340,6 +3392,23 @@ export function ClubQuickScoringModal({
   };
 
   // 🖼️ [대표님 지시] 개인·클럽 각 조별 100% 공식 양식(1080×1440 풀 홀별 스코어보드) 이미지 생성!
+  const handleDeleteGroup = (groupId: string) => {
+    const target = groups.find((g) => g.groupId === groupId);
+    if (!target) return;
+    const ok = window.confirm(
+      `[${target.groupNumber}] 스코어보드를 정말 삭제하시겠습니까?\n삭제하면 이 조에 포함된 선수(${target.players.length}명)도 순위 집계에서 즉시 제외됩니다.`
+    );
+    if (!ok) return;
+    const nextGroups = groups.filter((g) => g.groupId !== groupId);
+    savedGroupPhotoKeysRef.current.delete(groupId);
+    setGroups(nextGroups);
+    setActiveGroupIdx((prev) => Math.min(prev, Math.max(0, nextGroups.length - 1)));
+    if (nextGroups.length === 0 && step === 'RANKING') {
+      setStep('REVIEW');
+    }
+    onShowToast?.(`🗑️ [${target.groupNumber}] 스코어보드를 삭제했습니다.`);
+  };
+
   const handleGenerateOfficialGroupCard = async (targetGroup?: QuickScoreGroup) => {
     const grp = targetGroup || groups[activeGroupIdx] || groups[0];
     if (!grp) return;
@@ -4540,6 +4609,14 @@ export function ClubQuickScoringModal({
                               {showOriginalPhotoPanel ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                               <span>{showOriginalPhotoPanel ? '접기' : '펼치기'}</span>
                             </button>
+                            <button
+                              type="button"
+                              data-testid="btn-delete-active-group"
+                              onClick={() => handleDeleteGroup(activeGroup.groupId)}
+                              className="px-2 py-1 bg-rose-50 hover:bg-rose-100 border border-rose-300 rounded-lg text-[10px] font-black text-rose-700 flex items-center gap-0.5 cursor-pointer"
+                            >
+                              <span>🗑️ 이 조 삭제</span>
+                            </button>
                           </div>
                         </div>
                         {showOriginalPhotoPanel && (
@@ -4758,13 +4835,13 @@ export function ClubQuickScoringModal({
                           })
                         }
                       />
-                      <div className={`grid gap-2 ${grp.imageUrl ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+                      <div className="flex flex-wrap gap-2">
                         {grp.imageUrl && (
                           <button
                             type="button"
                             data-testid={`btn-view-original-group-photo-${grp.groupNumber}`}
                             onClick={() => setZoomedPhotoUrl(grp.imageUrl!)}
-                            className="w-full py-2.5 px-3 bg-stone-900 hover:bg-stone-800 text-amber-300 font-black text-xs rounded-xl shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
+                            className="flex-1 min-w-[160px] py-2.5 px-3 bg-stone-900 hover:bg-stone-800 text-amber-300 font-black text-xs rounded-xl shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
                           >
                             <ZoomIn className="w-4 h-4 text-amber-300" />
                             <span>📸 {grp.groupNumber} 원본 종이 스코어카드 보기</span>
@@ -4775,7 +4852,7 @@ export function ClubQuickScoringModal({
                           data-testid={`btn-save-official-group-img-${grp.groupNumber}`}
                           disabled={isGeneratingCard}
                           onClick={() => handleGenerateOfficialGroupCard(grp)}
-                          className="w-full py-2.5 px-3 bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-600 text-white font-black text-xs rounded-xl shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="flex-1 min-w-[160px] py-2.5 px-3 bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-600 text-white font-black text-xs rounded-xl shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <ImageIcon className="w-4 h-4 text-amber-300" />
                           <span>
@@ -4786,6 +4863,16 @@ export function ClubQuickScoringModal({
                               : `🖼️ ${grp.groupNumber} 공식 스코어보드 이미지 저장`}
                           </span>
                         </button>
+                        {!isIndividual && (
+                          <button
+                            type="button"
+                            data-testid={`btn-delete-scoreboard-group-${grp.groupNumber}`}
+                            onClick={() => handleDeleteGroup(grp.groupId)}
+                            className="py-2.5 px-3 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 font-black text-xs rounded-xl shadow-xs flex items-center justify-center gap-1 cursor-pointer shrink-0"
+                          >
+                            <span>🗑️ 이 조 삭제</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
