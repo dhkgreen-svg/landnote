@@ -700,6 +700,61 @@ export function mergeSameRosterOcrGroups(
   return { groups: projected, mergedSheetCount };
 }
 
+function mergeHydratedGroupPhotos(
+  currentGroups: QuickScoreGroup[],
+  hydratedGroups: any[]
+): QuickScoreGroup[] {
+  if (!Array.isArray(currentGroups) || currentGroups.length === 0) return currentGroups;
+  if (!Array.isArray(hydratedGroups) || hydratedGroups.length === 0) return currentGroups;
+  const hasAnyGroupIdMatch = currentGroups.some(
+    (g) => Boolean(g.groupId) && hydratedGroups.some((fg: any) => fg?.groupId && fg.groupId === g.groupId)
+  );
+  if (!hasAnyGroupIdMatch && currentGroups.length !== hydratedGroups.length) {
+    return currentGroups;
+  }
+  let changed = false;
+  const next = currentGroups.map((g) => {
+    const byId = g.groupId
+      ? hydratedGroups.find((fg: any) => fg?.groupId && fg.groupId === g.groupId)
+      : undefined;
+    const byUniqueNum =
+      !byId &&
+      currentGroups.filter((pg) => pg.groupNumber === g.groupNumber).length === 1 &&
+      hydratedGroups.filter((fg: any) => fg?.groupNumber === g.groupNumber).length === 1
+        ? hydratedGroups.find((fg: any) => fg?.groupNumber === g.groupNumber)
+        : undefined;
+    const match = byId || byUniqueNum;
+    if (!match) return g;
+    const nextImageUrl = g.imageUrl || match.imageUrl;
+    const hydratedUrls: string[] = Array.isArray(match.imageUrls)
+      ? match.imageUrls.filter(Boolean)
+      : match.imageUrl
+      ? [match.imageUrl]
+      : [];
+    const currentUrls: string[] = Array.isArray(g.imageUrls)
+      ? g.imageUrls.filter(Boolean)
+      : g.imageUrl
+      ? [g.imageUrl]
+      : [];
+    const nextImageUrls =
+      currentUrls.length >= hydratedUrls.length && currentUrls.length > 0
+        ? g.imageUrls
+        : hydratedUrls.length > 0
+        ? hydratedUrls
+        : g.imageUrls;
+    if (!nextImageUrl || (nextImageUrl === g.imageUrl && nextImageUrls === g.imageUrls)) {
+      return g;
+    }
+    changed = true;
+    return {
+      ...g,
+      imageUrl: nextImageUrl,
+      imageUrls: nextImageUrls,
+    };
+  });
+  return changed ? next : currentGroups;
+}
+
 function getPlayerCalcTotal(p: QuickScorePlayer, courses: string[]): number {
   const numCourses = Math.max(1, courses.length);
   const maxHole = numCourses * 9;
@@ -1021,6 +1076,11 @@ export function ClubQuickScoringModal({
   const [confirmDeleteChronicle, setConfirmDeleteChronicle] = useState<boolean>(false);
   const lastAutoSavedHashRef = useRef<string>('');
   const isDeletedRef = useRef<boolean>(false);
+  const activeChronicleIdRef = useRef<string>('');
+
+  useEffect(() => {
+    activeChronicleIdRef.current = activeChronicleId;
+  }, [activeChronicleId]);
 
   // Photo staging before OCR
   const [stagedPhotos, setStagedPhotos] = useState<StagedPhotoEntry[]>([]);
@@ -1118,6 +1178,11 @@ export function ClubQuickScoringModal({
     activeHole?: number;
   } | null>(null);
   const [zoomedPhotoUrl, setZoomedPhotoUrl] = useState<string | null>(null);
+  const [zoomedPhotoGroupMeta, setZoomedPhotoGroupMeta] = useState<{
+    groupNumber: string;
+    playerNames: string[];
+    urls: string[];
+  } | null>(null);
   const [generatedCardUrl, setGeneratedCardUrl] = useState<string | null>(null);
   const [specVerifyCtx, setSpecVerifyCtx] = useState<{
     course: Course;
@@ -1202,6 +1267,7 @@ export function ClubQuickScoringModal({
       setSavedArchiveMsg('');
       setEditingPlayerCtx(null);
       setZoomedPhotoUrl(null);
+      setZoomedPhotoGroupMeta(null);
       setGeneratedCardUrl(null);
       setReviewSearchQuery('');
       setOnlyMismatchGroups(false);
@@ -1214,6 +1280,7 @@ export function ClubQuickScoringModal({
       lastAutoSavedHashRef.current = '';
 
       if (initialChronicle) {
+        activeChronicleIdRef.current = initialChronicle.id;
         setActiveChronicleId(initialChronicle.id);
         setEventTitle(initialChronicle.title || `${(club?.name || '나의 라운드')} 스트로크 채점`);
         const initCName = initialChronicle.courseName || club?.homeCourseName || '파크골프장';
@@ -1264,21 +1331,27 @@ export function ClubQuickScoringModal({
         if (Array.isArray(initialChronicle.quickScoreGroups) && initialChronicle.quickScoreGroups.length > 0) {
           setGroups(initialChronicle.quickScoreGroups as QuickScoreGroup[]);
           // localStorage 용량 보호로 사진이 분리 보관된 경우 클럽 IDB 및 대문 시합보관함 IDB 양쪽에서 동일 ID 원본 사진 자동 링크 복원!
-          const missingAnyPhoto = initialChronicle.quickScoreGroups.every((g: any) => !g?.imageUrl);
+          const missingAnyPhoto = initialChronicle.quickScoreGroups.some((g: any) => !g?.imageUrl);
           if (missingAnyPhoto) {
-            ClubStorage.hydrateChronicleFromIDB(initialChronicle.id)
+            const targetId = initialChronicle.id;
+            ClubStorage.hydrateChronicleFromIDB(targetId)
               .then(async (fullRec) => {
+                if (isDeletedRef.current || activeChronicleIdRef.current !== targetId) return;
                 if (fullRec?.quickScoreGroups && fullRec.quickScoreGroups.some((g: any) => Boolean(g?.imageUrl))) {
-                  setGroups(fullRec.quickScoreGroups as QuickScoreGroup[]);
-                  return;
+                  setGroups((prev) => mergeHydratedGroupPhotos(prev, fullRec.quickScoreGroups as any[]));
                 }
+                const stillMissing =
+                  !fullRec?.quickScoreGroups ||
+                  fullRec.quickScoreGroups.some((g: any) => !g?.imageUrl);
+                if (!stillMissing) return;
                 const openRecs = await loadOpenTournamentRecordsAsync();
-                const linkedOpen = openRecs.find((r) => r.id === initialChronicle.id);
+                if (isDeletedRef.current || activeChronicleIdRef.current !== targetId) return;
+                const linkedOpen = openRecs.find((r) => r.id === targetId);
                 if (
                   linkedOpen?.quickScoreGroups &&
                   linkedOpen.quickScoreGroups.some((g: any) => Boolean(g?.imageUrl))
                 ) {
-                  setGroups(linkedOpen.quickScoreGroups as QuickScoreGroup[]);
+                  setGroups((prev) => mergeHydratedGroupPhotos(prev, linkedOpen.quickScoreGroups as any[]));
                 }
               })
               .catch(() => {});
@@ -1350,9 +1423,11 @@ export function ClubQuickScoringModal({
             const rebuiltGroups: QuickScoreGroup[] = Array.from(byGroup.entries())
               .sort((a, b) => a[0] - b[0])
               .map(([gNum, players]) => {
-                const photoMatch = initialChronicle.scorecardPhotos?.find((sp) =>
-                  sp.groupNumber.includes(String(gNum))
-                );
+                const photoMatch = initialChronicle.scorecardPhotos?.find((sp) => {
+                  const cleanSp = String(sp.groupNumber || '').trim();
+                  const spNum = parseInt(cleanSp.replace(/\D/g, ''), 10);
+                  return cleanSp === `${gNum}조` || (!Number.isNaN(spNum) && spNum === gNum);
+                });
                 return {
                   groupId: `grp_rebuilt_${gNum}_${Date.now()}`,
                   groupNumber: `${gNum}조`,
@@ -1518,7 +1593,10 @@ export function ClubQuickScoringModal({
   useBackHandler(Boolean(isOpen && editingPlayerCtx), () => setEditingPlayerCtx(null));
   useBackHandler(Boolean(isOpen && generatedCardUrl), () => setGeneratedCardUrl(null));
   useBackHandler(Boolean(isOpen && showBatchCheckpointPopup), () => setShowBatchCheckpointPopup(false));
-  useBackHandler(Boolean(isOpen && zoomedPhotoUrl), () => setZoomedPhotoUrl(null));
+  useBackHandler(Boolean(isOpen && zoomedPhotoUrl), () => {
+    setZoomedPhotoUrl(null);
+    setZoomedPhotoGroupMeta(null);
+  });
   useBackHandler(Boolean(isOpen && showHostPublishPopup), () => setShowHostPublishPopup(false));
 
   const matchedCourseObj = useMemo(
@@ -2580,6 +2658,7 @@ export function ClubQuickScoringModal({
     setEnteredFromHistory(fromHistoryPopup);
     const isDraft = forceStep ? forceStep === 'REVIEW' : rec.quickScoreSettings?.recordStatus === 'DRAFT';
     setIsResultConfirmed(!isDraft);
+    activeChronicleIdRef.current = rec.id;
     setActiveChronicleId(rec.id);
     setEventTitle(rec.title || '파크골프 시합 성적표');
     const cName = rec.courseName || '파크골프장';
@@ -2622,6 +2701,21 @@ export function ClubQuickScoringModal({
     setGraceWinnerName(rec.quickScoreSettings?.graceWinnerName || '');
     if (Array.isArray(rec.quickScoreGroups) && rec.quickScoreGroups.length > 0) {
       setGroups(rec.quickScoreGroups as QuickScoreGroup[]);
+      const hasMissingPhoto = rec.quickScoreGroups.some((g: any) => !g?.imageUrl);
+      if (hasMissingPhoto && rec.id) {
+        const targetId = rec.id;
+        loadOpenTournamentRecordsAsync()
+          .then((allRecs) => {
+            if (isDeletedRef.current || activeChronicleIdRef.current !== targetId) return;
+            const full = allRecs.find((r) => r.id === targetId);
+            const hydratedGroups = full?.quickScoreGroups;
+            if (!Array.isArray(hydratedGroups) || !hydratedGroups.some((fg: any) => Boolean(fg?.imageUrl))) {
+              return;
+            }
+            setGroups((prev) => mergeHydratedGroupPhotos(prev, hydratedGroups as any[]));
+          })
+          .catch(() => {});
+      }
     }
     const savedGroupCount = Array.isArray(rec.quickScoreGroups) ? rec.quickScoreGroups.length : 0;
     const restoredGroupIdx =
@@ -3046,10 +3140,11 @@ export function ClubQuickScoringModal({
 
           return outcome.groups.map((g: any, subIdx: number) => {
             const globalIdx = baseGroupIndex + photoIdx + subIdx;
+            const rawLabel = String(g.groupNumber || '').trim();
             const cleanGroupNum =
-              outcome.groups.length === 1 && (!g.groupNumber || /^1조$/.test(String(g.groupNumber).trim()))
+              outcome.groups.length === 1 && (!rawLabel || /^1조$/.test(rawLabel))
                 ? `${baseGroupIndex + photoIdx + 1}조`
-                : g.groupNumber;
+                : rawLabel || `${baseGroupIndex + photoIdx + 1}조`;
             const mapped = mapServerGroupToClientGroup({ ...g, groupNumber: cleanGroupNum }, globalIdx, thumbUrl);
             savedGroupPhotoKeysRef.current.set(mapped.groupId, [key]);
             return mapped;
@@ -3057,7 +3152,18 @@ export function ClubQuickScoringModal({
         })
       );
 
-      const allParsedGroups: QuickScoreGroup[] = perPhotoGroupLists.flat();
+      // 서로 다른 팀 사진이 동일 조 번호(기본값 1조 또는 중복 오판독 번호)로 충돌하지 않도록 고유 번호 보장
+      const usedGroupLabels = new Set(groups.map((eg) => eg.groupNumber.trim()).filter(Boolean));
+      const allParsedGroups: QuickScoreGroup[] = perPhotoGroupLists.flat().map((pg) => {
+        let candidateLabel = (pg.groupNumber || '').trim();
+        if (!candidateLabel || usedGroupLabels.has(candidateLabel)) {
+          let seq = 1;
+          while (usedGroupLabels.has(`${seq}조`)) seq += 1;
+          candidateLabel = `${seq}조`;
+        }
+        usedGroupLabels.add(candidateLabel);
+        return candidateLabel === pg.groupNumber ? pg : { ...pg, groupNumber: candidateLabel };
+      });
 
       if (allParsedGroups.length > 0) {
         if (
@@ -3353,6 +3459,27 @@ export function ClubQuickScoringModal({
     };
     setGroups((prev) => [...prev, newG]);
     setActiveGroupIdx(groups.length);
+  };
+
+  const openGroupOriginalPhotoZoom = (grp: QuickScoreGroup, initialIdx = 0) => {
+    const urls =
+      Array.isArray(grp.imageUrls) && grp.imageUrls.length > 0
+        ? grp.imageUrls.filter(Boolean)
+        : grp.imageUrl
+        ? [grp.imageUrl]
+        : [];
+    if (urls.length === 0) {
+      onShowToast?.(`${grp.groupNumber} 원본 스코어카드 사진이 아직 없습니다.`);
+      return;
+    }
+    const safeIdx = Math.min(Math.max(0, initialIdx), urls.length - 1);
+    const playerNames = grp.players.map((p) => p.name.trim()).filter(Boolean);
+    setZoomedPhotoGroupMeta({
+      groupNumber: grp.groupNumber,
+      playerNames,
+      urls,
+    });
+    setZoomedPhotoUrl(urls[safeIdx]);
   };
 
   // 🖼️ [대표님 지시] 개인·클럽 각 조별 100% 공식 양식(1080×1440 풀 홀별 스코어보드) 이미지 생성!
@@ -4564,7 +4691,7 @@ export function ClubQuickScoringModal({
                             </button>
                             <button
                               type="button"
-                              onClick={() => setZoomedPhotoUrl(currentPhotoSrc)}
+                              onClick={() => openGroupOriginalPhotoZoom(activeGroup, safePhotoIdx)}
                               className="px-2 py-1 bg-white border border-emerald-300 rounded-lg text-[10px] font-black text-emerald-800 flex items-center gap-0.5 cursor-pointer"
                             >
                               <ZoomIn className="w-3 h-3" />
@@ -4590,7 +4717,7 @@ export function ClubQuickScoringModal({
                         </div>
                         {showOriginalPhotoPanel && (
                           <div
-                            onClick={() => setZoomedPhotoUrl(currentPhotoSrc)}
+                            onClick={() => openGroupOriginalPhotoZoom(activeGroup, safePhotoIdx)}
                             className="p-2 flex justify-center cursor-zoom-in bg-stone-100"
                           >
                             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -4717,6 +4844,56 @@ export function ClubQuickScoringModal({
                       <UserPlus className="w-3.5 h-3.5" />
                       <span>+ {activeGroup.groupNumber}에 선수 추가</span>
                     </button>
+
+                    <div
+                      className={`grid gap-1.5 sm:gap-2 items-stretch ${
+                        activeGroup.imageUrl
+                          ? isIndividual
+                            ? 'grid-cols-2'
+                            : 'grid-cols-[1fr_1fr_auto]'
+                          : isIndividual
+                          ? 'grid-cols-1'
+                          : 'grid-cols-[1fr_auto]'
+                      }`}
+                    >
+                      {activeGroup.imageUrl && (
+                        <button
+                          type="button"
+                          data-testid={`btn-step2-view-original-group-photo-${activeGroup.groupNumber}`}
+                          onClick={() => openGroupOriginalPhotoZoom(activeGroup, 0)}
+                          className="min-w-0 py-2.5 px-2 sm:px-3 bg-stone-900 hover:bg-stone-800 text-amber-300 font-black text-[11px] sm:text-xs leading-tight rounded-xl shadow-sm flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer text-center"
+                        >
+                          <ZoomIn className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300 shrink-0" />
+                          <span>📸 {activeGroup.groupNumber} 원본 종이 스코어카드 보기</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-testid={`btn-step2-save-official-group-img-${activeGroup.groupNumber}`}
+                        disabled={isGeneratingCard}
+                        onClick={() => handleGenerateOfficialGroupCard(activeGroup)}
+                        className="min-w-0 py-2.5 px-2 sm:px-3 bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-600 text-white font-black text-[11px] sm:text-xs leading-tight rounded-xl shadow-sm flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer text-center"
+                      >
+                        <ImageIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300 shrink-0" />
+                        <span>
+                          {isGeneratingCard
+                            ? '이미지 생성 중...'
+                            : isIndividual
+                            ? '🖼️ 공식 스코어보드 이미지 저장'
+                            : `🖼️ ${activeGroup.groupNumber} 공식 스코어보드 이미지 저장`}
+                        </span>
+                      </button>
+                      {!isIndividual && (
+                        <button
+                          type="button"
+                          data-testid={`btn-step2-delete-scoreboard-group-${activeGroup.groupNumber}`}
+                          onClick={() => handleDeleteGroup(activeGroup.groupId)}
+                          className="py-2.5 px-2.5 sm:px-3 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 font-black text-[11px] sm:text-xs rounded-xl shadow-xs flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          <span>🗑️ 이 조 삭제</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
@@ -4804,15 +4981,25 @@ export function ClubQuickScoringModal({
                           })
                         }
                       />
-                      <div className="flex flex-wrap gap-2">
+                      <div
+                        className={`grid gap-1.5 sm:gap-2 items-stretch ${
+                          grp.imageUrl
+                            ? isIndividual
+                              ? 'grid-cols-2'
+                              : 'grid-cols-[1fr_1fr_auto]'
+                            : isIndividual
+                            ? 'grid-cols-1'
+                            : 'grid-cols-[1fr_auto]'
+                        }`}
+                      >
                         {grp.imageUrl && (
                           <button
                             type="button"
                             data-testid={`btn-view-original-group-photo-${grp.groupNumber}`}
-                            onClick={() => setZoomedPhotoUrl(grp.imageUrl!)}
-                            className="flex-1 min-w-[160px] py-2.5 px-3 bg-stone-900 hover:bg-stone-800 text-amber-300 font-black text-xs rounded-xl shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
+                            onClick={() => openGroupOriginalPhotoZoom(grp, 0)}
+                            className="min-w-0 py-2.5 px-2 sm:px-3 bg-stone-900 hover:bg-stone-800 text-amber-300 font-black text-[11px] sm:text-xs leading-tight rounded-xl shadow-sm flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer text-center"
                           >
-                            <ZoomIn className="w-4 h-4 text-amber-300" />
+                            <ZoomIn className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300 shrink-0" />
                             <span>📸 {grp.groupNumber} 원본 종이 스코어카드 보기</span>
                           </button>
                         )}
@@ -4821,9 +5008,9 @@ export function ClubQuickScoringModal({
                           data-testid={`btn-save-official-group-img-${grp.groupNumber}`}
                           disabled={isGeneratingCard}
                           onClick={() => handleGenerateOfficialGroupCard(grp)}
-                          className="flex-1 min-w-[160px] py-2.5 px-3 bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-600 text-white font-black text-xs rounded-xl shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="min-w-0 py-2.5 px-2 sm:px-3 bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-600 text-white font-black text-[11px] sm:text-xs leading-tight rounded-xl shadow-sm flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer text-center"
                         >
-                          <ImageIcon className="w-4 h-4 text-amber-300" />
+                          <ImageIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300 shrink-0" />
                           <span>
                             {isGeneratingCard
                               ? '공식 스코어보드 이미지 생성 중...'
@@ -4837,7 +5024,7 @@ export function ClubQuickScoringModal({
                             type="button"
                             data-testid={`btn-delete-scoreboard-group-${grp.groupNumber}`}
                             onClick={() => handleDeleteGroup(grp.groupId)}
-                            className="py-2.5 px-3 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 font-black text-xs rounded-xl shadow-xs flex items-center justify-center gap-1 cursor-pointer shrink-0"
+                            className="py-2.5 px-2.5 sm:px-3 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 font-black text-[11px] sm:text-xs rounded-xl shadow-xs flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
                           >
                             <span>🗑️ 이 조 삭제</span>
                           </button>
@@ -5537,7 +5724,7 @@ export function ClubQuickScoringModal({
                 {editingPlayerData.group.imageUrl && (
                   <button
                     type="button"
-                    onClick={() => setZoomedPhotoUrl(editingPlayerData.group.imageUrl!)}
+                    onClick={() => openGroupOriginalPhotoZoom(editingPlayerData.group, 0)}
                     className="px-2.5 py-1 bg-amber-400 hover:bg-amber-300 text-stone-950 rounded-lg text-[11px] font-black cursor-pointer whitespace-nowrap shrink-0"
                   >
                     📸 원본
@@ -6190,38 +6377,87 @@ export function ClubQuickScoringModal({
       {/* ===================================================================== */}
       {zoomedPhotoUrl && (
         <div
-          onClick={() => setZoomedPhotoUrl(null)}
-          className="fixed inset-0 z-[115] bg-black/90 flex flex-col items-center justify-center p-3 gap-3"
+          onClick={() => {
+            setZoomedPhotoUrl(null);
+            setZoomedPhotoGroupMeta(null);
+          }}
+          className="fixed inset-0 z-[115] bg-black/90 flex flex-col items-center justify-center p-3 gap-2.5"
         >
-          <div className="w-full max-w-2xl flex items-center justify-between text-white">
-            <span className="text-xs font-black">📸 원본 스코어카드 확대 보기</span>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  triggerDownload(zoomedPhotoUrl, `scorecard_original_${heldDate}.jpg`);
-                }}
-                className="px-3 py-1.5 bg-emerald-600 rounded-lg text-xs font-black flex items-center gap-1 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>원본 저장</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setZoomedPhotoUrl(null)}
-                className="px-3 py-1.5 bg-white/20 rounded-lg text-xs font-black cursor-pointer"
-              >
-                닫기 ✕
-              </button>
+          <div className="w-full max-w-2xl flex flex-col gap-2 text-white">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-black truncate">
+                  {zoomedPhotoGroupMeta
+                    ? `📸 ${zoomedPhotoGroupMeta.groupNumber} 원본 스코어카드`
+                    : '📸 원본 스코어카드 확대 보기'}
+                </div>
+                {zoomedPhotoGroupMeta && zoomedPhotoGroupMeta.playerNames.length > 0 && (
+                  <div className="text-[11px] text-amber-300 font-bold truncate">
+                    팀 확인: {zoomedPhotoGroupMeta.playerNames.join(' · ')}
+                  </div>
+                )}
+              </div>
+              <div className="flex gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const fileLabel = zoomedPhotoGroupMeta?.groupNumber
+                      ? `${zoomedPhotoGroupMeta.groupNumber}_`
+                      : 'original_';
+                    triggerDownload(zoomedPhotoUrl, `scorecard_${fileLabel}${heldDate}.jpg`);
+                  }}
+                  className="px-3 py-1.5 bg-emerald-600 rounded-lg text-xs font-black flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>원본 저장</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setZoomedPhotoUrl(null);
+                    setZoomedPhotoGroupMeta(null);
+                  }}
+                  className="px-3 py-1.5 bg-white/20 rounded-lg text-xs font-black cursor-pointer whitespace-nowrap"
+                >
+                  닫기 ✕
+                </button>
+              </div>
             </div>
+            {zoomedPhotoGroupMeta && zoomedPhotoGroupMeta.urls.length > 1 && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {zoomedPhotoGroupMeta.urls.map((u, idx) => (
+                  <button
+                    key={`${idx}-${u.slice(0, 24)}`}
+                    type="button"
+                    data-testid={`btn-zoom-switch-photo-${idx + 1}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setZoomedPhotoUrl(u);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                      zoomedPhotoUrl === u
+                        ? 'bg-amber-400 text-stone-950 border-amber-300'
+                        : 'bg-white/10 text-white border-white/30 hover:bg-white/20'
+                    }`}
+                  >
+                    사진 {idx + 1}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={zoomedPhotoUrl}
-            alt="원본 스코어카드"
+            alt={
+              zoomedPhotoGroupMeta
+                ? `${zoomedPhotoGroupMeta.groupNumber} 원본 스코어카드`
+                : '원본 스코어카드'
+            }
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[82vh] max-w-full rounded-2xl object-contain border border-white/20"
+            className="max-h-[80vh] max-w-full rounded-2xl object-contain border border-white/20"
           />
         </div>
       )}
@@ -6692,7 +6928,10 @@ export function ClubQuickScoringModal({
                             <div
                               key={entry.id}
                               data-testid={`staged-photo-item-${idx}`}
-                              onClick={() => setZoomedPhotoUrl(entry.src)}
+                              onClick={() => {
+                                setZoomedPhotoGroupMeta(null);
+                                setZoomedPhotoUrl(entry.src);
+                              }}
                               className={`relative rounded-2xl overflow-hidden border-2 bg-stone-900 aspect-[4/3] shadow-xs cursor-pointer group ${
                                 isExcludedDup || isPastChronicleWarning
                                   ? 'border-amber-500 ring-2 ring-amber-300/70'
