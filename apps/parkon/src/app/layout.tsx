@@ -304,7 +304,29 @@ export default function RootLayout({
           {`
             (function() {
               if (typeof window === 'undefined') return;
-              var TARGET_BUILD_VER = '20261008_18';
+              function safeChunkReload() {
+                try {
+                  var last = Number(sessionStorage.getItem('parky_chunk_reload_at') || 0);
+                  if (Date.now() - last > 15000) {
+                    sessionStorage.setItem('parky_chunk_reload_at', String(Date.now()));
+                    window.location.reload();
+                  }
+                } catch {}
+              }
+              window.addEventListener('error', function(ev) {
+                var msg = (ev && (ev.message || (ev.error && ev.error.message))) || '';
+                if (/ChunkLoadError|Loading chunk .* failed|Failed to fetch dynamically imported module/i.test(msg)) {
+                  safeChunkReload();
+                }
+              });
+              window.addEventListener('unhandledrejection', function(ev) {
+                var r = ev && ev.reason;
+                var msg = (r && (r.message || String(r))) || '';
+                if (/ChunkLoadError|Loading chunk .* failed|Failed to fetch dynamically imported module/i.test(msg)) {
+                  safeChunkReload();
+                }
+              });
+              var TARGET_BUILD_VER = '20261219_01';
               var currentVer = localStorage.getItem('parkon_build_ver');
               if (currentVer !== TARGET_BUILD_VER) {
                 localStorage.setItem('parkon_build_ver', TARGET_BUILD_VER);
