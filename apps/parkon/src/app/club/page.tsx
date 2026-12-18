@@ -656,7 +656,81 @@ export default function ClubGatheringHomePage() {
   const [recruitPolicy, setRecruitPolicy] = useState<'OPEN_ALL' | 'FIXED_QUOTA'>('OPEN_ALL');
   const [recruitPolicyPopup, setRecruitPolicyPopup] = useState<'OPEN_ALL' | 'FIXED_QUOTA' | null>(null);
   const [tempQuotaInput, setTempQuotaInput] = useState<number>(30);
+  const [preApplicants, setPreApplicants] = useState<Array<{ id: string; name: string; gender: 'M' | 'F' }>>([]);
+  const [showApplicantManageModal, setShowApplicantManageModal] = useState(false);
+  const [applicantManageTab, setApplicantManageTab] = useState<'LIST' | 'CLUB_MEMBERS' | 'BULK_PASTE'>('LIST');
+  const [newApplicantName, setNewApplicantName] = useState('');
+  const [newApplicantGender, setNewApplicantGender] = useState<'M' | 'F'>('M');
+  const [bulkApplicantText, setBulkApplicantText] = useState('');
   useBackHandler(Boolean(recruitPolicyPopup), () => setRecruitPolicyPopup(null));
+  useBackHandler(showApplicantManageModal, () => setShowApplicantManageModal(false));
+  const appendUniquePreApplicants = (entries: Array<{ name: string; gender?: 'M' | 'F' }>): number => {
+    let addedCount = 0;
+    setPreApplicants((prev) => {
+      const seen = new Set(prev.map((p) => p.name.trim()));
+      const additions: Array<{ id: string; name: string; gender: 'M' | 'F' }> = [];
+      entries.forEach((entry) => {
+        const cleanName = entry.name.trim();
+        if (!cleanName || seen.has(cleanName)) return;
+        seen.add(cleanName);
+        additions.push({
+          id: `pre_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          name: cleanName,
+          gender: entry.gender === 'F' ? 'F' : 'M',
+        });
+      });
+      addedCount = additions.length;
+      return additions.length > 0 ? [...prev, ...additions] : prev;
+    });
+    return addedCount;
+  };
+  const handleAddSinglePreApplicant = () => {
+    const clean = newApplicantName.trim();
+    if (!clean) return;
+    if (preApplicants.some((p) => p.name.trim() === clean)) {
+      showToast(`'${clean}' 님은 이미 접수 명단에 있습니다.`);
+      return;
+    }
+    appendUniquePreApplicants([{ name: clean, gender: newApplicantGender }]);
+    setNewApplicantName('');
+  };
+  const handleBulkAddPreApplicants = () => {
+    const rawNames = bulkApplicantText
+      .split(/[\n,\t]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (rawNames.length === 0) return;
+    const existingSet = new Set(preApplicants.map((p) => p.name.trim()));
+    const fresh = rawNames.filter((n) => !existingSet.has(n));
+    const uniqueFresh = Array.from(new Set(fresh));
+    if (uniqueFresh.length === 0) {
+      showToast('새로 추가할 이름(중복 제외)이 없습니다.');
+      return;
+    }
+    appendUniquePreApplicants(uniqueFresh.map((name) => ({ name, gender: 'M' })));
+    setBulkApplicantText('');
+    setApplicantManageTab('LIST');
+    showToast(`📋 ${uniqueFresh.length}명이 접수 명단에 추가되었습니다.`);
+  };
+  const handleToggleClubMemberPreApplicant = (member: { name: string; gender?: 'M' | 'F' }) => {
+    const clean = member.name.trim();
+    if (!clean) return;
+    if (preApplicants.some((p) => p.name.trim() === clean)) {
+      setPreApplicants((prev) => prev.filter((p) => p.name.trim() !== clean));
+    } else {
+      appendUniquePreApplicants([{ name: clean, gender: member.gender === 'F' ? 'F' : 'M' }]);
+    }
+  };
+  const handleAddAllClubMembersToPreApplicants = (members: Array<{ name: string; gender?: 'M' | 'F' }>) => {
+    const existingSet = new Set(preApplicants.map((p) => p.name.trim()));
+    const candidates = members.filter((m) => m.name.trim() && !existingSet.has(m.name.trim()));
+    if (candidates.length === 0) {
+      showToast('모든 클럽 회원이 이미 접수 명단에 등록되어 있습니다.');
+      return;
+    }
+    appendUniquePreApplicants(candidates);
+    showToast(`📋 클럽 회원 ${candidates.length}명이 접수 명단에 추가되었습니다.`);
+  };
   const formatOptimalGroupSummary = (count: number, isJa: boolean): string => {
     const opt = ClubStorage.calculateOptimalGroups(count);
     const k = opt.groupCount;
@@ -1200,6 +1274,21 @@ export default function ClubGatheringHomePage() {
       ? Math.ceil((calculatedTotal || 8) / 4)
       : (effectivePolicy === 'FIXED_QUOTA' ? (Number(groupCount) || Math.ceil(targetPlayers / 4)) : 4);
 
+    const initialWaitingPool: ClubPlayer[] = preApplicants.map((item, idx) => ({
+      id: item.id,
+      name: item.name,
+      isLeader: false,
+      scores: {},
+      totalStrokes: 0,
+      parDiff: 0,
+      holesCompleted: 0,
+      gender: item.gender,
+      handicapTier: 'INTERMEDIATE',
+      ...(effectivePolicy === 'FIXED_QUOTA' && calculatedTotal && idx >= calculatedTotal
+        ? { waitNumber: idx - calculatedTotal + 1 }
+        : {}),
+    }));
+
     const newRoom = ClubStorage.createRoom({
       title: title || `${course.name} 정기 모임`,
       courseId: course.id,
@@ -1209,6 +1298,7 @@ export default function ClubGatheringHomePage() {
       groupCount: calculatedGroups,
       targetTotalPlayers: calculatedTotal,
       recruitPolicy: effectivePolicy,
+      initialWaitingPool: initialWaitingPool.length > 0 ? initialWaitingPool : undefined,
       clubId: linkedClub?.id,
       clubName: linkedClub?.name,
       tournamentType,
@@ -1235,6 +1325,8 @@ export default function ClubGatheringHomePage() {
     });
 
     setRooms(ClubStorage.getAllRooms());
+    setShowApplicantManageModal(false);
+    setPreApplicants([]);
     setShowCreateModal(false);
     setJustCreatedId(newRoom.id);
     setCreatedSuccessRoom(newRoom);
@@ -3727,7 +3819,9 @@ ${shareUrl}`;
             )}
 
             {tournamentRooms.map((room) => {
-              const totalPlayers = room.groups.reduce((sum, g) => sum + g.players.length, 0);
+              const totalPlayers =
+                room.groups.reduce((sum, g) => sum + g.players.length, 0) +
+                (room.waitingPool?.length || 0);
               const targetCapacity = room.targetTotalPlayers || room.groups.length * 4 || 16;
               const percent = Math.min(100, Math.round((totalPlayers / targetCapacity) * 100));
 
@@ -12206,6 +12300,7 @@ ${shareUrl}`;
       {/* ========================================================================= */}
       {showCreateModal && (() => {
         const handleCloseCreateModal = () => {
+          setShowApplicantManageModal(false);
           setRecruitPolicyPopup(null);
           setShowCreateModal(false);
           if (createModalSource === 'MANAGING_CLUB' && tournamentClubId) {
@@ -13084,6 +13179,41 @@ ${shareUrl}`;
                             : (isJapanese ? `先着 ${targetPlayers}名 (${summaryText})` : `선착순 정원 ${targetPlayers}명 (${summaryText})`)}
                         </span>
                       </button>
+
+                      {/* 3. 모집 인원 관리 (접수 현황 · 명단 체크) 전용 팝업 트리거 */}
+                      <button
+                        type="button"
+                        data-testid="btn-open-applicant-manager"
+                        onClick={() => {
+                          setApplicantManageTab('LIST');
+                          setShowApplicantManageModal(true);
+                        }}
+                        className="w-full bg-gradient-to-r from-indigo-50 via-purple-50 to-indigo-50 hover:from-indigo-100 hover:to-purple-100 p-3 rounded-xl border-2 border-indigo-300 flex items-center justify-between gap-2 text-left cursor-pointer transition shadow-2xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-black text-indigo-950 flex items-center gap-1.5">
+                            <span>📋 {isJapanese ? '募集人数管理 (応募状況・名簿チェック)' : '모집 인원 관리 (접수 현황 · 명단 체크)'}</span>
+                          </div>
+                          <div className="text-[10.5px] text-indigo-800 font-bold mt-0.5 truncate">
+                            {preApplicants.length > 0
+                              ? (isJapanese
+                                  ? `応募基準 予想組: ${formatOptimalGroupSummary(preApplicants.length, true)}`
+                                  : `현재 접수 인원 기준 ${formatOptimalGroupSummary(preApplicants.length, false)}`)
+                              : (isJapanese
+                                  ? '名簿確認・直接追加・クラブ会員読込 → 次の組編成へ連動'
+                                  : '접수 명단 확인 · 직접 추가 · 클럽 회원 불러오기')}
+                          </div>
+                        </div>
+                        <span className="px-2.5 py-1.5 rounded-lg bg-indigo-700 text-white text-[11px] font-black shrink-0 shadow-2xs">
+                          {recruitPolicy === 'OPEN_ALL'
+                            ? (isJapanese ? `計 ${preApplicants.length}名 応募 (無制限)` : `총 ${preApplicants.length}명 접수 (무제한)`)
+                            : (
+                                isJapanese
+                                  ? `${preApplicants.length} / ${targetPlayers}名${preApplicants.length > targetPlayers ? ` (+待機${preApplicants.length - targetPlayers})` : ''}`
+                                  : `${preApplicants.length} / ${targetPlayers}명 접수${preApplicants.length > targetPlayers ? ` (+대기 ${preApplicants.length - targetPlayers})` : ''}`
+                              )}
+                        </span>
+                      </button>
                     </div>
                   );
                 })()
@@ -13114,6 +13244,31 @@ ${shareUrl}`;
           {/* ========================================================================= */}
           {tournamentWizardStep === 3 && (
             <div className="space-y-3 animate-fadeIn">
+              {/* 현재 접수 현황 1줄 바 (모집 인원 관리 바로 재진입) */}
+              {tournamentType !== 'CLUB_MATCH' && (
+                <div
+                  data-testid="step3-applicant-status"
+                  className="bg-indigo-50/90 border border-indigo-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                >
+                  <span className="font-black text-indigo-950 truncate">
+                    📋 {isJapanese ? '現在応募状況:' : '현재 접수 현황:'}{' '}
+                    {recruitPolicy === 'FIXED_QUOTA'
+                      ? (isJapanese ? `計 ${preApplicants.length}名 / 先着定員 ${targetPlayers}名` : `총 ${preApplicants.length}명 / 선착순 정원 ${targetPlayers}명`)
+                      : (isJapanese ? `計 ${preApplicants.length}名 (定員無制限)` : `총 ${preApplicants.length}명 · 정원 무제한`)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setApplicantManageTab('LIST');
+                      setShowApplicantManageModal(true);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white font-black text-[11px] cursor-pointer shrink-0 transition"
+                  >
+                    {isJapanese ? '名簿管理 ➔' : '명단 관리 ➔'}
+                  </button>
+                </div>
+              )}
+
               {/* 3대 쉬운 말 조 편성 선택 카드 */}
               <div className="space-y-2">
                 <label className="text-xs font-extrabold text-stone-800 flex items-center gap-1">
@@ -13394,6 +13549,37 @@ ${shareUrl}`;
                 )}
               </div>
 
+              {/* 모집 인원 관리 (현재 접수 현황 확인 · 명단 체크 바로가기) */}
+              <div className="px-4 pb-3">
+                <button
+                  type="button"
+                  data-testid="btn-popup-open-applicant-manager"
+                  onClick={() => {
+                    if (recruitPolicyPopup === 'OPEN_ALL') {
+                      setRecruitPolicy('OPEN_ALL');
+                    } else {
+                      setRecruitPolicy('FIXED_QUOTA');
+                      handleTargetPlayersChange(safeQuota);
+                    }
+                    setRecruitPolicyPopup(null);
+                    setApplicantManageTab('LIST');
+                    setShowApplicantManageModal(true);
+                  }}
+                  className="w-full py-2.5 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 text-indigo-950 font-black text-xs flex items-center justify-between gap-2 cursor-pointer transition"
+                >
+                  <span className="truncate">
+                    {recruitPolicyPopup === 'OPEN_ALL'
+                      ? (isJapanese
+                          ? `📋 募集人数管理 · 現在応募 計 ${preApplicants.length}名 (定員無制限)`
+                          : `📋 모집 인원 관리 · 현재 접수 총 ${preApplicants.length}명 (정원 무제한)`)
+                      : (isJapanese
+                          ? `📋 募集人数管理 · 現在応募 ${preApplicants.length}名 / 先着定員 ${safeQuota}名`
+                          : `📋 모집 인원 관리 · 현재 접수 ${preApplicants.length}명 / 선착순 정원 ${safeQuota}명`)}
+                  </span>
+                  <span className="text-indigo-700 shrink-0 font-black">➔</span>
+                </button>
+              </div>
+
               {/* 하단 버튼 */}
               <div className="p-4 pt-0 flex gap-3">
                 <button
@@ -13431,6 +13617,325 @@ ${shareUrl}`;
                     {isJapanese ? `確認 (${safeQuota}名 適用)` : `확인 (${safeQuota}명 적용)`}
                   </button>
                 )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ------------------------------------------------------------------------- */}
+      {/* SUB-MODAL: 모집 인원 관리 (접수 현황 · 명단 추가 · 클럽 회원 불러오기 · 일괄 입력) */}
+      {/* ------------------------------------------------------------------------- */}
+      {showApplicantManageModal && (() => {
+        const isFixedQuota = recruitPolicy === 'FIXED_QUOTA';
+        const effectiveCap = isFixedQuota ? targetPlayers : null;
+        const confirmedCount = effectiveCap ? Math.min(preApplicants.length, effectiveCap) : preApplicants.length;
+        const waitCount = effectiveCap && preApplicants.length > effectiveCap ? preApplicants.length - effectiveCap : 0;
+        const remainingCount = effectiveCap && preApplicants.length < effectiveCap ? effectiveCap - preApplicants.length : 0;
+        const selectedClub = clubs.find((c) => c.id === tournamentClubId);
+        const sourceClubs = selectedClub ? [selectedClub] : myClubs;
+        const clubMemberPool = sourceClubs.flatMap((c) =>
+          (c.members || []).map((m) => ({ ...m, _clubName: c.name }))
+        );
+        const expectedGroupSummary = preApplicants.length > 0
+          ? formatOptimalGroupSummary(preApplicants.length, isJapanese)
+          : (isJapanese ? '名簿追加で自動計算' : '명단 접수 시 조 편성 자동 계산');
+
+        return (
+          <div
+            className="fixed inset-0 bg-black/85 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+            style={{ zIndex: 100000 }}
+          >
+            <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl border border-indigo-200 overflow-hidden flex flex-col max-h-[90vh]">
+              {/* 헤더 */}
+              <div className="bg-gradient-to-r from-indigo-800 via-purple-800 to-indigo-900 text-white p-4 flex items-center justify-between gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowApplicantManageModal(false)}
+                  className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-black cursor-pointer shrink-0"
+                >
+                  ← {isJapanese ? '戻る' : '이전'}
+                </button>
+                <h3 className="font-extrabold text-sm sm:text-base truncate">
+                  📋 {isJapanese ? '募集人数管理' : '모집 인원 관리'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowApplicantManageModal(false)}
+                  className="text-indigo-200 hover:text-white p-1 rounded-lg cursor-pointer shrink-0"
+                  aria-label="닫기"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* 현재 접수 현황 배너 */}
+              <div className="px-4 pt-3 pb-2 bg-indigo-50/70 border-b border-indigo-200 space-y-1.5 shrink-0">
+                <div className="flex items-center justify-between text-xs font-black text-indigo-950">
+                  <span>
+                    {isFixedQuota
+                      ? (isJapanese
+                          ? `現在応募 ${preApplicants.length}名 / 先着定員 ${targetPlayers}名`
+                          : `현재 접수 ${preApplicants.length}명 / 선착순 정원 ${targetPlayers}명`)
+                      : (isJapanese
+                          ? `現在応募 計 ${preApplicants.length}名`
+                          : `현재 접수 총 ${preApplicants.length}명`)}
+                  </span>
+                  <span className={`px-2 py-0.5 rounded-md text-[10.5px] font-black ${
+                    isFixedQuota
+                      ? waitCount > 0
+                        ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                        : 'bg-purple-100 text-purple-900 border border-purple-200'
+                      : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                  }`}>
+                    {isFixedQuota
+                      ? waitCount > 0
+                        ? `확정 ${confirmedCount}명 · 대기 ${waitCount}명`
+                        : `잔여 ${remainingCount}석`
+                      : '정원 무제한 자유 모집'}
+                  </span>
+                </div>
+                <div className="text-[11px] font-bold text-indigo-800 flex items-center justify-between">
+                  <span>🎯 {isJapanese ? '現在応募基準 予想組:' : '접수 인원 기준 예상 조 편성:'}</span>
+                  <span className="font-black">{expectedGroupSummary}</span>
+                </div>
+              </div>
+
+              {/* 내부 3탭 */}
+              <div className="grid grid-cols-3 gap-1 bg-stone-100 p-1.5 mx-4 mt-3 rounded-xl border border-stone-200 shrink-0">
+                <button
+                  type="button"
+                  data-testid="tab-applicant-list"
+                  onClick={() => setApplicantManageTab('LIST')}
+                  className={`py-1.5 rounded-lg text-[11px] font-black cursor-pointer transition ${
+                    applicantManageTab === 'LIST'
+                      ? 'bg-white text-indigo-900 shadow-2xs'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  접수 명단 ({preApplicants.length})
+                </button>
+                <button
+                  type="button"
+                  data-testid="tab-applicant-club-members"
+                  onClick={() => setApplicantManageTab('CLUB_MEMBERS')}
+                  className={`py-1.5 rounded-lg text-[11px] font-black cursor-pointer transition ${
+                    applicantManageTab === 'CLUB_MEMBERS'
+                      ? 'bg-white text-indigo-900 shadow-2xs'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  클럽 회원
+                </button>
+                <button
+                  type="button"
+                  data-testid="tab-applicant-bulk-paste"
+                  onClick={() => setApplicantManageTab('BULK_PASTE')}
+                  className={`py-1.5 rounded-lg text-[11px] font-black cursor-pointer transition ${
+                    applicantManageTab === 'BULK_PASTE'
+                      ? 'bg-white text-indigo-900 shadow-2xs'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  일괄 붙여넣기
+                </button>
+              </div>
+
+              {/* 본문 스크롤 영역 */}
+              <div className="p-4 space-y-3 overflow-y-auto flex-1">
+                {applicantManageTab === 'LIST' && (
+                  <div className="space-y-3">
+                    {/* 단건 빠른 추가 */}
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        data-testid="input-single-applicant-name"
+                        value={newApplicantName}
+                        onChange={(e) => setNewApplicantName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddSinglePreApplicant();
+                          }
+                        }}
+                        placeholder="참가자 이름 입력"
+                        className="flex-1 min-w-0 px-3 py-2 text-xs font-bold border border-stone-300 rounded-xl focus:outline-none focus:border-indigo-500 text-stone-900"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setNewApplicantGender((g) => (g === 'M' ? 'F' : 'M'))}
+                        className={`px-2.5 py-2 rounded-xl text-xs font-black border cursor-pointer shrink-0 ${
+                          newApplicantGender === 'F'
+                            ? 'bg-rose-50 text-rose-700 border-rose-300'
+                            : 'bg-sky-50 text-sky-800 border-sky-300'
+                        }`}
+                      >
+                        {newApplicantGender === 'F' ? '여' : '남'}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="btn-add-single-applicant"
+                        onClick={handleAddSinglePreApplicant}
+                        className="px-3 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-black cursor-pointer shrink-0"
+                      >
+                        + 추가
+                      </button>
+                    </div>
+
+                    {/* 접수 명단 */}
+                    {preApplicants.length === 0 ? (
+                      <div className="py-6 px-4 text-center bg-stone-50 rounded-2xl border border-dashed border-stone-300 space-y-1">
+                        <div className="text-xs font-black text-stone-700">아직 사전 접수된 명단이 없습니다</div>
+                        <p className="text-[11px] text-stone-500 font-medium leading-relaxed">
+                          위 입력칸에서 참가자를 추가하거나 [클럽 회원] · [일괄 붙여넣기]로 미리 명단을 등록한 뒤 조 편성을 진행할 수 있습니다. (개설 후에도 실시간 신청·추가 가능)
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] font-bold text-stone-600 px-1">
+                          <span>접수된 참가자 명단 (총 {preApplicants.length}명)</span>
+                          <button
+                            type="button"
+                            onClick={() => setPreApplicants([])}
+                            className="text-rose-600 hover:text-rose-800 font-black cursor-pointer"
+                          >
+                            전체 비우기
+                          </button>
+                        </div>
+                        <div className="space-y-1 max-h-52 overflow-y-auto pr-0.5">
+                          {preApplicants.map((p, idx) => {
+                            const waitNum = isFixedQuota && targetPlayers > 0 && idx >= targetPlayers
+                              ? idx - targetPlayers + 1
+                              : null;
+                            return (
+                              <div
+                                key={p.id}
+                                className="flex items-center justify-between bg-stone-50 border border-stone-200 rounded-xl px-3 py-2 text-xs"
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="text-[10.5px] font-black text-stone-500 w-5">{idx + 1}.</span>
+                                  <span className="font-black text-stone-900 truncate">{p.name}</span>
+                                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-black ${
+                                    p.gender === 'F' ? 'bg-rose-100 text-rose-700' : 'bg-sky-100 text-sky-800'
+                                  }`}>
+                                    {p.gender === 'F' ? '여' : '남'}
+                                  </span>
+                                  {waitNum && (
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black">
+                                      대기 {waitNum}번
+                                    </span>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setPreApplicants((prev) => prev.filter((item) => item.id !== p.id))}
+                                  className="text-stone-400 hover:text-rose-600 font-black px-1.5 py-0.5 cursor-pointer"
+                                  title="삭제"
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {applicantManageTab === 'CLUB_MEMBERS' && (
+                  <div className="space-y-2.5">
+                    {clubMemberPool.length === 0 ? (
+                      <div className="py-6 text-center bg-stone-50 rounded-2xl border border-dashed border-stone-300 text-xs text-stone-500 font-bold">
+                        불러올 소속 클럽 회원 명부가 없습니다. 직접 추가 또는 일괄 붙여넣기를 이용해 주세요.
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between text-xs font-bold text-stone-700">
+                          <span>대상 클럽 회원 ({clubMemberPool.length}명)</span>
+                          <button
+                            type="button"
+                            onClick={() => handleAddAllClubMembersToPreApplicants(clubMemberPool)}
+                            className="px-2.5 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-black cursor-pointer"
+                          >
+                            + 전체 담기
+                          </button>
+                        </div>
+                        <div className="space-y-1 max-h-60 overflow-y-auto pr-0.5">
+                          {clubMemberPool.map((m) => {
+                            const added = preApplicants.some((p) => p.name.trim() === m.name.trim());
+                            return (
+                              <button
+                                key={`${m._clubName}-${m.id}`}
+                                type="button"
+                                onClick={() => handleToggleClubMemberPreApplicant(m)}
+                                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition ${
+                                  added
+                                    ? 'bg-indigo-50 border-indigo-400 text-indigo-950'
+                                    : 'bg-white border-stone-200 text-stone-800 hover:bg-stone-50'
+                                }`}
+                              >
+                                <span className="flex items-center gap-1.5 truncate">
+                                  <span className="font-black">{m.name}</span>
+                                  <span className="text-[10px] text-stone-500">({m._clubName})</span>
+                                </span>
+                                <span className={`text-[11px] font-black ${added ? 'text-indigo-700' : 'text-stone-500'}`}>
+                                  {added ? '✓ 접수됨' : '+ 추가'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {applicantManageTab === 'BULK_PASTE' && (
+                  <div className="space-y-2.5">
+                    <p className="text-[11px] text-stone-600 font-bold">
+                      카톡방이나 엑셀에서 복사한 참가자 이름을 쉼표(,) 또는 줄바꿈으로 구분해 붙여넣으세요.
+                    </p>
+                    <textarea
+                      data-testid="textarea-bulk-applicants"
+                      rows={5}
+                      value={bulkApplicantText}
+                      onChange={(e) => setBulkApplicantText(e.target.value)}
+                      placeholder={'예:\n홍길동, 김철수, 이영희\n박민수'}
+                      className="w-full p-3 rounded-xl border border-stone-300 text-xs font-bold text-stone-900 focus:outline-none focus:border-indigo-500"
+                    />
+                    <button
+                      type="button"
+                      data-testid="btn-bulk-add-applicants"
+                      onClick={handleBulkAddPreApplicants}
+                      className="w-full py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-black cursor-pointer shadow-2xs"
+                    >
+                      📋 명단 한꺼번에 접수하기
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* 하단 버튼 */}
+              <div className="p-4 pt-2 border-t border-stone-100 flex gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowApplicantManageModal(false)}
+                  className="w-1/3 min-h-[50px] py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-sm rounded-xl cursor-pointer transition border border-stone-300"
+                >
+                  ← {isJapanese ? '戻る' : '이전'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="btn-confirm-applicants-to-step3"
+                  onClick={() => {
+                    setShowApplicantManageModal(false);
+                    setTournamentWizardStep(3);
+                  }}
+                  className="w-2/3 min-h-[50px] py-2.5 bg-purple-700 hover:bg-purple-800 text-white font-black text-sm rounded-xl shadow-md cursor-pointer transition"
+                >
+                  {isJapanese ? `確認 (${preApplicants.length}名 ➔ ③ 組編成)` : `확인 (${preApplicants.length}명 ➔ ③ 조 편성)`}
+                </button>
               </div>
             </div>
           </div>

@@ -1569,6 +1569,7 @@ export const ClubStorage = {
     groupCount?: number;
     targetTotalPlayers?: number;
     recruitPolicy?: 'OPEN_ALL' | 'FIXED_QUOTA';
+    initialWaitingPool?: ClubPlayer[];
     clubId?: string;
     clubName?: string;
     tournamentType?: 'CLUB_MATCH' | 'REGIONAL_OPEN' | 'CLUB_INTERNAL';
@@ -1675,7 +1676,7 @@ export const ClubStorage = {
       unsealedHoles: [],
       groupingMethod: params.groupingMethod || 'RANDOM',
       groups,
-      waitingPool: [],
+      waitingPool: params.initialWaitingPool ? [...params.initialWaitingPool] : [],
       eventDate: params.eventDate || undefined,
       recruitDeadline: params.recruitDeadline || undefined,
       status: 'RECRUITING',
