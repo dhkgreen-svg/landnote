@@ -5280,7 +5280,7 @@ ${shareUrl}`;
         room.tournamentType === 'CLUB_MATCH'
           ? `⚔️ [${room.clubName || '클럽'}${clubCount > 1 ? ` 외 ${clubCount - 1}개 클럽` : ''} 대항전] ${room.title}`
           : room.tournamentType === 'REGIONAL_OPEN'
-          ? `🏆 [공식·공개 대회] ${room.title}`
+          ? `🏆 [오픈(공식) 대회] ${room.title}`
           : `🏛️ ${room.clubName || '클럽'} ${room.title}`;
       const recordId = `club_push_${room.id}`;
 

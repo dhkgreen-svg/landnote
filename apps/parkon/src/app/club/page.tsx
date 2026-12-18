@@ -643,7 +643,7 @@ export default function ClubGatheringHomePage() {
   // 대회 성격 및 규정: 클럽 대항전 vs 시·도 단위 공식 대회 vs 클럽 월례회
   const [tournamentType, setTournamentType] = useState<TournamentType>('CLUB_MATCH');
   const [participatingClubIds, setParticipatingClubIds] = useState<string[]>([]);
-  const [regionalScope, setRegionalScope] = useState<string>('경상북도 구미시');
+  const [regionalScope, setRegionalScope] = useState<string>('');
 
   // [NEW] 클럽 대항전(교류전) 전용 매칭 & 엔트리 상태 (대표님 요청)
   const [matchInviteType, setMatchInviteType] = useState<'DIRECT_CHALLENGE' | 'OPEN_CHALLENGE'>('DIRECT_CHALLENGE');
@@ -1433,7 +1433,7 @@ export default function ClubGatheringHomePage() {
       matchTeamCount: tournamentType === 'CLUB_MATCH' ? matchTeamCount : undefined,
       playersPerTeam: tournamentType === 'CLUB_MATCH' ? playersPerTeam : undefined,
       matchInviteType: tournamentType === 'CLUB_MATCH' ? matchInviteType : undefined,
-      regionScope: tournamentType === 'REGIONAL_OPEN' ? regionalScope : undefined,
+      regionScope: tournamentType === 'REGIONAL_OPEN' ? (regionalScope.trim() || '전국') : undefined,
       entryFee: Number(entryFee) || 0,
       bankAccount: bankAccount.trim(),
       gameMode,
@@ -1505,14 +1505,14 @@ export default function ClubGatheringHomePage() {
     setShowCreateModal(true);
   };
 
-  // [🏆 시·도 단위 공식 오픈 대회] 모드 개설 팝업 오픈
+  // [🏆 오픈(공식) 대회] 모드 개설 팝업 오픈
   const handleOpenRegionalOpenTournament = () => {
     if (!isAnyClubExecutive()) {
-      showToast(isJapanese ? '🔒 公式大会の開設は役員専用権限です。一般会員は開設された大会への参加のみ可能です。' : '🔒 시·도 단위 공식 대회 개설은 클럽 총무 및 임원진 전용 권한입니다. 일반 회원은 개설된 대회 참가만 가능합니다.');
+      showToast(isJapanese ? '🔒 公式大会の開設は役員専用権限です。一般会員は開設された大会への参加のみ可能です。' : '🔒 오픈(공식) 대회 개설은 클럽 총무 및 임원진 전용 권한입니다. 일반 회원은 개설된 대회 참가만 가능합니다.');
       return;
     }
     setTournamentType('REGIONAL_OPEN');
-    setRegionalScope('경상북도 구미시');
+    setRegionalScope('');
     setTitle('2026 제1회 구미시장배 파크골프 오픈 챔피언십 🏆');
     setTargetPlayers(64);
     setGroupCount(16);
@@ -3902,7 +3902,7 @@ ${shareUrl}`;
                 className="w-full py-4 px-4 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 active:scale-98 text-stone-950 font-black text-sm rounded-2xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer border-2 border-amber-600"
               >
                 <Trophy className="w-5 h-5 text-stone-950 shrink-0" />
-                <span>{isJapanese ? '都道府県・地域公式大会を開設する' : '시도 단위 대회 개설하기'}</span>
+                <span>{isJapanese ? 'オープン(公式)大会を開設する' : '오픈(공식) 대회 개설하기'}</span>
               </button>
             </div>
           )}
@@ -3924,7 +3924,7 @@ ${shareUrl}`;
                 <div className="space-y-1">
                   <h3 className="font-black text-base text-stone-900">{isJapanese ? '開催中の大会がありません' : '개설된 대회가 없습니다'}</h3>
                   <p className="text-xs text-stone-500 font-semibold leading-relaxed">
-                    {isJapanese ? 'クラブ対抗戦や公式大会を開設して会員を招待してみましょう！' : '클럽 간 대항전이나 시·도 공식 대회를 개설하여 회원들을 초대해보세요!'}
+                    {isJapanese ? 'クラブ対抗戦や公式大会を開設して会員を招待してみましょう！' : '클럽 간 대항전이나 오픈(공식) 대회를 개설하여 회원들을 초대해보세요!'}
                   </p>
                 </div>
                 {!isAnyClubExecutive() && (
@@ -3964,7 +3964,7 @@ ${shareUrl}`;
                         ) : room.tournamentType === 'REGIONAL_OPEN' ? (
                           <span className="bg-amber-100 text-amber-950 border border-amber-300 text-[10px] font-black px-2 py-0.5 rounded-md flex items-center gap-1">
                             <Trophy className="w-3 h-3 text-amber-700" />
-                            <span>{isJapanese ? '都道府県・地域公式大会' : '시·도 공식대회'}</span>
+                            <span>{isJapanese ? 'オープン(公式)大会' : '오픈(공식) 대회'}</span>
                           </span>
                         ) : (
                           <span className="bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-black px-2 py-0.5 rounded-md flex items-center gap-1">
@@ -12429,7 +12429,7 @@ ${shareUrl}`;
                     {tournamentType === 'CLUB_MATCH'
                       ? (isJapanese ? 'クラブ対抗戦 新規開設' : '새 대회 클럽 대항전 개설')
                       : tournamentType === 'REGIONAL_OPEN'
-                      ? (isJapanese ? '都道府県公式大会 新規開設' : '새 대회 시·도 공식 대회 개설')
+                      ? (isJapanese ? 'オープン(公式)大会 新規開設' : '오픈(공식) 대회 개설')
                       : (isJapanese ? 'クラブ定期月例会 新規開設' : '새 대회 클럽 정기 월례회 개설')}
                   </h3>
                 </div>
@@ -12638,25 +12638,30 @@ ${shareUrl}`;
                 </div>
               )}
 
-              {/* 시·도 공식대회 전용: 관할 지역 입력 (대표님 지시: 중복 선택 제거 후 직결) */}
+              {/* 오픈(공식) 대회 전용: 관할 지역 입력 */}
               {tournamentType === 'REGIONAL_OPEN' && (
                 <div className="space-y-1.5 bg-amber-50 p-3 rounded-2xl border border-amber-200">
                   <div className="flex items-center justify-between mb-1">
                     <span className="text-xs font-black text-amber-950 flex items-center gap-1.5">
                       <Trophy className="w-3.5 h-3.5 text-amber-700" />
-                      <span>{isJapanese ? '都道府県公式大会 管轄地域' : '시·도 공식대회 관할 지역'}</span>
+                      <span>{isJapanese ? 'オープン(公式)大会 管轄地域' : '오픈(공식) 대회 관할 지역'}</span>
                     </span>
                     <span className="text-[10px] bg-amber-600 text-white font-bold px-2 py-0.5 rounded-full">
-                      {isJapanese ? '公式大会モード' : '공식 대회 모드'}
+                      {isJapanese ? 'オープン(公式)モード' : '오픈(공식) 대회 모드'}
                     </span>
                   </div>
                   <input
                     type="text"
                     value={regionalScope}
                     onChange={(e) => setRegionalScope(e.target.value)}
-                    placeholder={isJapanese ? '例: 東京都、大阪府、北海道' : '예: 경상북도 구미시, 대구광역시'}
+                    placeholder={isJapanese ? '例: 全国、東京都、大阪府、〇〇区など自由入力' : '예: 전국, 서울, 경상북도, 남구 등 자유 입력'}
                     className="w-full px-3 py-2 bg-white border border-stone-300 rounded-xl text-xs font-bold focus:outline-none focus:border-amber-500"
                   />
+                  <p className="text-[11px] text-amber-900/80 font-semibold">
+                    {isJapanese
+                      ? '※ 全国・都道府県・市区町村など大会の管轄地域を自由に入力してください。'
+                      : '※ 전국, 서울, 경상북도, 남구 등 대회 관할 지역을 자유롭게 입력하세요. (미입력 시 전국)'}
+                  </p>
                 </div>
               )}
 
