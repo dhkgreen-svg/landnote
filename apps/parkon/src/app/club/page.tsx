@@ -3704,19 +3704,6 @@ ${shareUrl}`;
                 <Trophy className="w-4 h-4 text-amber-500" />
                 <span>{isJapanese ? `開催中の大会電光掲示板一覧 (${tournamentRooms.length}件)` : `개설된 대회 전광판 목록 (${tournamentRooms.length}개)`}</span>
               </span>
-              {isAnyClubExecutive() && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTournamentViewMode('CREATE');
-                    setShowCreateModal(true);
-                  }}
-                  className="text-purple-700 hover:text-purple-900 font-black text-xs cursor-pointer flex items-center gap-0.5"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{isJapanese ? '新規大会開設' : '새 대회 개설'}</span>
-                </button>
-              )}
             </div>
 
             {tournamentRooms.length === 0 && (
@@ -13423,6 +13410,7 @@ ${shareUrl}`;
                     onClick={() => {
                       setRecruitPolicy('OPEN_ALL');
                       setRecruitPolicyPopup(null);
+                      setTournamentWizardStep(3);
                     }}
                     className="w-2/3 min-h-[50px] py-2.5 bg-purple-700 hover:bg-purple-800 text-white font-black text-sm rounded-xl shadow-md cursor-pointer transition"
                   >
@@ -13436,6 +13424,7 @@ ${shareUrl}`;
                       setRecruitPolicy('FIXED_QUOTA');
                       handleTargetPlayersChange(safeQuota);
                       setRecruitPolicyPopup(null);
+                      setTournamentWizardStep(3);
                     }}
                     className="w-2/3 min-h-[50px] py-2.5 bg-purple-700 hover:bg-purple-800 text-white font-black text-sm rounded-xl shadow-md cursor-pointer transition"
                   >
