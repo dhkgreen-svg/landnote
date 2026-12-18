@@ -2647,6 +2647,10 @@ export default function CoursesPage() {
 
             // 1. 검색어 및 단원 모집중 필터링 로직
             const filteredClubs = clubs.filter((club) => {
+              // (0) 외부 공개(명시적 확인 완료) 클럽만 노출 (비공개 기본 클럽 절대 차단)
+              if (club.isPublic !== true || club.publicRecruitConfirmed !== true || club.recruitStatus === 'CLOSED') {
+                return false;
+              }
               // (1) 단원 모집중만 보기 토글 필터
               if (onlyRecruitingFilter) {
                 if (club.recruitStatus !== 'RECRUITING' && club.recruitStatus !== 'ALWAYS') {

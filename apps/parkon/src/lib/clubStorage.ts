@@ -478,10 +478,24 @@ function normalizeClubRosterAndRoles(rawClub: ParkGolfClub): { club: ParkGolfClu
     : '';
   const derivedCount = sortedMembers.length;
 
+  // 8) 외부 공개 여부(isPublic) 및 모집 상태 정규화: 명시적 확인(publicRecruitConfirmed)이 없는 클럽은 무조건 비공개(기본) 유지
+  const confirmedPublic =
+    rawClub.isPublic === true &&
+    rawClub.publicRecruitConfirmed === true &&
+    rawClub.recruitStatus !== 'CLOSED';
+  const normalizedIsPublic = confirmedPublic;
+  const normalizedPublicConfirmed = confirmedPublic;
+  const normalizedRecruitStatus: ClubRecruitStatus = confirmedPublic
+    ? rawClub.recruitStatus || 'RECRUITING'
+    : 'CLOSED';
+
   if (
     rawClub.presidentName !== derivedPresName ||
     rawClub.managerName !== derivedMgrName ||
-    rawClub.memberCount !== derivedCount
+    rawClub.memberCount !== derivedCount ||
+    rawClub.isPublic !== normalizedIsPublic ||
+    Boolean(rawClub.publicRecruitConfirmed) !== normalizedPublicConfirmed ||
+    (rawClub.recruitStatus || 'CLOSED') !== normalizedRecruitStatus
   ) {
     changed = true;
   }
@@ -493,6 +507,9 @@ function normalizeClubRosterAndRoles(rawClub: ParkGolfClub): { club: ParkGolfClu
       managerName: derivedMgrName,
       memberCount: derivedCount,
       members: sortedMembers,
+      isPublic: normalizedIsPublic,
+      publicRecruitConfirmed: normalizedPublicConfirmed,
+      recruitStatus: normalizedRecruitStatus,
       ...(nextChronicles !== rawClub.chronicles ? { chronicles: nextChronicles } : {}),
     },
     changed,
@@ -3002,6 +3019,7 @@ ${link}`;
       recruitQuota?: number;
       recruitTargetDate?: string;
       recruitNotes?: string;
+      confirmPublic?: boolean;
     }
   ): ParkGolfClub | null {
     if (typeof window === 'undefined') return null;
@@ -3010,9 +3028,19 @@ ${link}`;
       const clubIndex = allClubs.findIndex((c) => c.id === clubId);
       if (clubIndex === -1) return null;
 
-      const updated = {
-        ...allClubs[clubIndex],
-        ...recruitment,
+      const prev = allClubs[clubIndex];
+      const wantsClosed = recruitment.recruitStatus === 'CLOSED';
+      const nextPublic = wantsClosed
+        ? false
+        : recruitment.confirmPublic === true ||
+          (prev.isPublic === true && prev.publicRecruitConfirmed === true);
+      const { confirmPublic: _discardConfirm, ...restRecruitment } = recruitment;
+      const updated: ParkGolfClub = {
+        ...prev,
+        ...restRecruitment,
+        isPublic: nextPublic,
+        publicRecruitConfirmed: nextPublic,
+        recruitStatus: nextPublic ? recruitment.recruitStatus : 'CLOSED',
       };
 
       const data = localStorage.getItem(STORAGE_KEYS.CLUBS);
@@ -3024,6 +3052,7 @@ ${link}`;
         userClubs.unshift(updated);
       }
       localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(userClubs));
+      this.syncClubToSupabase(updated).catch(() => {});
       triggerCloudClubSync();
       return updated;
     } catch (e) {
@@ -3087,6 +3116,7 @@ ${link}`;
     managerName: string;
     contactPhone?: string;
     isPublic?: boolean;
+    publicRecruitConfirmed?: boolean;
     badgeColor?: string;
     recruitStatus?: ClubRecruitStatus;
     recruitQuota?: number;
@@ -3148,6 +3178,8 @@ ${link}`;
           },
         ];
 
+    const allowPublic = clubData.isPublic === true && clubData.publicRecruitConfirmed === true;
+
     const newClub: ParkGolfClub = normalizeClubRosterAndRoles({
       id: newId,
       name: clubData.name,
@@ -3162,10 +3194,15 @@ ${link}`;
       memberCount: initialMembers.length,
       members: initialMembers,
       pendingMembers: [],
-      isPublic: clubData.isPublic === true,
+      isPublic: allowPublic,
+      publicRecruitConfirmed: allowPublic,
       badgeColor: clubData.badgeColor || 'emerald',
       isParkOnClub: true, // 사용자가 직접 등록한 클럽은 공식 가입 클럽
-      recruitStatus: clubData.recruitStatus || 'CLOSED',
+      recruitStatus: allowPublic
+        ? clubData.recruitStatus && clubData.recruitStatus !== 'CLOSED'
+          ? clubData.recruitStatus
+          : 'RECRUITING'
+        : 'CLOSED',
       recruitQuota: clubData.recruitQuota,
       recruitNotes: clubData.recruitNotes,
       annualDuesAmount: clubData.annualDuesAmount || 50000,
@@ -3981,8 +4018,10 @@ ${shareUrl}`;
       const club = list.find((c) => c.id === clubId);
       if (!club) return null;
       club.isPublic = enabled;
+      club.publicRecruitConfirmed = enabled;
       club.recruitStatus = enabled ? 'RECRUITING' : 'CLOSED';
       localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(list));
+      this.syncClubToSupabase(club).catch(() => {});
       triggerCloudClubSync();
       import('./supabase')
         .then(({ supabase }) => {
@@ -4484,6 +4523,7 @@ ${shareUrl}`;
 
     const targetMember = club.members.find((m) => m.id === memberId);
     if (!targetMember) return false;
+    const prevRole = targetMember.role;
 
     const effectiveName = customRoleName?.trim() || '';
     const isDualExec =
@@ -4545,7 +4585,7 @@ ${shareUrl}`;
     } else {
       targetMember.role = newRole;
       targetMember.customRoleName = effectiveName ? effectiveName : undefined;
-      if (newRole === 'MEMBER' && !effectiveName) {
+      if (prevRole === 'ASSISTANT_MANAGER' && newRole === 'MEMBER' && !effectiveName) {
         targetMember.hasAssistantManagerPermission = false;
       }
     }
@@ -4555,6 +4595,7 @@ ${shareUrl}`;
 
     try {
       localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(list));
+      this.syncClubToSupabase(normalized).catch(() => {});
       triggerCloudClubSync();
       return true;
     } catch {
@@ -4582,6 +4623,7 @@ ${shareUrl}`;
     list[clubIdx] = normalized;
     try {
       localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(list));
+      this.syncClubToSupabase(normalized).catch(() => {});
       triggerCloudClubSync();
       return true;
     } catch {
@@ -5874,14 +5916,23 @@ ${shareUrl}`;
         (m) => cleanClubPersonBaseName(m.name) === cleanSelf
       );
       const customRole = (myMember?.customRoleName || '').trim();
-      const isExecRole = Boolean(
+      const isPresTitle =
+        myMember?.role === 'PRESIDENT' ||
+        (customRole.includes('회장') && !customRole.includes('부회장'));
+      const isMgrTitle =
+        myMember?.role === 'MANAGER' ||
+        (customRole.includes('총무') && !customRole.includes('보조') && !customRole.includes('대행') && !customRole.includes('부총무'));
+      const isActingManager = Boolean(
         myMember &&
-          (['MANAGER', 'ASSISTANT_MANAGER', 'PRESIDENT', 'VICE_PRESIDENT', 'CAPTAIN'].includes(myMember.role) ||
-            myMember.hasAssistantManagerPermission === true ||
-            customRole.includes('회장') ||
-            customRole.includes('총무') ||
+          (myMember.hasAssistantManagerPermission === true ||
+            myMember.role === 'ASSISTANT_MANAGER' ||
+            customRole.includes('총무보조') ||
+            customRole.includes('총무 보조') ||
+            customRole.includes('총무대행') ||
+            customRole.includes('총무 대행') ||
             customRole.includes('부총무'))
       );
+      const isExecRole = Boolean(myMember && (isPresTitle || isMgrTitle || isActingManager));
       const cleanMgr = cleanClubPersonBaseName(club.managerName);
       const cleanPres = cleanClubPersonBaseName(club.presidentName);
       if (
@@ -5895,7 +5946,7 @@ ${shareUrl}`;
       if ((club.members || []).length === 1 && myMember) {
         return true;
       }
-      if (myMember && myMember.role === 'MEMBER' && !myMember.hasAssistantManagerPermission) {
+      if (myMember && !isExecRole) {
         return false;
       }
     }

@@ -294,7 +294,8 @@ export interface ParkGolfClub {
   removedMemberNames?: string[]; // [NEW] 명시적 삭제/탈퇴 처리된 이름 목록 (자동 재편입 방지)
   chronicles?: ClubChronicleTournament[]; // [NEW] 클럽 영구 대회 연대기 (실록)
   pendingMembers?: { id: string; name: string; phone?: string; requestedAt: string; message?: string; memberCode?: string; diamondTier?: string; totalCompleted9Holes?: number }[]; // 가입 승인 대기 명단
-  isPublic: boolean;         // 공개 여부
+  isPublic: boolean;         // 공개 여부 (기본값 false: 비공개)
+  publicRecruitConfirmed?: boolean; // 사용자가 '외부로 클럽 회원 모집 공개를 하시겠습니까?' 확인 팝업에서 명시적으로 승인했는지 여부
   badgeColor?: string;       // 뱃지 테마 색상
   isParkOnClub?: boolean;    // [NEW] 파키 앱 (PARKY APP) 공식 가입/제휴 클럽 여부 (최우선 상단 정렬 및 👑 배지 표출)
   recruitStatus?: ClubRecruitStatus; // [NEW] 단원(회원) 모집 상태 ('RECRUITING' | 'CLOSED' | 'SCHEDULED' | 'ALWAYS')
