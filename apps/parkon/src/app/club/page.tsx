@@ -1887,8 +1887,8 @@ ${shareUrl}`;
       );
       showToast(
         isNowGranted
-          ? `🔑 '${memberName || '회원'}'님에게 총무 대행 권한이 허용되었습니다.`
-          : `🔒 '${memberName || '회원'}'님의 총무 대행 권한이 해제되었습니다.`
+          ? `🔑 '${memberName || '회원'}'님에게 총무 권한이 부여되었습니다.`
+          : `🔒 '${memberName || '회원'}'님의 총무 권한이 해제되었습니다.`
       );
     }
   };
@@ -5623,7 +5623,7 @@ ${shareUrl}`;
                                     m.role !== 'PRESIDENT' &&
                                     m.role !== 'ASSISTANT_MANAGER' && (
                                       <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-300 font-black shrink-0">
-                                        🔑 총무대행
+                                        🔑 총무권한
                                       </span>
                                     )}
 
@@ -6923,19 +6923,14 @@ ${shareUrl}`;
                 </div>
               </div>
 
-              {/* 1-2. 직책과 무관하게 총무 대행 권한 허용/해제 (인원 무제한) */}
+              {/* 1-2. 직책과 무관하게 총무 권한 부여/해제 (인원 무제한) */}
               {roleModalMember.currentRole !== 'PRESIDENT' && roleModalMember.currentRole !== 'MANAGER' && (
                 <div className="p-3 rounded-2xl bg-teal-50/80 border border-teal-200 flex items-center justify-between gap-2.5">
                   <div className="min-w-0">
                     <div className="text-[11.5px] font-black text-teal-950 flex items-center gap-1">
                       <span>🔑</span>
-                      <span>{isJapanese ? '総務代行権限を許可 (人数無制限)' : '총무 대행 권한 허용 (클럽 관리)'}</span>
+                      <span>{isJapanese ? '総務権限付与 (クラブ管理)' : '총무 권한 부여 (클럽 관리)'}</span>
                     </div>
-                    <p className="text-[10px] text-teal-800/80 mt-0.5">
-                      {isJapanese
-                        ? '現在の役職を保ったまま名簿・会費・大会運営を代行できます'
-                        : '기존 직책을 유지한 채 스코어카드 집계·회원관리·회비체크를 총무 대신 처리할 수 있습니다'}
-                    </p>
                   </div>
                   <button
                     type="button"
@@ -7508,7 +7503,7 @@ ${shareUrl}`;
                                     m.role !== 'PRESIDENT' &&
                                     m.role !== 'ASSISTANT_MANAGER' && (
                                       <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-300 font-black shrink-0">
-                                        🔑 총무대행
+                                        🔑 총무권한
                                       </span>
                                     )}
                                   <button
@@ -7563,7 +7558,7 @@ ${shareUrl}`;
                                     m.role !== 'PRESIDENT' &&
                                     m.role !== 'ASSISTANT_MANAGER' && (
                                       <span className="text-[10px] px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-300 font-black">
-                                        🔑 총무대행
+                                        🔑 총무권한
                                       </span>
                                     )}
                                   {m.gender === 'F' && (
@@ -9286,7 +9281,7 @@ ${shareUrl}`;
                 );
               })()}
 
-              {/* 3-2. 클럽 관리 권한 (총무 대행 ON/OFF — 직책과 무관하게 별도 지정) */}
+              {/* 3-2. 클럽 관리 권한 (총무 권한 부여 ON/OFF — 직책과 무관하게 1줄 심플 지정) */}
               {(() => {
                 const customTrim = memberManageModal.customRoleName.trim();
                 const isBuiltInTopAdmin =
@@ -9302,64 +9297,42 @@ ${shareUrl}`;
 
                 return (
                   <div
-                    className={`p-3 rounded-2xl border transition space-y-1.5 ${
+                    className={`px-3 py-2.5 rounded-2xl border transition flex items-center justify-between gap-2 ${
                       isActingOn
                         ? 'bg-teal-50/85 border-teal-300'
                         : 'bg-stone-50 border-stone-200'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="font-black text-stone-900 flex items-center gap-1.5 flex-wrap">
-                          <span>🔑 클럽 관리 권한 (총무 대행)</span>
-                          <span
-                            className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
-                              isBuiltInTopAdmin
-                                ? 'bg-emerald-700 text-white'
-                                : memberManageModal.hasActingManagerPermission
-                                ? 'bg-teal-700 text-white'
-                                : 'bg-stone-200 text-stone-600'
-                            }`}
-                          >
-                            {isBuiltInTopAdmin
-                              ? '기본 관리 권한 ON (회장·총무)'
-                              : memberManageModal.hasActingManagerPermission
-                              ? '총무 대행 ON'
-                              : '일반 (권한 없음)'}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-stone-600 font-medium mt-0.5 leading-snug">
-                          {isBuiltInTopAdmin
-                            ? '회장·총무 직책은 기본적으로 클럽 관리 권한이 포함됩니다.'
-                            : memberManageModal.hasActingManagerPermission
-                            ? '직책과 관계없이 총무 부재 시 스코어카드 집계·회원관리·모임 운영을 대행할 수 있습니다.'
-                            : '직책만 표시되며 클럽 관리 권한은 없습니다. (총무 대행이 필요하면 스위치를 켜세요)'}
-                        </p>
-                      </div>
-                      {!isBuiltInTopAdmin && (
-                        <button
-                          type="button"
-                          data-testid="toggle-member-acting-manager"
-                          onClick={() =>
-                            setMemberManageModal((prev) =>
-                              prev
-                                ? {
-                                    ...prev,
-                                    hasActingManagerPermission: !prev.hasActingManagerPermission,
-                                  }
-                                : prev
-                            )
-                          }
-                          className={`w-11 h-6 rounded-full transition-colors cursor-pointer p-0.5 flex items-center shrink-0 ${
-                            memberManageModal.hasActingManagerPermission
-                              ? 'bg-teal-600 justify-end'
-                              : 'bg-stone-300 justify-start'
-                          }`}
-                        >
-                          <div className="w-5 h-5 rounded-full bg-white shadow-md" />
-                        </button>
-                      )}
-                    </div>
+                    <span className="font-black text-stone-900 text-xs truncate">
+                      🔑 클럽 관리 권한 (총무 권한 부여)
+                    </span>
+                    {isBuiltInTopAdmin ? (
+                      <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-700 text-white shrink-0">
+                        기본 ON
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="toggle-member-acting-manager"
+                        onClick={() =>
+                          setMemberManageModal((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  hasActingManagerPermission: !prev.hasActingManagerPermission,
+                                }
+                              : prev
+                          )
+                        }
+                        className={`w-11 h-6 rounded-full transition-colors cursor-pointer p-0.5 flex items-center shrink-0 ${
+                          memberManageModal.hasActingManagerPermission
+                            ? 'bg-teal-600 justify-end'
+                            : 'bg-stone-300 justify-start'
+                        }`}
+                      >
+                        <div className="w-5 h-5 rounded-full bg-white shadow-md" />
+                      </button>
+                    )}
                   </div>
                 );
               })()}
