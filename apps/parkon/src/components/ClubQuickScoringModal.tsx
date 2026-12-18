@@ -1008,7 +1008,7 @@ export function ClubQuickScoringModal({
   const [targetSyncClubId, setTargetSyncClubId] = useState<string>('');
   const [cardPreviewTitle, setCardPreviewTitle] = useState<string>('🏆 공식 스코어보드 (1080×1440)');
   const [step, setStep] = useState<'INPUT' | 'REVIEW' | 'RANKING'>('INPUT');
-  const [inputPopupMode, setInputPopupMode] = useState<'PHOTO' | 'MANUAL' | null>(null);
+  const [inputPopupMode, setInputPopupMode] = useState<'PHOTO_SCOPE' | 'PHOTO' | 'MANUAL' | null>(null);
   const [eventTitle, setEventTitle] = useState<string>('');
   const [courseName, setCourseName] = useState<string>('');
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
@@ -4064,7 +4064,12 @@ export function ClubQuickScoringModal({
                         setIsResultConfirmed(false);
                         setEnteredFromHistory(false);
                       }
-                      setInputPopupMode('PHOTO');
+                      if (club || isIndividual || myJoinedClubs.length === 0) {
+                        setOcrRosterMode(club ? 'CLUB' : 'GENERAL');
+                        setInputPopupMode('PHOTO');
+                      } else {
+                        setInputPopupMode('PHOTO_SCOPE');
+                      }
                     }}
                     className="w-full p-3.5 rounded-2xl bg-gradient-to-r from-emerald-700 via-emerald-800 to-teal-800 hover:from-emerald-600 hover:to-teal-700 text-white shadow-md border-2 border-emerald-500/60 flex items-center justify-between gap-2 cursor-pointer active:scale-[0.98] transition text-left"
                   >
@@ -6364,7 +6369,11 @@ export function ClubQuickScoringModal({
               </button>
               <div className="min-w-0 flex-1 text-center">
                 <h4 className="font-black text-sm truncate">
-                  {inputPopupMode === 'PHOTO' ? '📸 스코어카드 사진 판독' : '✏️ 사진 없이 타수 직접 입력'}
+                  {inputPopupMode === 'PHOTO_SCOPE'
+                    ? '🏛️ 클럽 모임 확인'
+                    : inputPopupMode === 'PHOTO'
+                    ? '📸 스코어카드 사진 판독'
+                    : '✏️ 사진 없이 타수 직접 입력'}
                 </h4>
                 <p className="text-[10.5px] font-bold text-emerald-200 truncate">
                   {courseName || '파크골프장'} · {selectedCourses.join('·')}코스 ({totalHolesCount}홀)
@@ -6382,7 +6391,91 @@ export function ClubQuickScoringModal({
 
             {/* Popup Body */}
             <div className="p-4 overflow-y-auto space-y-3.5 overscroll-contain">
-              {inputPopupMode === 'PHOTO' ? (
+              {inputPopupMode === 'PHOTO_SCOPE' ? (
+                <div data-testid="photo-scope-confirm-step" className="space-y-3.5 text-center py-2">
+                  {myJoinedClubs.length === 1 ? (
+                    <>
+                      <div className="p-4 rounded-2xl bg-emerald-50 border-2 border-emerald-200 space-y-1.5">
+                        <div className="text-2xl">🏛️</div>
+                        <h5 className="text-base sm:text-lg font-black text-emerald-950">
+                          ‘{myJoinedClubs[0].name}’ 클럽 모임 성적표인가요?
+                        </h5>
+                        <p className="text-xs font-bold text-emerald-800 leading-relaxed">
+                          클럽 모임으로 선택하면 회원 명단({myJoinedClubs[0].members?.length || 0}명)으로 흘림체 이름을 자동 교정해 더 정확하게 판독합니다.
+                        </p>
+                      </div>
+                      <div className="space-y-2.5">
+                        <button
+                          type="button"
+                          data-testid="btn-scope-confirm-single-club"
+                          onClick={() => {
+                            setTargetSyncClubId(myJoinedClubs[0].id);
+                            setOcrRosterMode('CLUB');
+                            setInputPopupMode('PHOTO');
+                          }}
+                          className="w-full py-4 px-4 rounded-2xl bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-600 hover:to-teal-600 text-white font-black text-sm sm:text-base shadow-md cursor-pointer active:scale-[0.98] transition"
+                        >
+                          ✅ 네, ‘{myJoinedClubs[0].name}’ 모임입니다
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="btn-scope-choose-general"
+                          onClick={() => {
+                            setOcrRosterMode('GENERAL');
+                            setInputPopupMode('PHOTO');
+                          }}
+                          className="w-full py-3.5 px-4 rounded-2xl bg-stone-100 hover:bg-stone-200 text-stone-800 border border-stone-300 font-black text-xs sm:text-sm cursor-pointer transition"
+                        >
+                          🌐 아니오, 일반(친선) 촬영입니다
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="p-4 rounded-2xl bg-emerald-50 border-2 border-emerald-200 space-y-1">
+                        <div className="text-2xl">🏛️</div>
+                        <h5 className="text-base sm:text-lg font-black text-emerald-950">
+                          어느 클럽 모임의 성적표인가요?
+                        </h5>
+                        <p className="text-xs font-bold text-emerald-800">
+                          클럽을 선택하면 해당 클럽 회원 명단으로 이름을 자동 교정합니다.
+                        </p>
+                      </div>
+                      <div className="space-y-2 max-h-[45vh] overflow-y-auto pr-0.5">
+                        {myJoinedClubs.map((mc) => (
+                          <button
+                            key={mc.id}
+                            type="button"
+                            data-testid={`btn-scope-select-club-${mc.id}`}
+                            onClick={() => {
+                              setTargetSyncClubId(mc.id);
+                              setOcrRosterMode('CLUB');
+                              setInputPopupMode('PHOTO');
+                            }}
+                            className="w-full py-3.5 px-4 rounded-2xl bg-emerald-700 hover:bg-emerald-600 text-white font-black text-sm shadow-sm flex items-center justify-between gap-2 cursor-pointer active:scale-[0.98] transition"
+                          >
+                            <span className="truncate">🏛️ {mc.name}</span>
+                            <span className="text-[11px] font-bold text-emerald-200 shrink-0">
+                              회원 {mc.members?.length || 0}명 ➔
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="btn-scope-choose-general"
+                        onClick={() => {
+                          setOcrRosterMode('GENERAL');
+                          setInputPopupMode('PHOTO');
+                        }}
+                        className="w-full py-3.5 px-4 rounded-2xl bg-stone-100 hover:bg-stone-200 text-stone-800 border border-stone-300 font-black text-xs sm:text-sm cursor-pointer transition"
+                      >
+                        🌐 클럽 모임 아님 · 그냥 일반 촬영
+                      </button>
+                    </>
+                  )}
+                </div>
+              ) : inputPopupMode === 'PHOTO' ? (
                 <div className="space-y-3 text-center">
                   {/* 🏛️ 바탕화면 사진 판독 전용: [🌐 그냥 일반 분석] vs [🏛️ 내 클럽 모임 분석 (회원명단 우선 자동교정)] 심플 2버튼 */}
                   {isOpenTournament && !club && myJoinedClubs.length > 0 && (
