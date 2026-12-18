@@ -662,7 +662,7 @@ function RoundJoinContent() {
                 {/* 빠른 1-터치 성함 추천 칩 */}
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <span className="text-[10px] text-stone-400 font-bold">빠른 입력:</span>
-                  {['오송', '김대희', '김대표', '박프로'].map((chip) => (
+                  {['플레이어 1', '게스트 1', '동반자'].map((chip) => (
                     <button
                       key={chip}
                       type="button"

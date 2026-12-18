@@ -23,9 +23,8 @@ export function HelpRulesHubModal({ isOpen, onClose }: HelpRulesHubModalProps) {
   useEffect(() => {
     if (!isOpen || typeof window === 'undefined') return;
     try {
-      const hasPin = sessionStorage.getItem('parkon_admin_pin') === '768517';
       const hasUnlockedFlag = localStorage.getItem('parkon_admin_unlocked_v1') === '1';
-      setIsAdminUnlocked(hasPin || hasUnlockedFlag);
+      setIsAdminUnlocked(hasUnlockedFlag);
     } catch {
       setIsAdminUnlocked(false);
     }

@@ -420,11 +420,11 @@ export default function HomePage() {
       const foundHome = (homeId && !isGoro) ? allCourses.find((c) => c.id === homeId) || null : null;
       setHomeCourse(foundHome);
 
-      // 대표님 절대 지침: 과거 더미 4개 즐겨찾기(고로, 구미, 동락, 양포) 캐시 완전 삭제
+      // 과거 테스트 더미 즐겨찾기('goro') 캐시만 정리 (실제 구미 동락 구장 즐겨찾기는 유지)
       if (typeof window !== 'undefined') {
         try {
           const rawFavs = localStorage.getItem('parkon_favorite_home_courses_v1') || localStorage.getItem('parkon_favorite_home_courses');
-          if (rawFavs && (rawFavs.includes('goro') || rawFavs.includes('고로') || rawFavs.includes('course-gumi-dongrak'))) {
+          if (rawFavs && rawFavs.includes('"goro"')) {
             localStorage.removeItem('parkon_favorite_home_courses_v1');
             localStorage.removeItem('parkon_favorite_home_courses');
           }

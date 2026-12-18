@@ -315,35 +315,7 @@ function ClubRoomDetailContent() {
       reactions: { clap: number; fire: number; party: number };
       comments: Array<{ id: string; user: string; group: string; text: string; time: string }>;
     }>
-  >([
-    {
-      id: 'feed_hio_3g',
-      tag: 'HOLE_IN_ONE',
-      badgeText: '🌟 3조 A-5홀 홀인원 달성!',
-      authorName: '오송 (3조 조장)',
-      groupLabel: '3조 · A코스 5번홀 (Par 3 / 55m)',
-      caption: '3조 박상훈 회원님 A-5홀 짜릿한 홀인원 달성!! 현장 동반자 전원 황금 인증샷 남깁니다 🎉⛳',
-      timeStr: '방금 전',
-      reactions: { clap: 34, fire: 28, party: 19 },
-      comments: [
-        { id: 'c1', user: '김총무', group: '본부석', text: '와!! 3조 박상훈님 홀인원 진심으로 축하드립니다! 시상식 특별상 즉시 등재 완료했습니다 🏆', time: '1분 전' },
-        { id: 'c2', user: '이민호', group: '2조 조장', text: '옆 홀에서 환호성 들렸는데 홀인원이었군요!! 오늘 뒤풀이 만찬 기대합니다 👏👏', time: '방금 전' },
-      ],
-    },
-    {
-      id: 'feed_start_1g',
-      tag: 'GROUP_START',
-      badgeText: '👥 1~12조 대항전 출발 단체사진',
-      authorName: '김총무 (대회 본부)',
-      groupLabel: '전체 12개 조 (48명 출전)',
-      caption: '구미 동락 A·B코스 18홀 클럽 대항전 출발 전 화이팅 단체 기념촬영! 다치지 말고 즐거운 라운드 되세요!',
-      timeStr: '15분 전',
-      reactions: { clap: 42, fire: 21, party: 31 },
-      comments: [
-        { id: 'c3', user: '장성호', group: '7조 조장', text: '총무님 48명 12개 조 조편성이랑 회비 수납을 파키 앱 하나로 1초 만에 정리해주셔서 출발이 너무 쾌적합니다 👍', time: '10분 전' },
-      ],
-    },
-  ]);
+  > ([]);
 
   const loadRoom = useCallback(async () => {
     if (!roomId) return;
@@ -553,31 +525,33 @@ function ClubRoomDetailContent() {
     if (room.groups.length === 0) return null;
     const cleanUser = currentUser.replace(/\(.*?\)/g, '').trim().toLowerCase();
 
-    // 1) 룸 내 그룹의 플레이어 중 이름 일치 검색
+    // 1) 룸 내 그룹의 플레이어 중 정확한 이름 일치 검색
     const found = room.groups.find((g) =>
       g.players.some((p) => {
         const pClean = p.name.replace(/\(.*?\)/g, '').trim().toLowerCase();
-        return pClean === cleanUser || pClean.includes(cleanUser) || cleanUser.includes(pClean);
+        return pClean === cleanUser;
       })
     );
     if (found) return found;
 
-    // 2) 10인 모의 방일 경우 1:1 완벽 확정 매핑 (Fail-Safe)
-    if (['김총무', '오송', '박상훈', '정수진'].some((k) => cleanUser.includes(k))) {
-      return room.groups.find((g) => g.groupNumber === 1) || room.groups[0] || null;
-    }
-    if (['이민호', '최동원', '한지민'].some((k) => cleanUser.includes(k))) {
-      return room.groups.find((g) => g.groupNumber === 2) || room.groups[1] || null;
-    }
-    if (['장성호', '윤태영', '송유진'].some((k) => cleanUser.includes(k))) {
-      return room.groups.find((g) => g.groupNumber === 3) || room.groups[2] || null;
+    // 2) 10인 모의 데모 방일 경우에만 1:1 매핑
+    if (room.id.includes('demo') || room.id.includes('10p')) {
+      if (['김총무', '오송', '박상훈', '정수진'].includes(cleanUser)) {
+        return room.groups.find((g) => g.groupNumber === 1) || room.groups[0] || null;
+      }
+      if (['이민호', '최동원', '한지민'].includes(cleanUser)) {
+        return room.groups.find((g) => g.groupNumber === 2) || room.groups[1] || null;
+      }
+      if (['장성호', '윤태영', '송유진'].includes(cleanUser)) {
+        return room.groups.find((g) => g.groupNumber === 3) || room.groups[2] || null;
+      }
     }
 
     if (isHost) {
       return room.groups[0] || null;
     }
 
-    return room.groups[0] || null;
+    return null;
   }, [room, currentUser, isHost]);
 
   // 👤 현재 사용자가 대기 풀에 있는지 확인
@@ -586,7 +560,7 @@ function ClubRoomDetailContent() {
     const cleanUser = currentUser.replace(/\(.*?\)/g, '').trim().toLowerCase();
     return (room.waitingPool || []).find((p) => {
       const pClean = p.name.replace(/\(.*?\)/g, '').trim().toLowerCase();
-      return pClean === cleanUser || pClean.includes(cleanUser) || cleanUser.includes(pClean);
+      return pClean === cleanUser;
     });
   }, [room, currentUser]);
 
@@ -595,11 +569,11 @@ function ClubRoomDetailContent() {
     const cleanUser = currentUser.replace(/\(.*?\)/g, '').trim().toLowerCase();
     return myGroup.players.find((p) => {
       const pClean = p.name.replace(/\(.*?\)/g, '').trim().toLowerCase();
-      return pClean === cleanUser || pClean.includes(cleanUser) || cleanUser.includes(pClean);
+      return pClean === cleanUser;
     });
   }, [myGroup, currentUser]);
 
-  // 👑 [대표님 절대 원칙] 내 조의 조장 여부 엄격 판정 (1조=오송, 2조=이민호, 3조=장성호)
+  // 👑 내 조의 조장 여부 엄격 판정
   const isLeaderOfMyGroup = React.useMemo(() => {
     if (!myGroup || !currentUser) return false;
     const cleanUser = currentUser.replace(/\(.*?\)/g, '').trim().toLowerCase();
@@ -607,14 +581,14 @@ function ClubRoomDetailContent() {
     // 1) 내가 속한 조의 플레이어 중 isLeader가 true이면서 내 이름인 경우
     const isPlayerLeader = myGroup.players.some((p) => {
       const pClean = p.name.replace(/\(.*?\)/g, '').trim().toLowerCase();
-      return Boolean(p.isLeader) && (pClean === cleanUser || pClean.includes(cleanUser) || cleanUser.includes(pClean));
+      return Boolean(p.isLeader) && pClean === cleanUser;
     });
     if (isPlayerLeader) return true;
 
     // 2) 조의 leaderName과 내 이름이 일치하는 경우
     if (myGroup.leaderName) {
       const cleanLeader = myGroup.leaderName.replace(/\(.*?\)/g, '').trim().toLowerCase();
-      if (cleanLeader === cleanUser || cleanLeader.includes(cleanUser) || cleanUser.includes(cleanLeader)) {
+      if (cleanLeader === cleanUser) {
         return true;
       }
     }
@@ -1121,16 +1095,8 @@ function ClubRoomDetailContent() {
         caption: managerPhotoCaption.trim() || `[${room.title}] 현장 공식 기념사진 등록 완료!`,
         timeStr: '방금 전',
         dataUrl: photoUrl || undefined,
-        reactions: { clap: 12, fire: 9, party: 8 },
-        comments: [
-          {
-            id: `auto_c_${Date.now()}`,
-            user: '오송',
-            group: '1조 조장',
-            text: '총무님 현장 사진 바로 올려주셔서 단톡방이랑 전광판 분위기가 최고입니다! 👏🎉',
-            time: '방금 전',
-          },
-        ],
+        reactions: { clap: 0, fire: 0, party: 0 },
+        comments: [],
       },
       ...prev,
     ]);
@@ -1863,7 +1829,12 @@ ${origin}/club/${room.id}`;
   const handleResetToStage1 = async () => {
     if (!room) return;
     if (!confirm('조 편성을 초기화하고 1단계(모집/출석 확인 대기실)로 되돌릴까요?')) return;
-    const allWaiting = allCurrentPlayers.length > 0 ? allCurrentPlayers : MEMBERS_10P;
+    const allWaiting =
+      allCurrentPlayers.length > 0
+        ? allCurrentPlayers
+        : room.id.includes('demo') || room.id.includes('10p')
+        ? MEMBERS_10P
+        : [];
     const resetRoom: ClubEventRoom = {
       ...room,
       groups: [],

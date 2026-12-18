@@ -30,74 +30,70 @@ interface RoundWatchViewProps {
 
 const COURSE_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'];
 
+const DEFAULT_WATCH_COURSE: Course = {
+  id: 'default_course',
+  name: '대기 중인 구장',
+  region: '',
+  totalHoles: 9,
+  isVerified: true,
+  holesMetadata: [
+    { hole: 1, par: 3, distanceMeter: 50 },
+    { hole: 2, par: 3, distanceMeter: 60 },
+    { hole: 3, par: 4, distanceMeter: 85 },
+    { hole: 4, par: 3, distanceMeter: 45 },
+    { hole: 5, par: 5, distanceMeter: 120 },
+    { hole: 6, par: 3, distanceMeter: 55 },
+    { hole: 7, par: 4, distanceMeter: 75 },
+    { hole: 8, par: 3, distanceMeter: 40 },
+    { hole: 9, par: 4, distanceMeter: 90 },
+  ],
+};
+
 const DEFAULT_WATCH_SESSION: RoundSession = {
   id: 'watch_demo',
-  courseId: 'c1',
-  courseName: '구미 파크골프장',
-  currentHole: 2,
+  courseId: 'default_course',
+  courseName: '대기 중인 라운드',
+  currentHole: 1,
   totalHoles: 9,
   holeStep: 'SCORING',
   selectedCourseLetters: ['A'],
   selectedHoleNumbers: [1, 2, 3, 4, 5, 6, 7, 8, 9],
   players: [
-    { id: 'p1', name: '나', isLeader: true, isSelf: true, scores: { 1: 3, 2: 3 }, obCount: {}, totalStrokes: 6, totalParDiff: 0 },
-    { id: 'p2', name: '철수', isLeader: false, isSelf: false, scores: { 1: 4, 2: 4 }, obCount: {}, totalStrokes: 8, totalParDiff: 2 },
-    { id: 'p3', name: '영희', isLeader: false, isSelf: false, scores: { 1: 3, 2: 3 }, obCount: {}, totalStrokes: 6, totalParDiff: 0 },
-    { id: 'p4', name: '민수', isLeader: false, isSelf: false, scores: { 1: 3, 2: 3 }, obCount: {}, totalStrokes: 6, totalParDiff: 0 },
+    { id: 'p1', name: '플레이어 1', isLeader: true, isSelf: true, scores: {}, obCount: {}, totalStrokes: 0, totalParDiff: 0 },
+    { id: 'p2', name: '플레이어 2', isLeader: false, isSelf: false, scores: {}, obCount: {}, totalStrokes: 0, totalParDiff: 0 },
+    { id: 'p3', name: '플레이어 3', isLeader: false, isSelf: false, scores: {}, obCount: {}, totalStrokes: 0, totalParDiff: 0 },
+    { id: 'p4', name: '플레이어 4', isLeader: false, isSelf: false, scores: {}, obCount: {}, totalStrokes: 0, totalParDiff: 0 },
   ],
   status: 'IN_PROGRESS',
-  startedAt: new Date().toISOString(),
-  updatedAt: new Date().toISOString(),
+  startedAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
 };
 
 export function RoundWatchView({ roundId, initialSession, onExit }: RoundWatchViewProps) {
   const router = useRouter();
 
-  const [session, setSession] = useState<RoundSession>(() => {
-    if (initialSession) return initialSession;
-    if (typeof window !== 'undefined') {
-      const active = ParkOnStorage.getCurrentRound();
-      if (active && (active.id === roundId || !roundId)) {
-        return active;
-      }
-    }
-    return DEFAULT_WATCH_SESSION;
-  });
+  const [session, setSession] = useState<RoundSession>(initialSession || DEFAULT_WATCH_SESSION);
+  const [course, setCourse] = useState<Course>(DEFAULT_WATCH_COURSE);
+  const [currentHole, setCurrentHole] = useState<number>(initialSession?.currentHole || 1);
 
-  const [course, setCourse] = useState<Course>(() => {
-    if (typeof window !== 'undefined') {
-      const active = ParkOnStorage.getCurrentRound();
-      if (active && active.courseId) {
-        const all = ParkOnStorage.getAllCourses();
+  useEffect(() => {
+    const active = initialSession || ParkOnStorage.getCurrentRound();
+    const all = ParkOnStorage.getAllCourses();
+    if (active && (initialSession || active.id === roundId || !roundId)) {
+      setSession(active);
+      setCurrentHole(active.currentHole || 1);
+      if (active.courseId && all && all.length > 0) {
         const found = all.find((c) => c.id === active.courseId) || all[0];
-        if (found) return found;
+        if (found) {
+          setCourse(found);
+          return;
+        }
       }
-      const all = ParkOnStorage.getAllCourses();
-      if (all && all.length > 0) return all[0];
     }
-    return {
-      id: 'default_course',
-      name: '구미 파크골프장',
-      region: '경북 구미시',
-      totalHoles: 9,
-      isVerified: true,
-      holesMetadata: [
-        { hole: 1, par: 3, distanceMeter: 50 },
-        { hole: 2, par: 3, distanceMeter: 60 },
-        { hole: 3, par: 4, distanceMeter: 85 },
-        { hole: 4, par: 3, distanceMeter: 45 },
-        { hole: 5, par: 5, distanceMeter: 120 },
-        { hole: 6, par: 3, distanceMeter: 55 },
-        { hole: 7, par: 4, distanceMeter: 75 },
-        { hole: 8, par: 3, distanceMeter: 40 },
-        { hole: 9, par: 4, distanceMeter: 90 },
-      ],
-    };
-  });
-
-  const [currentHole, setCurrentHole] = useState<number>(() => {
-    return session.currentHole || 2;
-  });
+    if (all && all.length > 0) {
+      setCourse(all[0]);
+    }
+  }, [initialSession, roundId]);
 
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);

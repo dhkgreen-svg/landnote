@@ -1,4 +1,5 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { checkRateLimit } from '@/lib/serverAdminAuth';
 import { HoleMetadata } from '@/types/parkon';
 
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
@@ -65,8 +66,15 @@ function buildSampleExtractedSpec(courseNameHint?: string): {
   };
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   try {
+    const rl = checkRateLimit(req, 'course-spec-ocr', 15, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { success: false, message: `요청이 너무 많습니다. ${rl.retryAfterSec}초 후 다시 시도해 주세요.` },
+        { status: 429 }
+      );
+    }
     const body = await req.json();
     const { image, courseNameHint, sampleMode } = body || {};
 

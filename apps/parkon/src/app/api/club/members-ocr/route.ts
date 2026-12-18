@@ -1,4 +1,5 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { checkRateLimit } from '@/lib/serverAdminAuth';
 
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 
@@ -45,8 +46,15 @@ const ALLOWED_ROLES = new Set([
   'ADVISOR',
 ]);
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   try {
+    const rl = checkRateLimit(req, 'club-members-ocr', 15, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: `요청이 너무 많습니다. ${rl.retryAfterSec}초 후 다시 시도해 주세요.` },
+        { status: 429 }
+      );
+    }
     const { image, clubName } = await req.json();
 
     if (!image || typeof image !== 'string') {

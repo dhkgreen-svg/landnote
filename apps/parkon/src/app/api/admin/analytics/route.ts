@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import fs from 'fs';
+import { isAdminRequest } from '@/lib/serverAdminAuth';
 import {
   ANALYTICS_V2_CACHE_FILE,
   ROOMS_CACHE_FILE as ROOMS_V2_CACHE_FILE,
@@ -850,10 +851,7 @@ function detectProvinceAndCity(
 
 export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const pin = searchParams.get('pin') || req.headers.get('x-admin-pin');
-
-    if (pin !== '768517') {
+    if (!isAdminRequest(req)) {
       return NextResponse.json({ error: '인증 실패: 잘못된 관리자 암호입니다.' }, { status: 401 });
     }
 

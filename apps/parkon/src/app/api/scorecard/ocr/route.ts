@@ -1,4 +1,5 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { checkRateLimit } from '@/lib/serverAdminAuth';
 import {
   extractJsonFromModelText,
   normalizeParsedScorecardGroups,
@@ -49,9 +50,7 @@ const OCR_MODEL_CHAIN: Array<{
   timeoutMs: number;
 }> = [
   { model: 'gemini-2.5-flash', thinkingBudget: 0, timeoutMs: 22000 },
-  { model: 'gemini-3-flash-preview', timeoutMs: 24000 },
   { model: 'gemini-2.0-flash', timeoutMs: 20000 },
-  { model: 'gemini-flash-latest', timeoutMs: 20000 },
 ];
 
 async function fetchSingleGeminiAttempt(params: {
@@ -169,8 +168,15 @@ async function callGeminiVisionForGroups(params: {
   return [];
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   try {
+    const rl = checkRateLimit(req, 'scorecard-ocr', 20, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: `요청이 너무 많습니다. ${rl.retryAfterSec}초 후 다시 시도해 주세요.` },
+        { status: 429 }
+      );
+    }
     const { images, clubMemberNames, strictMode, targetCourses, courseNameHint, sportType } = await req.json();
 
     if (!images || !Array.isArray(images) || images.length === 0) {

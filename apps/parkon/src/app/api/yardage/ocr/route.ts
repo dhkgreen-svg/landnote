@@ -1,4 +1,5 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { checkRateLimit } from '@/lib/serverAdminAuth';
 
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 
@@ -29,8 +30,15 @@ const YARDAGE_OCR_PROMPT = `당신은 파크골프(Park Golf) 수기 야디지 �
   "memo": "그린 앞 좌로 흐름, 4타 위주로 안전하게 스트로크"
 }`;
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   try {
+    const rl = checkRateLimit(req, 'yardage-ocr', 20, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: `요청이 너무 많습니다. ${rl.retryAfterSec}초 후 다시 시도해 주세요.` },
+        { status: 429 }
+      );
+    }
     const { image, officialDistance, courseName, holeLabel } = await req.json();
 
     if (!image || typeof image !== 'string') {

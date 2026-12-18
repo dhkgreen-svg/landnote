@@ -6139,7 +6139,7 @@ export default function RoundPlayPage() {
             const fallbackMeta = meta || {
               photoUrl,
               photoType: 'regular' as const,
-              achieverName: session.players?.[0]?.name || '김대희',
+              achieverName: session.players?.[0]?.name || '플레이어 1',
               holeLabel: `${courseLetter}-${holeInCourse}번홀`,
               courseName: course?.name || session.courseName,
             };

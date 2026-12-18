@@ -56,21 +56,75 @@ function generateMemberCodeFromPhone(phoneDigits: string, existingCodes: Set<str
   return `PKYB-${fallbackRand}`;
 }
 
-// GET /api/club/sync?clubId=... (단일 클럽 또는 전체 공유 클럽 조회)
+// Mask phone numbers for non-executive responses (e.g. 010-****-1234)
+function maskPhoneForPublic(raw?: string | null): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length >= 10) {
+    return `${digits.slice(0, 3)}-****-${digits.slice(-4)}`;
+  }
+  return '';
+}
+
+function sanitizeClubForPublicList(club: any) {
+  const members = Array.isArray(club?.members) ? club.members : [];
+  return {
+    id: club.id,
+    name: club.name,
+    region: club.region || '',
+    homeCourseId: club.homeCourseId || '',
+    homeCourseName: club.homeCourseName || '',
+    description: club.description || '',
+    sportType: club.sportType || 'PARK',
+    memberCount: Math.max(Number(club.memberCount || 0), members.length),
+    isPublic: Boolean(club.isPublic),
+    createdAt: club.createdAt || '',
+  };
+}
+
+function sanitizeClubMembersForViewer(club: any, requesterCode?: string) {
+  const normReq = normalizeStdMemberCode(requesterCode);
+  const managerCode = normalizeStdMemberCode(club?.managerMemberCode);
+  const isExec = Boolean(
+    normReq &&
+      ((managerCode && normReq === managerCode) ||
+        (Array.isArray(club?.members) &&
+          club.members.some(
+            (m: any) =>
+              normalizeStdMemberCode(m?.memberCode) === normReq &&
+              ['PRESIDENT', 'VICE_PRESIDENT', 'MANAGER', 'ASSISTANT_MANAGER'].includes(String(m?.role || ''))
+          )))
+  );
+  if (isExec) return club;
+  return {
+    ...club,
+    members: Array.isArray(club?.members)
+      ? club.members.map((m: any) => ({
+          ...m,
+          phone: maskPhoneForPublic(m?.phone),
+          phoneLast4: m?.phoneLast4 || (String(m?.phone || '').replace(/\D/g, '').slice(-4) || undefined),
+        }))
+      : [],
+    joinApplicants: [],
+  };
+}
+
+// GET /api/club/sync?clubId=... (단일 클럽 또는 공개 클럽 요약 목록 조회)
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const clubId = (searchParams.get('clubId') || '').trim();
+  const requesterCode = (searchParams.get('requesterCode') || '').trim();
 
   if (clubId) {
     const club = await fetchCloudClubById(clubId);
     if (!club) {
       return NextResponse.json({ success: false, message: '클럽을 찾을 수 없습니다.' }, { status: 404 });
     }
-    return NextResponse.json({ success: true, club });
+    return NextResponse.json({ success: true, club: sanitizeClubMembersForViewer(club, requesterCode) });
   }
 
   const clubs = await fetchAllCloudClubs();
-  return NextResponse.json({ success: true, clubs });
+  const publicClubs = clubs.filter((c) => c && c.isPublic === true).map(sanitizeClubForPublicList);
+  return NextResponse.json({ success: true, clubs: publicClubs });
 }
 
 // POST /api/club/sync
@@ -84,6 +138,24 @@ export async function POST(req: NextRequest) {
       const incomingClub = body?.club;
       if (!incomingClub || !incomingClub.id || !incomingClub.name) {
         return NextResponse.json({ success: false, message: '유효한 클럽 데이터가 필요합니다.' }, { status: 400 });
+      }
+      const existing = await fetchCloudClubById(String(incomingClub.id));
+      const existingManagerCode = normalizeStdMemberCode(existing?.managerMemberCode);
+      const requesterCode = normalizeStdMemberCode(body?.requesterMemberCode || incomingClub?.managerMemberCode);
+      if (existing && existingManagerCode && requesterCode !== existingManagerCode) {
+        const isExecMember = Array.isArray(existing.members)
+          ? existing.members.some(
+              (m: any) =>
+                normalizeStdMemberCode(m?.memberCode) === requesterCode &&
+                ['PRESIDENT', 'VICE_PRESIDENT', 'MANAGER', 'ASSISTANT_MANAGER'].includes(String(m?.role || ''))
+            )
+          : false;
+        if (!isExecMember) {
+          return NextResponse.json(
+            { success: false, message: '클럽 임원진 인증 정보가 일치하지 않아 수정할 수 없습니다.' },
+            { status: 403 }
+          );
+        }
       }
       const saved = await upsertCloudClubRecord(incomingClub);
       return NextResponse.json({ success: true, club: saved || incomingClub });

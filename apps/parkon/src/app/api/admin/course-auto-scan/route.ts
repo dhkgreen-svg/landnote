@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { DEFAULT_COURSES } from '@/lib/defaultCourses';
 import { HoleMetadata } from '@/types/parkon';
+import { isAdminRequest } from '@/lib/serverAdminAuth';
 import {
   getAutoScanStatusAndNextBatch,
   recordOnlineScanOutcome,
@@ -399,6 +400,9 @@ export async function GET(req: NextRequest) {
  */
 export async function POST(req: NextRequest) {
   try {
+    if (!isAdminRequest(req)) {
+      return NextResponse.json({ success: false, message: '관리자 인증이 필요합니다.' }, { status: 401 });
+    }
     const body = await req.json().catch(() => ({}));
     const summary = await runBatchScan({
       targetCourseId: body?.courseId ? String(body.courseId) : undefined,

@@ -1,4 +1,5 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { checkRateLimit } from '@/lib/serverAdminAuth';
 import { OFFICIAL_PARK_GOLF_RULES, matchOfficialParkGolfRule, enforceParkGolfRules } from '@/lib/officialRules';
 
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
@@ -49,8 +50,15 @@ ${OFFICIAL_RULES_TEXT}
   "officialRuleText": "공식 경기 규정 조항 원문 내용"
 }`;
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   try {
+    const rl = checkRateLimit(req, 'solomon-ai', 20, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: `질문 요청이 너무 많습니다. ${rl.retryAfterSec}초 후 다시 시도해 주세요.` },
+        { status: 429 }
+      );
+    }
     const { question, category } = await req.json();
 
     if (!question || typeof question !== 'string' || !question.trim()) {

@@ -609,7 +609,7 @@ export default function ClubGatheringHomePage() {
 
   // 새 클럽 창단 폼 상태
   const [newClubName, setNewClubName] = useState('');
-  const [newClubRegion, setNewClubRegion] = useState('경북 구미');
+  const [newClubRegion, setNewClubRegion] = useState('');
   const [newClubHomeCourseId, setNewClubHomeCourseId] = useState('course-gumi-dongrak');
   const [newClubDesc, setNewClubDesc] = useState('');
   const [newClubPresident, setNewClubPresident] = useState('');
@@ -677,9 +677,9 @@ export default function ClubGatheringHomePage() {
 
   // 새 대회 폼 상태
   const [tournamentClubId, setTournamentClubId] = useState<string>('');
-  const [title, setTitle] = useState('구미 동락 vs 부산 삼락 파크골프 클럽 친선 대항전 ⚔️');
+  const [title, setTitle] = useState('');
   const [selectedCourseId, setSelectedCourseId] = useState('course-gumi-dongrak');
-  const [hostName, setHostName] = useState('김총무');
+  const [hostName, setHostName] = useState('');
   const [targetPlayers, setTargetPlayers] = useState<number>(30); // 기본 30명 (대표님 요청)
   const [recruitPolicy, setRecruitPolicy] = useState<'OPEN_ALL' | 'FIXED_QUOTA'>('OPEN_ALL');
   const [recruitPolicyPopup, setRecruitPolicyPopup] = useState<'OPEN_ALL' | 'FIXED_QUOTA' | null>(null);
@@ -796,7 +796,7 @@ export default function ClubGatheringHomePage() {
   };
   const [groupCount, setGroupCount] = useState<number>(8);
   const [selectedLetters, setSelectedLetters] = useState<string[]>(['A', 'B']);
-  const [entryFee, setEntryFee] = useState<number>(10000); // 1인 참가비 (기본 10,000원)
+  const [entryFee, setEntryFee] = useState<number>(0); // 1인 참가비 (기본 0원)
   const [bankAccount, setBankAccount] = useState(''); // 입금 계좌 안내
   const [bankName, setBankName] = useState('');
   const [customBankName, setCustomBankName] = useState('');
@@ -820,7 +820,7 @@ export default function ClubGatheringHomePage() {
   const [editHostName, setEditHostName] = useState('');
   const [editTargetPlayers, setEditTargetPlayers] = useState<number>(16);
   const [editStatus, setEditStatus] = useState<'RECRUITING' | 'GROUPED' | 'PLAYING' | 'FINISHED'>('PLAYING');
-  const [editEntryFee, setEditEntryFee] = useState<number>(10000);
+  const [editEntryFee, setEditEntryFee] = useState<number>(0);
   const [editBankAccount, setEditBankAccount] = useState('');
   const [editGameMode, setEditGameMode] = useState<'STROKE' | 'NEW_PERIO' | 'FOURSOME' | 'SCRAMBLE' | 'STABLEFORD' | 'CASUAL'>('STROKE');
   const [editGameRuleNotes, setEditGameRuleNotes] = useState('');
@@ -1497,7 +1497,7 @@ export default function ClubGatheringHomePage() {
       confirmedPlayers.length > 0
         ? Math.max(1, ClubStorage.calculateOptimalGroups(confirmedPlayers.length).groupCount)
         : 0;
-    const totalGroups = Math.max(plannedGroupCount, assignGroupCount);
+    const totalGroups = confirmedPlayers.length > 0 ? assignGroupCount : plannedGroupCount;
     const buckets: ClubPlayer[][] = Array.from({ length: totalGroups }, () => []);
 
     if (confirmedPlayers.length > 0 && assignGroupCount > 0) {
@@ -1537,10 +1537,18 @@ export default function ClubGatheringHomePage() {
 
           teamPlayers.forEach((p, idx) => {
             const round = Math.floor(idx / assignGroupCount);
-            const pos = idx % assignGroupCount;
+            const rawPos = (idx + teamIdx) % assignGroupCount;
             const snakePos =
-              (useTier || teamIdx % 2 === 1) && round % 2 === 1 ? assignGroupCount - 1 - pos : pos;
-            buckets[snakePos].push(p);
+              (useTier || teamIdx % 2 === 1) && round % 2 === 1 ? assignGroupCount - 1 - rawPos : rawPos;
+            let targetIdx = snakePos;
+            if (buckets[targetIdx].length >= 4) {
+              let minIdx = 0;
+              for (let b = 1; b < assignGroupCount; b++) {
+                if (buckets[b].length < buckets[minIdx].length) minIdx = b;
+              }
+              targetIdx = minIdx;
+            }
+            buckets[targetIdx].push(p);
           });
         });
       } else if (useGender) {
@@ -2209,7 +2217,7 @@ export default function ClubGatheringHomePage() {
     }
     setTournamentType('REGIONAL_OPEN');
     setRegionalScope('');
-    setTitle('2026 제1회 구미시장배 파크골프 오픈 챔피언십 🏆');
+    setTitle('');
     setTargetPlayers(64);
     setGroupCount(16);
     setSelectedLetters(['A', 'B', 'C', 'D']);
@@ -2226,6 +2234,10 @@ export default function ClubGatheringHomePage() {
   const handleCreate1ChonLightningSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const course = allCourses.find((c) => c.id === ltnCourseId) || allCourses[0];
+    if (!course) {
+      showToast('⚠️ 구장 정보를 불러올 수 없습니다.');
+      return;
+    }
     const newLtn = CompanionStorage.createLightningRound({
       courseId: course.id,
       courseName: course.name,
@@ -2383,6 +2395,10 @@ ${shareUrl}`;
     e.preventDefault();
     const club = clubs.find((c) => c.id === selectedFlashClubId);
     const course = allCourses.find((c) => c.id === clubFlashCourseId) || allCourses[0];
+    if (!course) {
+      showToast('⚠️ 구장 정보를 불러올 수 없습니다.');
+      return;
+    }
     const selfName = ParkOnStorage.getUserDisplayName(selectedFlashClubId);
     const scope = clubFlashLightningScope;
 
@@ -2652,6 +2668,10 @@ ${shareUrl}`;
       return;
     }
     const homeCourse = allCourses.find((c) => c.id === newClubHomeCourseId) || allCourses[0];
+    if (!homeCourse) {
+      showToast('⚠️ 홈 구장 정보를 선택해주세요.');
+      return;
+    }
     const created = ClubStorage.createClub({
       name: newClubName.trim(),
       sportType: newClubSportType,
@@ -7793,20 +7813,31 @@ ${shareUrl}`;
                             type="button"
                             data-testid="btn-submit-past-chronicle"
                             onClick={() => {
-                              const entryTitle = pastChronicleTitle.trim() || '2024년 클럽 추계 단합대회 (수기 복원)';
-                              const entryDesc = pastChronicleDesc.trim() || '앱 도입 전 종이 기록부에서 총무가 공식 복원한 역사 기록입니다.';
+                              const entryTitle = pastChronicleTitle.trim();
+                              if (!entryTitle) {
+                                showToast('⚠️ 대회/행사 제목을 입력해주세요.');
+                                return;
+                              }
                               const players = pastChroniclePlayers
                                 .split(',')
                                 .map((s) => s.trim())
                                 .filter(Boolean);
+                              if (players.length === 0) {
+                                showToast('⚠️ 우승자 또는 주요 참가자 이름을 1명 이상 입력해주세요.');
+                                return;
+                              }
+                              const entryDesc =
+                                pastChronicleDesc.trim() ||
+                                '앱 도입 전 종이 기록부에서 총무가 공식 복원한 역사 기록입니다.';
+                              const todayKst = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
                               ClubStorage.addManualClubChronicle(managingClub.id, {
                                 title: entryTitle,
-                                heldAt: pastChronicleDate || '2024-10-15',
+                                heldAt: pastChronicleDate || todayKst,
                                 courseName: managingClub.homeCourseName,
-                                totalParticipants: managingClub.memberCount || 36,
-                                winnerName: players[0] || '김대희',
+                                totalParticipants: managingClub.memberCount || players.length,
+                                winnerName: players[0],
                                 winnerScore: 59,
-                                holeInOneName: pastChronicleCategory === 'HOLE_IN_ONE' ? (players[0] || '박영희') : undefined,
+                                holeInOneName: pastChronicleCategory === 'HOLE_IN_ONE' ? players[0] : undefined,
                                 notes: entryDesc,
                               });
                               const refreshed = ClubStorage.getAllClubs().find((c) => c.id === managingClub.id) || managingClub;
@@ -13418,8 +13449,15 @@ ${shareUrl}`;
                   <input
                     type="date"
                     data-testid="input-tournament-event-date"
+                    min={new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10)}
                     value={eventDate}
-                    onChange={(e) => setEventDate(e.target.value)}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setEventDate(next);
+                      if (recruitDeadline && next && recruitDeadline > next) {
+                        setRecruitDeadline(next);
+                      }
+                    }}
                     className="w-full px-2.5 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold text-stone-900"
                   />
                 </div>
@@ -13430,8 +13468,18 @@ ${shareUrl}`;
                   <input
                     type="date"
                     data-testid="input-tournament-recruit-deadline"
+                    min={new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10)}
+                    max={eventDate || undefined}
                     value={recruitDeadline}
-                    onChange={(e) => setRecruitDeadline(e.target.value)}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      if (eventDate && next > eventDate) {
+                        setRecruitDeadline(eventDate);
+                        showToast('⚠️ 접수 마감일은 시합 날짜보다 늦을 수 없습니다.');
+                        return;
+                      }
+                      setRecruitDeadline(next);
+                    }}
                     className="w-full px-2.5 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold text-stone-900"
                   />
                 </div>

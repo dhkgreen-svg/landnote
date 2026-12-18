@@ -1,12 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isAdminRequest } from '@/lib/serverAdminAuth';
 import {
   getAiFleetAdminDashboard,
   reviewAiFleetProposal,
   runAiFleetRefinementBatch,
 } from '@/lib/aiFleetServer';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    if (!isAdminRequest(req)) {
+      return NextResponse.json({ success: false, message: '관리자 인증이 필요합니다.' }, { status: 401 });
+    }
     const dashboard = await getAiFleetAdminDashboard();
     return NextResponse.json({ success: true, ...dashboard });
   } catch (e: any) {
@@ -19,6 +23,9 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    if (!isAdminRequest(req)) {
+      return NextResponse.json({ success: false, message: '관리자 인증이 필요합니다.' }, { status: 401 });
+    }
     const body = await req.json().catch(() => ({}));
     if (body?.action && body.action !== 'RUN_AI_BATCH') {
       return NextResponse.json({ success: false, message: '알 수 없는 배치 요청입니다.' }, { status: 400 });
@@ -41,6 +48,9 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
+    if (!isAdminRequest(req)) {
+      return NextResponse.json({ success: false, message: '관리자 인증이 필요합니다.' }, { status: 401 });
+    }
     const body = await req.json();
     const proposalId = String(body?.proposalId || '');
     const action = body?.action;

@@ -43,6 +43,14 @@ const STORAGE_KEYS = {
   DELETED_CLUB_IDS: 'parkon_deleted_club_ids_v1',
 };
 
+function todayKST(): string {
+  return new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function yearMonthKST(): string {
+  return todayKST().slice(0, 7);
+}
+
 // 📱↔💻 스마트폰 ↔ PC 클럽/대회 변경 사항 즉시 클라우드 자동 업로드 헬퍼
 function pushClubListToSharedApi(): void {
   if (typeof window === 'undefined') return;
@@ -230,39 +238,47 @@ export function isEmptyClubChronicle(
 
 function normalizeClubRosterAndRoles(rawClub: ParkGolfClub): { club: ParkGolfClub; changed: boolean } {
   let changed = false;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayKST();
   const joinedDefault = rawClub.createdAt?.slice(0, 10) || today;
 
-  // 1) 과거 시뮬레이션 더미 회원(회원02~회원60) 정화 및 중복 이름 병합
+  // 1) 고유 식별자(id / memberCode) 기준 중복 병합 (동명이인 보존)
   const rawMembers = Array.isArray(rawClub.members) ? rawClub.members : [];
   const dedupMembers: ClubMember[] = [];
-  const seenNames = new Map<string, number>();
+  const seenKeys = new Map<string, number>();
 
   for (const m of rawMembers) {
     if (!m || !m.name) {
       changed = true;
       continue;
     }
-    const cleanN = cleanClubPersonBaseName(m.name);
-    if (!cleanN || /^회원\d+$/.test(cleanN)) {
-      changed = true;
-      continue;
-    }
-    const prevIdx = seenNames.get(cleanN);
-    if (prevIdx !== undefined) {
-      changed = true;
-      const prev = dedupMembers[prevIdx];
-      if (getClubMemberRoleSortOrder(m) < getClubMemberRoleSortOrder(prev)) {
-        dedupMembers[prevIdx] = { ...prev, ...m, name: m.name };
+    const dedupKey = m.memberCode
+      ? `code:${m.memberCode.trim().toUpperCase()}`
+      : m.id
+      ? `id:${m.id}`
+      : '';
+    if (dedupKey) {
+      const prevIdx = seenKeys.get(dedupKey);
+      if (prevIdx !== undefined) {
+        changed = true;
+        const prev = dedupMembers[prevIdx];
+        if (getClubMemberRoleSortOrder(m) < getClubMemberRoleSortOrder(prev)) {
+          dedupMembers[prevIdx] = { ...prev, ...m, name: m.name };
+        }
+        continue;
       }
-      continue;
+      seenKeys.set(dedupKey, dedupMembers.length);
     }
-    seenNames.set(cleanN, dedupMembers.length);
     dedupMembers.push({ ...m });
   }
   if (dedupMembers.length !== rawMembers.length) {
     changed = true;
   }
+
+  const seenNames = new Map<string, number>();
+  dedupMembers.forEach((m, idx) => {
+    const cn = cleanClubPersonBaseName(m.name);
+    if (cn && !seenNames.has(cn)) seenNames.set(cn, idx);
+  });
 
   const removedSet = new Set<string>([
     ...(rawClub.archivedMembers || []).map((a) => cleanClubPersonBaseName(a.name)).filter(Boolean),
@@ -537,33 +553,8 @@ export const ClubStorage = {
       const data = localStorage.getItem(STORAGE_KEYS.CLUB_ROOMS);
       if (data !== null) {
         const rooms: ClubEventRoom[] = JSON.parse(data);
-        // 사용자가 직접 만든 방만 유지하고 이전 가상 시드 방('dongrak-monthly-sep') 및 비정상 복사/홍보 텍스트 방 정리
-        const isCorrupted = (str?: string) => {
-          if (!str) return false;
-          return /160억|준신축|빌딩|수지분석|대로변|메디컬|vercel\.app|https?:\/\//i.test(str) || str.length > 80 || str.includes('\n');
-        };
-
-        const realRooms = rooms.filter((r) => {
-          if (r.id === 'dongrak-monthly-sep') return false;
-          if (isCorrupted(r.title) || isCorrupted(r.clubName)) return false;
-          if (r.participatingClubs?.some((c) => isCorrupted(c.clubName))) return false;
-          return true;
-        });
-        if (realRooms.length !== rooms.length) {
-          localStorage.setItem(STORAGE_KEYS.CLUB_ROOMS, JSON.stringify(realRooms));
-        }
-
-        // 혹시 남아있을 수 있는 구버전 레거시 키의 오염 데이터도 함께 소탕
-        ['parkon_club_rooms', 'parkon_club_event_rooms', 'parkon_tournament_rooms'].forEach((k) => {
-          try {
-            const leg = localStorage.getItem(k);
-            if (leg && /160억|준신축|빌딩|수지분석|대로변|메디컬|vercel\.app|https?:\/\//i.test(leg)) {
-              localStorage.removeItem(k);
-            }
-          } catch {}
-        });
-
-        return realRooms;
+        if (!Array.isArray(rooms)) return [];
+        return rooms.filter((r) => r && r.id !== 'dongrak-monthly-sep');
       }
     } catch {
       // fallback
@@ -584,8 +575,11 @@ export const ClubStorage = {
     try {
       const rooms = this.getAllRooms().filter((r) => r.id !== room.id);
       rooms.unshift(room);
-      // [10만명 3개월 누적 대비] 최근 50개 룸 롤링 보관 (과거 완료 대회는 연대기 실록으로 영구 보존)
-      const cappedRooms = rooms.slice(0, 50);
+      // 진행 중/대기 중 방은 우선 보존하고, 종료된 방만 최근 50개 상한 내 롤링 보관
+      const activeRooms = rooms.filter((r) => r.status !== 'FINISHED');
+      const finishedRooms = rooms.filter((r) => r.status === 'FINISHED');
+      const maxFinished = Math.max(0, 50 - activeRooms.length);
+      const cappedRooms = [...activeRooms, ...finishedRooms.slice(0, maxFinished)];
       localStorage.setItem(STORAGE_KEYS.CLUB_ROOMS, JSON.stringify(cappedRooms));
 
       // 📜 대회 개최 내용 및 경기 기록을 클럽 연대기(Club Chronicle)에 영구 보존
@@ -595,6 +589,13 @@ export const ClubStorage = {
       triggerCloudClubSync();
     } catch (e) {
       console.error('Failed to save club room:', e);
+      try {
+        window.dispatchEvent(
+          new CustomEvent('parkon_storage_quota_error', {
+            detail: { message: '저장 공간이 부족하여 대회 방을 저장하지 못했습니다.' },
+          })
+        );
+      } catch {}
     }
   },
 
@@ -3266,7 +3267,7 @@ ${link}`;
       !isValidRealClubPersonName(cleanPresInit) ||
       !isValidRealClubPersonName(cleanMgrInit) ||
       cleanPresInit === cleanMgrInit;
-    const todayDate = new Date().toISOString().slice(0, 10);
+    const todayDate = todayKST();
 
     const initialMembers: ClubMember[] = sameExec
       ? [
@@ -3471,7 +3472,7 @@ ${link}`;
     );
 
     let isRestored = false;
-    let joinedAtDate = new Date().toISOString().slice(0, 10);
+    let joinedAtDate = todayKST();
 
     if (archivedIdx !== -1) {
       const archived = club.archivedMembers[archivedIdx];
@@ -3605,7 +3606,7 @@ ${link}`;
             completed_9holes: comp,
             dues_paid: Boolean(m.duesPaid),
             dues_paid_at: m.duesPaidAt || '',
-            joined_at: m.joinedAt || new Date().toISOString().slice(0, 10),
+            joined_at: m.joinedAt || todayKST(),
             status: 'ACTIVE',
             updated_at: new Date().toISOString(),
           };
@@ -3775,7 +3776,7 @@ ${shareUrl}`;
 
     const alreadyMember = club.members.some((m) => m.name === member.name);
     let isRestored = false;
-    let joinedAtDate = new Date().toISOString().slice(0, 10);
+    let joinedAtDate = todayKST();
 
     if (!alreadyMember) {
       if (!club.archivedMembers) club.archivedMembers = [];
@@ -3874,7 +3875,7 @@ ${shareUrl}`;
         id: `m_${Date.now()}`,
         name: memberName,
         role: 'MEMBER',
-        joinedAt: new Date().toISOString().slice(0, 10),
+        joinedAt: todayKST(),
         phone,
       });
     }
@@ -3945,8 +3946,8 @@ ${shareUrl}`;
       id: targetMember?.id || `arch_${Date.now()}`,
       name: targetMember?.name || memberName,
       roleAtLeave: targetMember?.role || 'MEMBER',
-      joinedAt: targetMember?.joinedAt || new Date().toISOString().slice(0, 10), // 최초 가입일 영구 보존!
-      leftAt: new Date().toISOString().slice(0, 10),
+      joinedAt: targetMember?.joinedAt || todayKST(), // 최초 가입일 영구 보존!
+      leftAt: todayKST(),
       phone: targetMember?.phone,
       pastTournamentsCount,
       pastAwards,
@@ -4029,8 +4030,8 @@ ${shareUrl}`;
       const archivedRecord: ArchivedClubMember = {
         id: `arch_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         name: target.name,
-        joinedAt: target.joinedAt || new Date().toISOString().slice(0, 10),
-        leftAt: new Date().toISOString().slice(0, 10),
+        joinedAt: target.joinedAt || todayKST(),
+        leftAt: todayKST(),
         roleAtLeave: target.role,
         customRoleNameAtLeave: target.customRoleName,
         pastTournamentsCount: 0,
@@ -4088,7 +4089,7 @@ ${shareUrl}`;
         name: target.name,
         role: target.roleAtLeave || 'MEMBER',
         customRoleName: target.customRoleNameAtLeave,
-        joinedAt: target.joinedAt || new Date().toISOString().slice(0, 10),
+        joinedAt: target.joinedAt || todayKST(),
         duesPaid: false,
       });
     }
@@ -4220,7 +4221,7 @@ ${shareUrl}`;
         clubId: room.clubId || 'default-club',
         clubName: room.clubName || '공식 파크골프 클럽',
         title: room.title,
-        heldAt: room.createdAt?.slice(0, 10) || new Date().toISOString().slice(0, 10),
+        heldAt: room.createdAt?.slice(0, 10) || todayKST(),
         courseId: room.courseId,
         courseName: room.courseName,
         totalHoles: room.totalHoles,
@@ -4778,7 +4779,7 @@ ${shareUrl}`;
 
     member.duesPaid = duesPaid;
     if (duesPaid) {
-      member.duesPaidAt = new Date().toISOString().slice(0, 10);
+      member.duesPaidAt = todayKST();
       member.duesAmount = amount || club.annualDuesAmount || 50000;
       member.duesNotes = notes || '수납 완료';
     } else {
@@ -5443,7 +5444,7 @@ ${shareUrl}`;
         clubId,
         clubName,
         title: `[경축] ${params.playerName} 회원님 ${params.courseName} ${params.holeNumber}번홀 ${typeLabel}!`,
-        heldAt: params.heldAt || new Date().toISOString().slice(0, 10),
+        heldAt: params.heldAt || todayKST(),
         courseId: 'course-hio',
         courseName: params.courseName,
         totalHoles: 18,
@@ -5535,7 +5536,7 @@ ${shareUrl}`;
         clubId: club?.id || clubId,
         clubName: club?.name || '공식 클럽',
         title: params.title.trim() || '과거 클럽 공식 행사 기록',
-        heldAt: params.heldAt || new Date().toISOString().slice(0, 10),
+        heldAt: params.heldAt || todayKST(),
         courseId: 'manual-course',
         courseName: params.courseName.trim() || '지역 파크골프장',
         totalHoles: 18,
@@ -5599,7 +5600,7 @@ ${shareUrl}`;
     if (!club) return { addedCount: 0 };
 
     let addedCount = 0;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayKST();
 
     entries.forEach((entry, idx) => {
       const cleanName = entry.name.trim();
@@ -5910,7 +5911,7 @@ ${shareUrl}`;
     if (key === 'ANNUAL') {
       member.duesPaid = Boolean(paid);
       member.duesAmount = cleanAmt;
-      member.duesPaidAt = paid ? new Date().toISOString().slice(0, 10) : undefined;
+      member.duesPaidAt = paid ? todayKST() : undefined;
     }
 
     club.members[mIdx] = member;
@@ -5954,13 +5955,13 @@ ${shareUrl}`;
       member.duesPaid = Boolean(nextMap[currentAnnualKey].paid);
       member.duesAmount = nextMap[currentAnnualKey].amount;
       member.duesPaidAt = nextMap[currentAnnualKey].paid
-        ? member.duesPaidAt || new Date().toISOString().slice(0, 10)
+        ? member.duesPaidAt || todayKST()
         : undefined;
       delete nextMap.ANNUAL;
     } else if (nextMap.ANNUAL) {
       member.duesPaid = Boolean(nextMap.ANNUAL.paid);
       member.duesAmount = nextMap.ANNUAL.amount;
-      member.duesPaidAt = nextMap.ANNUAL.paid ? member.duesPaidAt || new Date().toISOString().slice(0, 10) : undefined;
+      member.duesPaidAt = nextMap.ANNUAL.paid ? member.duesPaidAt || todayKST() : undefined;
     }
 
     club.members[mIdx] = member;
@@ -6041,7 +6042,7 @@ ${shareUrl}`;
     const cleanFee = Math.max(0, Math.round(Number(payload.feePerPlayer) || 0));
     const totalCollected = uniquePaid.length * cleanFee;
     const ledgerEntryId = `acc_gamefee_${payload.gameId}`;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayKST();
     const entryDate = payload.gameDate && /^\d{4}-\d{2}-\d{2}$/.test(payload.gameDate) ? payload.gameDate : today;
 
     const prevLedger = [...(club.accountingLedger || [])];
@@ -6150,7 +6151,7 @@ ${shareUrl}`;
     const periodSet = new Set<string>([specialYearKey]);
     if (policy.useJoinFee) periodSet.add('JOIN_FEE');
     if (policy.useAnnualDues) periodSet.add(currentAnnualKey);
-    const nowYm = new Date().toISOString().slice(0, 7);
+    const nowYm = yearMonthKST();
     if (policy.useMonthlyDues) periodSet.add(nowYm);
     if (club.activeDuesPeriod && club.activeDuesPeriod !== 'ANNUAL') {
       periodSet.add(club.activeDuesPeriod);
@@ -6272,7 +6273,7 @@ ${shareUrl}`;
       category: entry.category,
       title: entry.title,
       amount: entry.amount,
-      date: entry.date || new Date().toISOString().slice(0, 10),
+      date: entry.date || todayKST(),
       storeName: entry.storeName,
       receiptImageUrl: entry.receiptImageUrl,
       notes: entry.notes,

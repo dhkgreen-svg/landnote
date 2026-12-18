@@ -314,7 +314,7 @@ export default function AdminDashboardPage() {
     }).catch(() => {});
   }, [showCourseSpecReviewModal]);
 
-  // Check saved session PIN on load (6자리 768517)
+  // Check existing server httpOnly session cookie on load
   useEffect(() => {
     try {
       const detected = GeoCountryService.getDetectedCountry();
@@ -322,19 +322,34 @@ export default function AdminDashboardPage() {
         setProvinceCountryTab('JP');
       }
     } catch {}
-    const savedPin = sessionStorage.getItem('parkon_admin_pin');
-    if (savedPin === '768517') {
-      setPin('768517');
-      fetchMetrics('768517');
-    }
+    fetch('/api/admin/auth')
+      .then((r) => (r.ok ? r.json() : { authenticated: false }))
+      .then((d) => {
+        if (d?.authenticated) {
+          fetchMetrics('', true);
+        }
+      })
+      .catch(() => {});
   }, []);
 
-  const fetchMetrics = useCallback(async (authPin: string, isSilent = false, forceRefresh = false) => {
+  const fetchMetrics = useCallback(async (authPin = '', isSilent = false, forceRefresh = false) => {
     if (!isSilent) setIsLoading(true);
     setErrorMsg('');
     try {
+      if (authPin) {
+        const authRes = await fetch('/api/admin/auth', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pin: authPin }),
+        });
+        if (!authRes.ok) {
+          const authErr = await authRes.json().catch(() => ({}));
+          throw new Error(authErr.error || '마스터 보안암호(PIN)가 일치하지 않습니다.');
+        }
+      }
+
       const res = await fetch(
-        `/api/admin/analytics?pin=${authPin}${forceRefresh ? '&force=1' : ''}&_t=${Date.now()}`,
+        `/api/admin/analytics?${forceRefresh ? 'force=1&' : ''}_t=${Date.now()}`,
         {
           headers: { 'Cache-Control': 'no-cache' },
         }
@@ -350,7 +365,6 @@ export default function AdminDashboardPage() {
       const rawMetrics = data.metrics || {};
       setMetrics(rawMetrics);
       setIsAuthenticated(true);
-      sessionStorage.setItem('parkon_admin_pin', authPin);
       try {
         localStorage.setItem('parkon_admin_unlocked_v1', '1');
       } catch {}
@@ -370,22 +384,21 @@ export default function AdminDashboardPage() {
         setProvinceCountryTab('JP');
       }
     } catch {}
-    fetchMetrics(pin || '768517', true);
+    fetchMetrics('', true);
     setShowAllProvincesModal(true);
   };
 
   // 저부하 자동 갱신 (기본 OFF / 켠 경우 5분 주기 백그라운드 조회, 탭 복귀 자동 재조회 제거)
   useEffect(() => {
     if (!isAuthenticated || !autoRefresh) return;
-    const activePin = pin || '768517';
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      fetchMetrics(activePin, true);
+      fetchMetrics('', true);
     }, 300000);
     return () => {
       clearInterval(interval);
     };
-  }, [isAuthenticated, autoRefresh, pin, fetchMetrics]);
+  }, [isAuthenticated, autoRefresh, fetchMetrics]);
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
@@ -397,7 +410,7 @@ export default function AdminDashboardPage() {
   };
 
   const handleLogout = () => {
-    sessionStorage.removeItem('parkon_admin_pin');
+    fetch('/api/admin/auth', { method: 'DELETE' }).catch(() => {});
     try {
       localStorage.removeItem('parkon_admin_unlocked_v1');
     } catch {}
