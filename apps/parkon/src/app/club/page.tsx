@@ -3730,19 +3730,7 @@ ${shareUrl}`;
                     {isJapanese ? 'クラブ対抗戦や公式大会を開設して会員を招待してみましょう！' : '클럽 간 대항전이나 시·도 공식 대회를 개설하여 회원들을 초대해보세요!'}
                   </p>
                 </div>
-                {isAnyClubExecutive() ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTournamentViewMode('CREATE');
-                      setShowCreateModal(true);
-                    }}
-                    className="px-5 py-2.5 bg-purple-700 hover:bg-purple-800 text-white text-xs font-black rounded-xl shadow-sm transition active:scale-95 cursor-pointer inline-flex items-center gap-1.5"
-                  >
-                    <Sparkles className="w-4 h-4 text-purple-300" />
-                    <span>{isJapanese ? '新規大会を開設する' : '새 대회 개설하기'}</span>
-                  </button>
-                ) : (
+                {!isAnyClubExecutive() && (
                   <div className="inline-flex items-center gap-1.5 text-xs text-stone-500 font-bold bg-stone-100 px-3.5 py-2 rounded-xl border border-stone-200">
                     <Lock className="w-3.5 h-3.5 text-stone-400" />
                     <span>{isJapanese ? '大会の開設はクラブ総務および役員専用の権限です' : '대회 개설은 클럽 총무 및 임원진 전용 권한입니다'}</span>
