@@ -67,6 +67,7 @@ import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { getCourseDualName } from '@/lib/courseLocalization';
 import { calculateTier, getUserCompleted9Holes } from '@/lib/courseBlockTier';
 import { DiamondTierBadge } from '@/components/DiamondTierBadge';
+import { TournamentTimelineBar } from '@/components/TournamentTimelineBar';
 import { useBackHandler } from '@/lib/backNavigation';
 import {
   findDuplicateChronicleMap,
@@ -610,8 +611,11 @@ export default function ClubGatheringHomePage() {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   });
   const [tournamentFormat, setTournamentFormat] = useState<'SINGLE' | 'PRELIM_FINAL'>('SINGLE');
+  const [prelimRoundCount, setPrelimRoundCount] = useState<1 | 2>(1);
+  const [advanceMode, setAdvanceMode] = useState<'PER_SLOT' | 'OVERALL'>('PER_SLOT');
   const [prelimSlotCount, setPrelimSlotCount] = useState<number>(2);
   const [advanceTopN, setAdvanceTopN] = useState<number>(4);
+  const [prelim2AdvanceTopN, setPrelim2AdvanceTopN] = useState<number>(8);
   const [justCreatedId, setJustCreatedId] = useState<string | null>(null);
   const [createdSuccessRoom, setCreatedSuccessRoom] = useState<ClubEventRoom | null>(null);
   const [copiedSuccessInvite, setCopiedSuccessInvite] = useState<boolean>(false);
@@ -841,17 +845,23 @@ export default function ClubGatheringHomePage() {
 
     const list = ParkOnStorage.getAllCourses();
     setAllCourses(list);
+    const filteredList = list.filter((c) => {
+      const looksRegularGolf =
+        c.sportType === 'GOLF' || /(cc$|cc\s|컨트리클럽|골프클럽)/i.test(c.name || '');
+      return sportMode === 'GOLF' ? looksRegularGolf : !looksRegularGolf;
+    });
+    const effectiveList = filteredList.length > 0 ? filteredList : list;
     const homeCourseId = ParkOnStorage.getHomeCourseId();
-    if (homeCourseId && list.some((c) => c.id === homeCourseId)) {
+    if (homeCourseId && effectiveList.some((c) => c.id === homeCourseId)) {
       setSelectedCourseId(homeCourseId);
       setNewClubHomeCourseId(homeCourseId);
       setLtnCourseId(homeCourseId);
       setClubFlashCourseId(homeCourseId);
-    } else if (list.length > 0) {
-      setSelectedCourseId(list[0].id);
-      setNewClubHomeCourseId(list[0].id);
-      setLtnCourseId(list[0].id);
-      setClubFlashCourseId(list[0].id);
+    } else if (effectiveList.length > 0) {
+      setSelectedCourseId(effectiveList[0].id);
+      setNewClubHomeCourseId(effectiveList[0].id);
+      setLtnCourseId(effectiveList[0].id);
+      setClubFlashCourseId(effectiveList[0].id);
     }
 
     if (myIds.length > 0) {
@@ -986,16 +996,41 @@ export default function ClubGatheringHomePage() {
     }
   };
 
-  const selectedCourse = allCourses.find((c) => c.id === selectedCourseId) || allCourses[0] || DEFAULT_COURSES[0];
-  const ltnSelectedCourse = allCourses.find((c) => c.id === ltnCourseId) || allCourses[0] || DEFAULT_COURSES[0];
-  const clubFlashSelectedCourse = allCourses.find((c) => c.id === clubFlashCourseId) || allCourses[0] || DEFAULT_COURSES[0];
-  const newClubSelectedCourse = allCourses.find((c) => c.id === newClubHomeCourseId) || allCourses[0] || DEFAULT_COURSES[0];
+  const isCourseMatchingSport = (c: { sportType?: string; name?: string }) => {
+    const looksRegularGolf =
+      c.sportType === 'GOLF' || /(cc$|cc\s|컨트리클럽|골프클럽)/i.test(c.name || '');
+    return sportMode === 'GOLF' ? looksRegularGolf : !looksRegularGolf;
+  };
+  const modeFilteredCourses = allCourses.filter(isCourseMatchingSport);
+  const safeCoursePool = modeFilteredCourses.length > 0 ? modeFilteredCourses : allCourses;
+
+  // 사용자가 실제로 홈구장 등록·클럽 홈구장 지정·라운드 방문한 적 있는 구장만 최대 4개 추출 (타 구장/일반 골프장 배제)
+  const mySavedQuickCourses = (() => {
+    const candidateIds: string[] = [];
+    const pushId = (id?: string) => {
+      if (id && !candidateIds.includes(id)) candidateIds.push(id);
+    };
+    pushId(ParkOnStorage.getHomeCourseId() || undefined);
+    clubs.filter((c) => myClubIds.includes(c.id)).forEach((c) => pushId(c.homeCourseId));
+    ParkOnStorage.getCompletedRounds()
+      .filter((r) => !r.isVirtual && r.courseId)
+      .forEach((r) => pushId(r.courseId));
+    return candidateIds
+      .map((id) => modeFilteredCourses.find((c) => c.id === id))
+      .filter((c): c is NonNullable<typeof c> => Boolean(c))
+      .slice(0, 4);
+  })();
+
+  const selectedCourse = safeCoursePool.find((c) => c.id === selectedCourseId) || safeCoursePool[0] || DEFAULT_COURSES[0];
+  const ltnSelectedCourse = safeCoursePool.find((c) => c.id === ltnCourseId) || safeCoursePool[0] || DEFAULT_COURSES[0];
+  const clubFlashSelectedCourse = safeCoursePool.find((c) => c.id === clubFlashCourseId) || safeCoursePool[0] || DEFAULT_COURSES[0];
+  const newClubSelectedCourse = safeCoursePool.find((c) => c.id === newClubHomeCourseId) || safeCoursePool[0] || DEFAULT_COURSES[0];
   const totalNumCourses = selectedCourse.totalCourses || Math.max(1, Math.round(selectedCourse.totalHoles / 9));
   const availableLetters = COURSE_LETTERS.slice(0, totalNumCourses);
 
   const handleCourseChange = (courseId: string) => {
     setSelectedCourseId(courseId);
-    const c = allCourses.find((x) => x.id === courseId) || allCourses[0] || DEFAULT_COURSES[0];
+    const c = safeCoursePool.find((x) => x.id === courseId) || safeCoursePool[0] || DEFAULT_COURSES[0];
     // 공식 시합은 90%가 18홀(A·B코스, 기준 66타) 이상이므로 기본값을 무조건 ['A', 'B'] (18홀)로 설정
     setSelectedLetters(['A', 'B']);
     if (!title || title.includes('파크골프') || title.includes('월례회') || title.includes('정기 모임')) {
@@ -1004,7 +1039,7 @@ export default function ClubGatheringHomePage() {
   };
 
   const confirmCourseSelection = (courseId: string) => {
-    const c = allCourses.find((x) => x.id === courseId) || allCourses[0];
+    const c = safeCoursePool.find((x) => x.id === courseId) || safeCoursePool[0];
     if (courseSearchTarget === '1CHON') {
       setLtnCourseId(courseId);
       showToast(`⛳ 번개 구장이 '${c.name}'(으)로 선택되었습니다.`);
@@ -1024,8 +1059,8 @@ export default function ClubGatheringHomePage() {
     setShowCourseSearchModal(false);
   };
 
-  // 전국 구장 검색 필터링 (구장명, 지역, 무공백 매칭)
-  const filteredSearchCourses = allCourses.filter((c) => {
+  // 전국 구장 검색 필터링 (종목 격리 + 구장명, 지역, 무공백 매칭)
+  const filteredSearchCourses = safeCoursePool.filter((c) => {
     if (courseRegionFilter !== '전체') {
       if (!c.region.includes(courseRegionFilter)) return false;
     }
@@ -1118,7 +1153,7 @@ export default function ClubGatheringHomePage() {
   // ========================================================
   const handleCreateRoom = (e: React.FormEvent) => {
     e.preventDefault();
-    const course = allCourses.find((c) => c.id === selectedCourseId) || allCourses[0] || DEFAULT_COURSES[0];
+    const course = safeCoursePool.find((c) => c.id === selectedCourseId) || safeCoursePool[0] || DEFAULT_COURSES[0];
     const linkedClub = clubs.find((c) => c.id === tournamentClubId);
 
     // 대항전 참가 클럽 목록 정리
@@ -1168,8 +1203,12 @@ export default function ClubGatheringHomePage() {
       eventDate: eventDate || undefined,
       recruitDeadline: recruitDeadline || undefined,
       tournamentFormat,
+      prelimRoundCount: tournamentFormat === 'PRELIM_FINAL' ? prelimRoundCount : undefined,
+      advanceMode: tournamentFormat === 'PRELIM_FINAL' ? advanceMode : undefined,
       prelimSlotCount: tournamentFormat === 'PRELIM_FINAL' ? prelimSlotCount : undefined,
       advanceTopN: tournamentFormat === 'PRELIM_FINAL' ? advanceTopN : undefined,
+      prelim2AdvanceTopN:
+        tournamentFormat === 'PRELIM_FINAL' && prelimRoundCount === 2 ? prelim2AdvanceTopN : undefined,
     });
 
     setRooms(ClubStorage.getAllRooms());
@@ -3823,6 +3862,9 @@ ${shareUrl}`;
                       />
                     </div>
                   </div>
+
+                  {/* 6단계 대회 진행 타임라인 바 (컴팩트) */}
+                  <TournamentTimelineBar room={room} compact />
 
                   {/* 대항전 전용 매치 정보 & 카톡 공식 도전장 발송 버튼 */}
                   {room.tournamentType === 'CLUB_MATCH' && (
@@ -12478,41 +12520,60 @@ ${shareUrl}`;
                 </div>
               </div>
 
-              {/* 대회 진행 방식 (단판 vs 대규모 예선·본선) */}
-              {tournamentType !== 'CLUB_INTERNAL' && (
-                <div className="p-3 rounded-2xl bg-purple-50/70 border border-purple-200 space-y-2">
-                  <label className="text-[11px] font-black text-purple-950 block">
-                    🏟️ 대회 진행 방식 (대규모 예선·본선 지원)
-                  </label>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setTournamentFormat('SINGLE')}
-                      className={`py-2 px-2 rounded-xl text-xs font-black border cursor-pointer transition ${
-                        tournamentFormat === 'SINGLE'
-                          ? 'bg-purple-700 text-white border-purple-800 shadow-2xs'
-                          : 'bg-white text-stone-700 border-stone-300'
-                      }`}
-                    >
-                      단판 순위전 (일반)
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="btn-format-prelim-final"
-                      onClick={() => setTournamentFormat('PRELIM_FINAL')}
-                      className={`py-2 px-2 rounded-xl text-xs font-black border cursor-pointer transition ${
-                        tournamentFormat === 'PRELIM_FINAL'
-                          ? 'bg-purple-700 text-white border-purple-800 shadow-2xs'
-                          : 'bg-white text-stone-700 border-stone-300'
-                      }`}
-                    >
-                      예선 ➔ 본선 (대규모)
-                    </button>
-                  </div>
-                  {tournamentFormat === 'PRELIM_FINAL' && (
-                    <div className="grid grid-cols-2 gap-2 pt-1">
+              {/* 대회 진행 방식 (단판 vs 예선 1차·2차 ➔ 결선 단계별 타임라인 지원) */}
+              <div className="p-3 rounded-2xl bg-purple-50/70 border border-purple-200 space-y-2">
+                <label className="text-[11px] font-black text-purple-950 block">
+                  🏟️ 대회 진행 방식 (예선 1·2차 ➔ 결선 단계 선택)
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="btn-format-single"
+                    onClick={() => setTournamentFormat('SINGLE')}
+                    className={`py-2 px-1.5 rounded-xl text-[11px] font-black border cursor-pointer transition ${
+                      tournamentFormat === 'SINGLE'
+                        ? 'bg-purple-700 text-white border-purple-800 shadow-2xs'
+                        : 'bg-white text-stone-700 border-stone-300'
+                    }`}
+                  >
+                    단판 결선
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="btn-format-prelim-1"
+                    onClick={() => {
+                      setTournamentFormat('PRELIM_FINAL');
+                      setPrelimRoundCount(1);
+                    }}
+                    className={`py-2 px-1.5 rounded-xl text-[11px] font-black border cursor-pointer transition ${
+                      tournamentFormat === 'PRELIM_FINAL' && prelimRoundCount === 1
+                        ? 'bg-purple-700 text-white border-purple-800 shadow-2xs'
+                        : 'bg-white text-stone-700 border-stone-300'
+                    }`}
+                  >
+                    예선 1차 ➔ 결선
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="btn-format-prelim-2"
+                    onClick={() => {
+                      setTournamentFormat('PRELIM_FINAL');
+                      setPrelimRoundCount(2);
+                    }}
+                    className={`py-2 px-1.5 rounded-xl text-[11px] font-black border cursor-pointer transition ${
+                      tournamentFormat === 'PRELIM_FINAL' && prelimRoundCount === 2
+                        ? 'bg-orange-600 text-white border-orange-700 shadow-2xs'
+                        : 'bg-white text-stone-700 border-stone-300'
+                    }`}
+                  >
+                    예선 1·2차 ➔ 결선
+                  </button>
+                </div>
+                {tournamentFormat === 'PRELIM_FINAL' && (
+                  <div className="space-y-2 pt-1">
+                    <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <label className="text-[10.5px] font-bold text-purple-900 block mb-1">예선 조 수</label>
+                        <label className="text-[10.5px] font-bold text-purple-900 block mb-1">1차 예선 조 수</label>
                         <select
                           value={prelimSlotCount}
                           onChange={(e) => setPrelimSlotCount(Number(e.target.value))}
@@ -12524,23 +12585,62 @@ ${shareUrl}`;
                         </select>
                       </div>
                       <div>
-                        <label className="text-[10.5px] font-bold text-purple-900 block mb-1">예선 조별 본선 진출</label>
+                        <label className="text-[10.5px] font-bold text-purple-900 block mb-1">선발 기준</label>
+                        <select
+                          value={advanceMode}
+                          onChange={(e) => setAdvanceMode(e.target.value as 'PER_SLOT' | 'OVERALL')}
+                          className="w-full px-2.5 py-1.5 bg-white border border-purple-300 rounded-xl text-xs font-black text-stone-900"
+                        >
+                          <option value="PER_SLOT">예선 각 조별 상위 N명</option>
+                          <option value="OVERALL">전체 성적 통합 상위 N명</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div className={`grid ${prelimRoundCount === 2 ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
+                      <div>
+                        <label className="text-[10.5px] font-bold text-purple-900 block mb-1">
+                          {prelimRoundCount === 2
+                            ? '1차 예선 ➔ 2차 예선 진출'
+                            : advanceMode === 'OVERALL'
+                            ? '1차 예선 ➔ 결선 진출 (전체)'
+                            : '1차 예선 ➔ 결선 진출 (조별)'}
+                        </label>
                         <select
                           value={advanceTopN}
                           onChange={(e) => setAdvanceTopN(Number(e.target.value))}
                           className="w-full px-2.5 py-1.5 bg-white border border-purple-300 rounded-xl text-xs font-black text-stone-900"
                         >
-                          {[2, 4, 8, 12, 16].map((n) => (
-                            <option key={n} value={n}>조별 상위 {n}명</option>
+                          {[2, 4, 8, 12, 16, 24, 32].map((n) => (
+                            <option key={n} value={n}>
+                              {advanceMode === 'OVERALL' ? `전체 상위 ${n}명` : `조별 상위 ${n}명`}
+                            </option>
                           ))}
                         </select>
                       </div>
+                      {prelimRoundCount === 2 && (
+                        <div>
+                          <label className="text-[10.5px] font-bold text-orange-900 block mb-1">
+                            2차 예선 ➔ 최종 결선 진출
+                          </label>
+                          <select
+                            value={prelim2AdvanceTopN}
+                            onChange={(e) => setPrelim2AdvanceTopN(Number(e.target.value))}
+                            className="w-full px-2.5 py-1.5 bg-white border border-orange-300 rounded-xl text-xs font-black text-stone-900"
+                          >
+                            {[2, 4, 8, 12, 16].map((n) => (
+                              <option key={n} value={n}>
+                                {advanceMode === 'OVERALL' ? `전체 상위 ${n}명` : `조별 상위 ${n}명`}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-              )}
+                  </div>
+                )}
+              </div>
 
-              {/* 구장 선택 (시니어 맞춤 홈구장 원터치 칩 포함) */}
+              {/* 구장 선택 (내가 저장·방문한 구장만 원터치 칩 노출) */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-extrabold text-stone-800">{isJapanese ? '大会コース選択' : '대회 구장 선택'}</label>
@@ -12558,30 +12658,32 @@ ${shareUrl}`;
                   </button>
                 </div>
 
-                {/* 자주 찾는 추천/홈구장 원터치 칩 */}
-                <div className="space-y-1">
-                  <span className="text-[10px] text-stone-500 font-bold">⚡ 자주 가는 추천/홈구장 원터치:</span>
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {allCourses.slice(0, 4).map((c) => {
-                      const isSelected = selectedCourseId === c.id;
-                      return (
-                        <button
-                          key={`quick-course-${c.id}`}
-                          type="button"
-                          onClick={() => handleCourseChange(c.id)}
-                          className={`px-2.5 py-1 text-xs font-bold rounded-lg border transition cursor-pointer flex items-center gap-1 ${
-                            isSelected
-                              ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
-                              : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
-                          }`}
-                        >
-                          <span>⛳ {c.name.replace('파크골프장', '').trim()}</span>
-                          {isSelected && <span>✓</span>}
-                        </button>
-                      );
-                    })}
+                {/* 사용자가 저장·방문한 구장이 있을 때만 원터치 칩 노출 */}
+                {mySavedQuickCourses.length > 0 && (
+                  <div data-testid="my-saved-quick-courses" className="space-y-1">
+                    <span className="text-[10px] text-stone-500 font-bold">⚡ 내가 저장·방문한 구장 원터치:</span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {mySavedQuickCourses.map((c) => {
+                        const isSelected = selectedCourseId === c.id;
+                        return (
+                          <button
+                            key={`quick-course-${c.id}`}
+                            type="button"
+                            onClick={() => handleCourseChange(c.id)}
+                            className={`px-2.5 py-1 text-xs font-bold rounded-lg border transition cursor-pointer flex items-center gap-1 ${
+                              isSelected
+                                ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
+                                : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                            }`}
+                          >
+                            <span>⛳ {c.name.replace('파크골프장', '').trim()}</span>
+                            {isSelected && <span>✓</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {/* 선택된 구장 카드 표출 */}
                 <div className="p-2.5 bg-emerald-50/80 border border-emerald-300 rounded-xl flex items-center justify-between text-xs font-bold text-stone-800">

@@ -1577,8 +1577,11 @@ export const ClubStorage = {
     eventDate?: string;
     recruitDeadline?: string;
     tournamentFormat?: 'SINGLE' | 'PRELIM_FINAL';
+    prelimRoundCount?: 1 | 2;
+    advanceMode?: 'PER_SLOT' | 'OVERALL';
     prelimSlotCount?: number;
     advanceTopN?: number;
+    prelim2AdvanceTopN?: number;
   }): ClubEventRoom {
     const id = `club-${Date.now().toString(36)}`;
     const groups: ClubGroup[] = [];
@@ -1618,8 +1621,15 @@ export const ClubStorage = {
       clubName: params.clubName,
       tournamentType: params.tournamentType || (params.participatingClubs && params.participatingClubs.length > 1 ? 'CLUB_MATCH' : 'CLUB_INTERNAL'),
       tournamentFormat: params.tournamentFormat || 'SINGLE',
+      prelimRoundCount: params.tournamentFormat === 'PRELIM_FINAL' ? (params.prelimRoundCount || 1) : undefined,
+      advanceMode: params.tournamentFormat === 'PRELIM_FINAL' ? (params.advanceMode || 'PER_SLOT') : undefined,
       prelimSlotCount: params.tournamentFormat === 'PRELIM_FINAL' ? prelimCount : undefined,
       advanceTopN: params.tournamentFormat === 'PRELIM_FINAL' ? (params.advanceTopN || 4) : undefined,
+      prelim2AdvanceTopN:
+        params.tournamentFormat === 'PRELIM_FINAL' && params.prelimRoundCount === 2
+          ? (params.prelim2AdvanceTopN || 8)
+          : undefined,
+      timelineStage: 'CREATED',
       participatingClubs: params.participatingClubs,
       matchTeamCount: params.matchTeamCount,
       playersPerTeam: params.playersPerTeam,
@@ -1663,70 +1673,127 @@ export const ClubStorage = {
     return newRoom;
   },
 
-  // 대규모 대회: 예선 각 조 상위 N명 본선 자동 진출 편성
-  promotePrelimToFinal(roomId: string, topN?: number): { success: boolean; room: ClubEventRoom | null; promotedCount: number } {
+  // 대규모 대회: 예선 1차 ➔ 2차 예선 ➔ 결선 단계별 진출자 자동 편성
+  promotePrelimStage(
+    roomId: string,
+    targetStage: 'PRELIM_2' | 'FINAL',
+    topN?: number,
+    advanceMode?: 'PER_SLOT' | 'OVERALL'
+  ): { success: boolean; room: ClubEventRoom | null; promotedCount: number; message?: string } {
     const room = this.getRoom(roomId);
     if (!room) return { success: false, room: null, promotedCount: 0 };
-    const advanceCount = topN || room.advanceTopN || 4;
-    const prelimGroups = room.groups.filter((g) => g.stage !== 'FINAL');
-    const slotMap = new Map<string, ClubPlayer[]>();
-    prelimGroups.forEach((g) => {
-      const slot = g.prelimSlot || '예선 전체';
-      const arr = slotMap.get(slot) || [];
-      g.players.forEach((p) => {
-        if (p.totalStrokes > 0) arr.push(p);
-      });
-      slotMap.set(slot, arr);
-    });
 
-    const finalists: ClubPlayer[] = [];
+    const effectiveMode = advanceMode || room.advanceMode || 'PER_SLOT';
+    const advanceCount =
+      topN ||
+      (targetStage === 'FINAL' && room.prelimRoundCount === 2
+        ? room.prelim2AdvanceTopN || room.advanceTopN || 8
+        : room.advanceTopN || 4);
+
+    const hasPrelim2 = room.groups.some((g) => g.stage === 'PRELIM_2');
+    const sourceGroups =
+      targetStage === 'FINAL' && hasPrelim2
+        ? room.groups.filter((g) => g.stage === 'PRELIM_2')
+        : room.groups.filter((g) => g.stage !== 'FINAL' && g.stage !== 'PRELIM_2');
+
+    const qualifiers: ClubPlayer[] = [];
     const seenNames = new Set<string>();
-    slotMap.forEach((players) => {
-      const sorted = [...players].sort((a, b) => a.totalStrokes - b.totalStrokes);
-      sorted.slice(0, advanceCount).forEach((p) => {
-        const clean = p.name.trim();
-        if (!seenNames.has(clean)) {
-          seenNames.add(clean);
-          finalists.push({
-            ...p,
-            id: `final_${p.id}`,
-            scores: {},
-            totalStrokes: 0,
-            parDiff: 0,
-            holesCompleted: 0,
-            handicap: undefined,
-            netScore: undefined,
-          });
-        }
-      });
-    });
+    const addPlayerUnique = (p: ClubPlayer) => {
+      const clean = p.name.trim();
+      if (!seenNames.has(clean)) {
+        seenNames.add(clean);
+        qualifiers.push({
+          ...p,
+          id: `${targetStage.toLowerCase()}_${p.id}`,
+          scores: {},
+          totalStrokes: 0,
+          parDiff: 0,
+          holesCompleted: 0,
+          handicap: undefined,
+          netScore: undefined,
+        });
+      }
+    };
 
-    if (finalists.length === 0) {
-      return { success: false, room, promotedCount: 0 };
+    if (effectiveMode === 'OVERALL') {
+      const allScored: ClubPlayer[] = [];
+      sourceGroups.forEach((g) => {
+        (g.players || []).forEach((p) => {
+          if (p.totalStrokes > 0) allScored.push(p);
+        });
+      });
+      allScored.sort((a, b) => a.totalStrokes - b.totalStrokes);
+      allScored.slice(0, advanceCount).forEach(addPlayerUnique);
+    } else {
+      const slotMap = new Map<string, ClubPlayer[]>();
+      sourceGroups.forEach((g) => {
+        const slot = g.prelimSlot || '예선 전체';
+        const arr = slotMap.get(slot) || [];
+        (g.players || []).forEach((p) => {
+          if (p.totalStrokes > 0) arr.push(p);
+        });
+        slotMap.set(slot, arr);
+      });
+      slotMap.forEach((players) => {
+        const sorted = [...players].sort((a, b) => a.totalStrokes - b.totalStrokes);
+        sorted.slice(0, advanceCount).forEach(addPlayerUnique);
+      });
     }
 
-    const nonFinalGroups = room.groups.filter((g) => g.stage !== 'FINAL');
-    let nextGroupNum = nonFinalGroups.reduce((m, g) => Math.max(m, g.groupNumber), 0) + 1;
+    if (qualifiers.length === 0) {
+      return {
+        success: false,
+        room,
+        promotedCount: 0,
+        message: '이전 라운드 타수 입력이 완료된 선수가 있어야 진출자를 선발할 수 있습니다.',
+      };
+    }
+
+    const retainedGroups = room.groups.filter((g) => g.stage !== targetStage);
+    let nextGroupNum = retainedGroups.reduce((m, g) => Math.max(m, g.groupNumber), 0) + 1;
     const letters = room.selectedCourseLetters?.length ? room.selectedCourseLetters : ['A', 'B'];
-    const finalGroups: ClubGroup[] = [];
-    for (let i = 0; i < finalists.length; i += 4) {
-      const chunk = finalists.slice(i, i + 4);
-      finalGroups.push({
+    const promotedGroups: ClubGroup[] = [];
+    const stageLabel = targetStage === 'PRELIM_2' ? '2차 예선' : '본선';
+    const slotTag = targetStage === 'PRELIM_2' ? '🔥 2차 예선' : '🏆 본선';
+
+    for (let i = 0; i < qualifiers.length; i += 4) {
+      const chunk = qualifiers.slice(i, i + 4);
+      promotedGroups.push({
         groupNumber: nextGroupNum,
-        name: `본선 ${finalGroups.length + 1}조`,
-        startCourseLetter: letters[finalGroups.length % letters.length],
+        name: `${stageLabel} ${promotedGroups.length + 1}조`,
+        startCourseLetter: letters[promotedGroups.length % letters.length],
         leaderName: chunk[0]?.name || '',
         players: chunk.map((p, idx) => ({ ...p, isLeader: idx === 0 })),
         status: 'WAITING',
-        stage: 'FINAL',
-        prelimSlot: '🏆 본선',
+        stage: targetStage,
+        prelimSlot: slotTag,
       });
       nextGroupNum += 1;
     }
 
-    room.groups = [...nonFinalGroups, ...finalGroups];
+    room.groups = [...retainedGroups, ...promotedGroups];
+    room.timelineStage = targetStage;
     this.saveRoom(room);
-    return { success: true, room, promotedCount: finalists.length };
+    return { success: true, room, promotedCount: qualifiers.length };
+  },
+
+  promotePrelimToFinal(roomId: string, topN?: number): { success: boolean; room: ClubEventRoom | null; promotedCount: number } {
+    const res = this.promotePrelimStage(roomId, 'FINAL', topN);
+    return { success: res.success, room: res.room, promotedCount: res.promotedCount };
+  },
+
+  updateRoomTimelineStage(
+    roomId: string,
+    stage: NonNullable<ClubEventRoom['timelineStage']>
+  ): ClubEventRoom | null {
+    const room = this.getRoom(roomId);
+    if (!room) return null;
+    room.timelineStage = stage;
+    if (stage === 'ARCHIVED') {
+      room.status = 'FINISHED';
+    }
+    this.saveRoom(room);
+    return room;
   },
 
   // 5. 특정 조 참가

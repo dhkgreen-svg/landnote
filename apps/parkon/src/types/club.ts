@@ -62,7 +62,7 @@ export interface ClubGroup {
   totalScore?: number;
   avgScore?: number;
   status: 'WAITING' | 'PLAYING' | 'FINISHED' | 'RECRUITING';
-  stage?: 'PRELIM' | 'FINAL'; // [NEW] 예선 / 본선 구분
+  stage?: 'PRELIM' | 'PRELIM_2' | 'FINAL'; // [NEW] 1차 예선 / 2차 예선 / 본선(결선) 구분
   prelimSlot?: string; // [NEW] 예선 1조, 예선 2조 등
 }
 
@@ -75,8 +75,12 @@ export interface ClubEventRoom {
   sportType?: SportMode;
   tournamentType?: TournamentType; // [NEW] 'CLUB_MATCH' (클럽대항전) | 'REGIONAL_OPEN' (시·도 공식대회) | 'CLUB_INTERNAL' (클럽 월례회)
   tournamentFormat?: 'SINGLE' | 'PRELIM_FINAL'; // [NEW] 단판 vs 대규모 예선·본선
+  prelimRoundCount?: 1 | 2; // [NEW] 예선 차수 (1: 1차 예선->결선 / 2: 1차->2차->결선)
+  advanceMode?: 'PER_SLOT' | 'OVERALL'; // [NEW] 조별 상위 N명 vs 전체 상위 N명
   prelimSlotCount?: number; // [NEW] 예선 조 수 (예: 2, 4, 6, 8)
-  advanceTopN?: number; // [NEW] 예선 조별 본선 진출 인원 (예: 4, 8, 16)
+  advanceTopN?: number; // [NEW] 1차 예선 진출 인원 (예: 4, 8, 16)
+  prelim2AdvanceTopN?: number; // [NEW] 2차 예선 -> 결선 진출 인원
+  timelineStage?: 'CREATED' | 'GROUPED' | 'PRELIM_1' | 'PRELIM_2' | 'FINAL' | 'ARCHIVED';
   participatingClubs?: { clubId: string; clubName: string }[]; // [NEW] 대항전 참가 클럽들
   matchTeamCount?: number; // [NEW] 대항전 참가 팀 수 (예: 2개팀, 3개팀, 4개팀)
   playersPerTeam?: number; // [NEW] 클럽당 출전 엔트리 인원 (예: 16명, 12명)

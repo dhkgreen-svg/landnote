@@ -68,6 +68,7 @@ import {
   TournamentTieRuleAccordion,
 } from '@/components/BackCountRuleAndModals';
 import { DEFAULT_TIE_RULE, PlayoffResolution, TournamentTieRule } from '@/lib/backCountEngine';
+import { TournamentTimelineBar } from '@/components/TournamentTimelineBar';
 
 const MEMBERS_10P: ClubPlayer[] = [
   { id: 'mem_1', name: '김총무', isLeader: false, scores: {}, totalStrokes: 0, parDiff: 0, holesCompleted: 0, gender: 'M', handicapTier: 'ADVANCED' },
@@ -2172,8 +2173,76 @@ ${origin}/club/${room.id}`;
   }, [room, myGroup, currentUser, isLeaderOfMyGroup, isJapanese, handleStartGroupRound]);
 
   // 📊 [대표님 절대 표준] 전체 조 편성 및 실시간 순위표 탭 컨텐츠
-  const renderLeaderboardTabsContent = () => (
+  const renderLeaderboardTabsContent = () => {
+    const hasPrelim2Stage = Boolean(room?.groups?.some((g) => g.stage === 'PRELIM_2'));
+    const canGoPrelim2 = Boolean(room?.prelimRoundCount === 2 && !hasPrelim2Stage);
+
+    const handleTimelinePromotePrelim2 = () => {
+      if (!room) return;
+      const res = ClubStorage.promotePrelimStage(
+        room.id,
+        'PRELIM_2',
+        room.advanceTopN || 4,
+        room.advanceMode || 'PER_SLOT'
+      );
+      if (!res.success || !res.room) {
+        showToast(res.message || '1차 예선 타수가 입력된 선수가 있어야 2차 예선 진출 편성이 가능합니다.');
+        return;
+      }
+      setRoom({ ...res.room });
+      setActiveTab('roster');
+      setShowGroupResults(true);
+      setStageFilter('🔥 2차 예선');
+      showToast(`🔥 1차 예선 통과 ${res.promotedCount}명이 2차 예선 조에 편성되었습니다!`);
+    };
+
+    const handleTimelinePromoteFinal = () => {
+      if (!room) return;
+      const topTarget =
+        room.prelimRoundCount === 2 ? (room.prelim2AdvanceTopN || 8) : (room.advanceTopN || 4);
+      const res = ClubStorage.promotePrelimStage(
+        room.id,
+        'FINAL',
+        topTarget,
+        room.advanceMode || 'PER_SLOT'
+      );
+      if (!res.success || !res.room) {
+        showToast(res.message || '예선 타수 입력이 완료된 선수가 있어야 결선 진출 편성이 가능합니다.');
+        return;
+      }
+      setRoom({ ...res.room });
+      setActiveTab('roster');
+      setShowGroupResults(true);
+      setStageFilter('🏆 본선');
+      showToast(`🏆 결선 진출 ${res.promotedCount}명 본선 조 편성이 완료되었습니다!`);
+    };
+
+    const handleTimelineFinish = () => {
+      if (!room) return;
+      const updated = ClubStorage.updateRoomTimelineStage(room.id, 'ARCHIVED');
+      if (updated) {
+        setRoom({ ...updated });
+        setActiveTab('individual');
+        showToast('🏁 대회가 공식 마감되어 시상 및 연대기 기록으로 확정되었습니다!');
+      }
+    };
+
+    return (
     <div className="space-y-3">
+      {room && (
+        <TournamentTimelineBar
+          room={room}
+          isOrganizer={isManager}
+          onGoGrouping={() => {
+            setActiveTab('roster');
+            setShowGroupResults(true);
+          }}
+          onPromoteToPrelim2={canGoPrelim2 ? handleTimelinePromotePrelim2 : undefined}
+          onPromoteToFinal={handleTimelinePromoteFinal}
+          onOpenScoreboard={() => setActiveTab('individual')}
+          onFinishTournament={handleTimelineFinish}
+        />
+      )}
 {/* 4대 탭 네비게이션 */}
       <div className="grid grid-cols-4 gap-1 bg-stone-200/70 p-1 rounded-2xl">
         <button
@@ -2305,23 +2374,26 @@ ${origin}/club/${room.id}`;
                           ))}
                         </div>
                         {isManager && (
-                          <button
-                            type="button"
-                            data-testid="btn-promote-prelim-to-final"
-                            onClick={() => {
-                              const res = ClubStorage.promotePrelimToFinal(room.id, room.advanceTopN || 4);
-                              if (!res.success || !res.room) {
-                                showToast('예선 타수 입력이 완료된 선수가 있어야 본선 진출 편성이 가능합니다.');
-                                return;
-                              }
-                              setRoom({ ...res.room });
-                              setStageFilter('🏆 본선');
-                              showToast(`🏆 예선 조별 상위 ${room.advanceTopN || 4}명 (총 ${res.promotedCount}명) 본선 조 편성이 완료되었습니다!`);
-                            }}
-                            className="px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-stone-950 font-black text-[11px] cursor-pointer shadow-2xs"
-                          >
-                            🏆 예선 상위 {room.advanceTopN || 4}명 본선 진출 확정
-                          </button>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {canGoPrelim2 && (
+                              <button
+                                type="button"
+                                data-testid="btn-promote-prelim-1-to-2"
+                                onClick={handleTimelinePromotePrelim2}
+                                className="px-2.5 py-1.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-black text-[11px] cursor-pointer shadow-2xs"
+                              >
+                                🔥 1차 예선 ➔ 2차 예선 진출 확정
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              data-testid="btn-promote-prelim-to-final"
+                              onClick={handleTimelinePromoteFinal}
+                              className="px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-stone-950 font-black text-[11px] cursor-pointer shadow-2xs"
+                            >
+                              🏆 {room.prelimRoundCount === 2 ? '결선 진출자 확정' : `예선 상위 ${room.advanceTopN || 4}명 본선 진출 확정`}
+                            </button>
+                          </div>
                         )}
                       </div>
                     </div>
@@ -3476,6 +3548,7 @@ ${origin}/club/${room.id}`;
       )}
     </div>
   );
+  };
 
   // 👑 [대표님 절대 표준] 총무 전용 관제 센터 (실시간 경기 관제 + 수납/시상/모니터링)
   const renderManagerConsole = (inModal: boolean = false) => (
