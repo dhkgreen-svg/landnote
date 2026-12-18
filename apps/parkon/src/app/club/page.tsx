@@ -13002,79 +13002,33 @@ ${shareUrl}`;
               </div>
 
               {/* 경기 방식 선택: 기본값 무조건 '정통 스트로크(정상 타수 최저타순 · 90% 표준)', 신페리오/기타 방식은 총무 선택 옵션 */}
-              <div className="space-y-1.5 pt-1">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-extrabold text-stone-800">
-                    {isJapanese ? '競技集計方式 (基本: 正統ストローク / オプション選択)' : '경기 집계 방식 (기본: 정통 스트로크 / 총무 선택 옵션)'}
-                  </label>
-                  <span className="text-[10px] font-black text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-200">
-                    {isJapanese ? '90%以上: 正統ストローク' : '90% 기본: 정상 타수 체크'}
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
+              <div className="pt-1">
+                <div
+                  data-testid="card-wizard-game-mode"
+                  className="px-3 py-2.5 bg-indigo-50/70 rounded-2xl border border-indigo-200 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+                    <span className="text-xs font-black text-stone-900 shrink-0">
+                      {isJapanese ? '競技方式' : '게임 방식'}
+                    </span>
+                    <span className="text-xs font-extrabold text-indigo-800 truncate">
+                      {gameMode === 'STROKE'
+                        ? isJapanese
+                          ? '(基本: 正統ストローク)'
+                          : '(기본: 정통 스트로크)'
+                        : `(${ClubStorage.getGameModeInfo(gameMode).title})`}
+                    </span>
+                  </div>
                   <button
                     type="button"
-                    data-testid="btn-wizard-mode-STROKE"
-                    onClick={() => {
-                      setGameMode('STROKE');
-                      setGameRuleNotes('정통 스트로크(정상 타수 최저타순), 동타 시 지정 마지막 코스 백카운트 우선, 컨시드 1클럽 샤프트 이내, OB 2벌타');
-                    }}
-                    className={`col-span-2 py-2.5 px-3 rounded-xl border-2 text-left transition active:scale-98 cursor-pointer flex items-center justify-between ${
-                      gameMode === 'STROKE'
-                        ? 'bg-indigo-900 text-white border-indigo-950 shadow-sm ring-2 ring-indigo-300'
-                        : 'bg-white hover:bg-stone-50 text-stone-800 border-stone-300'
-                    }`}
+                    data-testid="btn-open-game-mode-modal"
+                    onClick={() => setShowCreateGameModeModal(true)}
+                    className="shrink-0 px-3 py-1.5 bg-white hover:bg-indigo-100 text-indigo-800 border border-indigo-300 rounded-xl text-[11px] font-black shadow-2xs transition active:scale-95 cursor-pointer flex items-center gap-1"
                   >
-                    <div>
-                      <div className="text-xs font-black flex items-center gap-1.5">
-                        <span>🏆 정통 스트로크 방식 (정상 타수 최저타순)</span>
-                        <span className={`text-[10px] px-1.5 py-0.5 rounded-md font-black ${gameMode === 'STROKE' ? 'bg-amber-400 text-stone-950' : 'bg-indigo-100 text-indigo-800'}`}>
-                          90% 기본 표준
-                        </span>
-                      </div>
-                      <div className={`text-[10px] font-bold mt-0.5 ${gameMode === 'STROKE' ? 'text-stone-200' : 'text-stone-500'}`}>
-                        실제 친 정상 타수 합계가 가장 적은 순서로 순위 결정 (동타 시 백카운트)
-                      </div>
-                    </div>
-                    {gameMode === 'STROKE' && <span className="text-sm font-black text-amber-300">✓ 기본선택</span>}
+                    <span>{isJapanese ? '他の競技方式・管理' : '다른 경기 방식 · 관리'}</span>
+                    <span className="text-indigo-500">▸</span>
                   </button>
-
-                  {[
-                    { mode: 'NEW_PERIO' as const, label: '🎯 신페리오 (옵션)', sub: '숨은 홀 핸디캡 차감' },
-                    { mode: 'FOURSOME' as const, label: '👥 포섬 팀전 (옵션)', sub: '2인 1팀 총타수·홀매치' },
-                    { mode: 'SCRAMBLE' as const, label: '🤝 팀 스크램블 (옵션)', sub: '단체 베스트볼 합산' },
-                    { mode: 'STABLEFORD' as const, label: '🎖️ 스테이블포드 (옵션)', sub: '홀별 타수 승점제' },
-                    { mode: 'CASUAL' as const, label: '⛳ 친선 명랑 (옵션)', sub: '순위 무관 화합 라운드' },
-                  ].map((opt) => {
-                    const active = gameMode === opt.mode;
-                    return (
-                      <button
-                        key={opt.mode}
-                        type="button"
-                        data-testid={`btn-wizard-mode-${opt.mode}`}
-                        onClick={() => setGameMode(opt.mode)}
-                        className={`py-2 px-2.5 rounded-xl border text-left transition active:scale-95 cursor-pointer flex items-center justify-between ${
-                          active
-                            ? 'bg-purple-700 text-white border-purple-800 shadow-xs'
-                            : 'bg-stone-50 hover:bg-stone-100 text-stone-700 border-stone-200'
-                        }`}
-                      >
-                        <div>
-                          <div className="text-[11px] font-black">{opt.label}</div>
-                          <div className={`text-[9px] font-bold ${active ? 'text-amber-200' : 'text-stone-500'}`}>{opt.sub}</div>
-                        </div>
-                        {active && <span className="text-xs font-black">✓</span>}
-                      </button>
-                    );
-                  })}
                 </div>
-
-                {/* 대한파크골프협회 및 클럽 표준 백카운트 기본 안내 + [예외 규정 설정 ▾] 접이식 탭 */}
-                {gameMode === 'STROKE' && (
-                  <div className="pt-2">
-                    <TournamentTieRuleAccordion value={tieRule} onChange={setTieRule} />
-                  </div>
-                )}
               </div>
 
               {/* Step 1 하단 이동 버튼 (터치 영역 min-height 54px 및 여백 14px) */}
@@ -14438,7 +14392,7 @@ ${shareUrl}`;
             <div className="bg-gradient-to-r from-indigo-600 to-indigo-800 text-white p-4 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Trophy className="w-5 h-5 text-amber-300" />
-                <h3 className="font-extrabold text-base">{isJapanese ? '公式競技方式の確定' : '공식 경기 방식 확정'}</h3>
+                <h3 className="font-extrabold text-base">{isJapanese ? '競技方式の選択・管理' : '게임 방식 선택 · 관리'}</h3>
               </div>
               <button
                 type="button"
@@ -14454,13 +14408,14 @@ ${shareUrl}`;
                 {isJapanese ? '大会の趣旨に合った競技方式を選択してください。ルーム開設後も変更可能です。' : '대회 성격에 맞는 경기 방식을 선택하세요. 방 개설 후에도 변경 가능합니다.'}
               </p>
 
-              {(['STROKE', 'NEW_PERIO', 'FOURSOME', 'SCRAMBLE', 'CASUAL', 'STABLEFORD'] as const).map((mode) => {
+              {(['STROKE', 'NEW_PERIO', 'FOURSOME', 'SCRAMBLE', 'STABLEFORD', 'CASUAL'] as const).map((mode) => {
                 const info = ClubStorage.getGameModeInfo(mode);
                 const isSelected = gameMode === mode;
                 return (
                   <button
                     key={mode}
                     type="button"
+                    data-testid={`btn-wizard-mode-${mode}`}
                     onClick={() => {
                       setGameMode(mode);
                       if (mode === 'STROKE') {
@@ -14476,7 +14431,9 @@ ${shareUrl}`;
                       } else if (mode === 'STABLEFORD') {
                         setGameRuleNotes(isJapanese ? 'ステーブルフォード方式(ホール別打数ごとの勝ち点合算)、規定18ホール最高得点者優勝' : '스테이블포드 방식(홀별 타수별 승점 합산), 규정 18홀 최고 승점자 우승');
                       }
-                      setShowCreateGameModeModal(false);
+                      if (mode !== 'STROKE') {
+                        setShowCreateGameModeModal(false);
+                      }
                     }}
                     className={`w-full text-left p-3 rounded-2xl border-2 transition flex flex-col gap-1 cursor-pointer ${
                       isSelected
@@ -14484,13 +14441,18 @@ ${shareUrl}`;
                         : 'border-stone-200 bg-white hover:border-indigo-300 hover:bg-stone-50/50'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-black text-stone-900 flex items-center gap-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-black text-stone-900 flex items-center gap-1.5 flex-wrap">
                         <span className="text-base">{info.badge.split(' ')[0]}</span>
                         <span>{info.title}</span>
+                        {mode === 'STROKE' && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300 font-black">
+                            {isJapanese ? '基本' : '기본'}
+                          </span>
+                        )}
                       </span>
                       {isSelected && (
-                        <span className="text-[10px] font-black bg-indigo-600 text-white px-2 py-0.5 rounded-full">
+                        <span className="text-[10px] font-black bg-indigo-600 text-white px-2 py-0.5 rounded-full shrink-0">
                           {isJapanese ? '現在選択中 ✓' : '현재 선택됨 ✓'}
                         </span>
                       )}
@@ -14501,6 +14463,12 @@ ${shareUrl}`;
                   </button>
                 );
               })}
+
+              {gameMode === 'STROKE' && (
+                <div className="pt-1">
+                  <TournamentTieRuleAccordion value={tieRule} onChange={setTieRule} />
+                </div>
+              )}
 
               <div className="pt-2">
                 <button
