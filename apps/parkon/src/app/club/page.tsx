@@ -70,6 +70,12 @@ import {
   findDuplicateChronicleMap,
   formatChronicleCourseTitle,
 } from '@/lib/scorecardPhotoDedupe';
+import {
+  buildClubHallOfFameSummary,
+  type HallOfFameGenderFilter,
+  type HallOfFamePeriodFilter,
+  type HallOfFameSortMode,
+} from '@/lib/clubHallOfFame';
 
 const COURSE_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'];
 
@@ -485,7 +491,10 @@ export default function ClubGatheringHomePage() {
   const [editRecruitNotes, setEditRecruitNotes] = useState<string>('');
   const [showArchivedMembers, setShowArchivedMembers] = useState<boolean>(false);
   const [expandedChronicleId, setExpandedChronicleId] = useState<string | null>(null);
-  const [clubDetailTab, setClubDetailTab] = useState<'MEMBERS' | 'HALL_OF_FAME' | 'CHRONICLE'>('MEMBERS');
+  const [clubDetailTab, setClubDetailTab] = useState<'MEMBERS' | 'HALL_OF_FAME' | 'CHRONICLE'>('CHRONICLE');
+  const [hofSortMode, setHofSortMode] = useState<HallOfFameSortMode>('AVG_SCORE');
+  const [hofPeriodFilter, setHofPeriodFilter] = useState<HallOfFamePeriodFilter>('ALL');
+  const [hofGenderFilter, setHofGenderFilter] = useState<HallOfFameGenderFilter>('ALL');
   const [chronicleSearchTerm, setChronicleSearchTerm] = useState('');
   const [collapsedMonths, setCollapsedMonths] = useState<Record<string, boolean>>({});
 
@@ -2839,7 +2848,10 @@ ${shareUrl}`;
                             {/* 1. 회원 명부 (일반 회원) */}
                             <button
                               type="button"
-                              onClick={() => setSelectedClubDetail(club)}
+                              onClick={() => {
+                                setClubDetailTab('MEMBERS');
+                                setSelectedClubDetail(club);
+                              }}
                               className="py-2.5 px-1.5 bg-stone-100 hover:bg-stone-200 active:scale-95 text-stone-800 text-xs font-black rounded-xl shadow-xs transition flex flex-col sm:flex-row items-center justify-center gap-1 cursor-pointer border border-stone-300 text-center"
                               title={isJapanese ? "クラブ会員名簿の確認" : "클럽 회원 명부 및 임원 현황 조회"}
                             >
@@ -7192,53 +7204,60 @@ ${shareUrl}`;
               </div>
             </div>
 
-            {/* 탭 바: [👥 회원 명부] vs [💎 명예의 전당] vs [📜 클럽 대회 실록] */}
-            <div className="grid grid-cols-3 p-1.5 bg-stone-100 border-b border-stone-200 gap-1 text-xs font-black">
-              <button
-                type="button"
-                onClick={() => setClubDetailTab('MEMBERS')}
-                className={`py-2 rounded-xl transition flex items-center justify-center gap-1 cursor-pointer ${
-                  clubDetailTab === 'MEMBERS'
-                    ? 'bg-white text-emerald-950 shadow-xs border border-stone-200'
-                    : 'text-stone-600 hover:text-stone-900'
-                }`}
-              >
-                <Users className="w-3.5 h-3.5 text-stone-600" />
-                <span>{isJapanese ? '会員名簿' : '회원 명부'}</span>
-                <span className="bg-emerald-100 text-emerald-800 text-[10px] font-black px-1.5 py-0.2 rounded-full">
-                  {selectedClubDetail.members.length}
+            {/* 탭 바: 회원 명부 전용 모드일 때는 단일 헤더, 연대기/명예의 전당에서는 [🏆 대회 실록] vs [👑 명예의 전당] 2탭 */}
+            {clubDetailTab === 'MEMBERS' ? (
+              <div className="px-4 py-2.5 bg-stone-100 border-b border-stone-200 flex items-center justify-between text-xs font-black text-emerald-950">
+                <span className="flex items-center gap-1.5">
+                  <Users className="w-4 h-4 text-emerald-700" />
+                  <span>{isJapanese ? '所属会員名簿' : '소속 회원 명부'}</span>
                 </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setClubDetailTab('HALL_OF_FAME')}
-                className={`py-2 rounded-xl transition flex items-center justify-center gap-1 cursor-pointer ${
-                  clubDetailTab === 'HALL_OF_FAME'
-                    ? 'bg-gradient-to-r from-amber-400 to-yellow-400 text-stone-950 shadow-xs border border-amber-300'
-                    : 'text-stone-600 hover:text-stone-900'
-                }`}
-              >
-                <Sparkles className="w-3.5 h-3.5 text-amber-700" />
-                <span>{isJapanese ? '殿堂' : '명예의 전당'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setClubDetailTab('CHRONICLE')}
-                className={`py-2 rounded-xl transition flex items-center justify-center gap-1 cursor-pointer ${
-                  clubDetailTab === 'CHRONICLE'
-                    ? 'bg-emerald-700 text-white shadow-xs border border-emerald-800'
-                    : 'text-stone-600 hover:text-stone-900'
-                }`}
-              >
-                <Trophy className="w-3.5 h-3.5 text-amber-300" />
-                <span>{isJapanese ? '大会記録' : '대회 실록'}</span>
-                <span className="bg-emerald-800 text-emerald-100 text-[10px] font-black px-1.5 py-0.2 rounded-full">
-                  {ClubStorage.getClubChronicles(selectedClubDetail.id).length}
+                <span className="bg-emerald-100 text-emerald-800 text-[11px] font-black px-2 py-0.5 rounded-full">
+                  {selectedClubDetail.members.length}{isJapanese ? '名' : '명'}
                 </span>
-              </button>
-            </div>
+              </div>
+            ) : (
+              <div
+                data-testid="club-chronicle-2tab-bar"
+                className="grid grid-cols-2 p-1.5 bg-stone-100 border-b border-stone-200 gap-1.5 text-xs font-black"
+              >
+                <button
+                  type="button"
+                  data-testid="tab-club-chronicle"
+                  onClick={() => setClubDetailTab('CHRONICLE')}
+                  className={`py-2.5 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                    clubDetailTab === 'CHRONICLE'
+                      ? 'bg-emerald-700 text-white shadow-xs border border-emerald-800'
+                      : 'bg-white text-stone-700 border border-stone-200 hover:text-stone-950'
+                  }`}
+                >
+                  <Trophy className="w-3.5 h-3.5 text-amber-300" />
+                  <span>{isJapanese ? '大会実録' : '대회 실록'}</span>
+                  <span
+                    className={`text-[10px] font-black px-1.5 py-0.2 rounded-full ${
+                      clubDetailTab === 'CHRONICLE'
+                        ? 'bg-emerald-800 text-emerald-100'
+                        : 'bg-emerald-100 text-emerald-800'
+                    }`}
+                  >
+                    {ClubStorage.getClubChronicles(selectedClubDetail.id).length}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="tab-club-hall-of-fame"
+                  onClick={() => setClubDetailTab('HALL_OF_FAME')}
+                  className={`py-2.5 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                    clubDetailTab === 'HALL_OF_FAME'
+                      ? 'bg-gradient-to-r from-amber-400 to-yellow-400 text-stone-950 shadow-xs border border-amber-300'
+                      : 'bg-white text-stone-700 border border-stone-200 hover:text-stone-950'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-700" />
+                  <span>{isJapanese ? '名誉の殿堂' : '명예의 전당'}</span>
+                </button>
+              </div>
+            )}
 
             <div className="p-4 space-y-3 max-h-[70vh] overflow-y-auto text-xs">
               {/* 탭 1: 소속 회원 명부 (상단 불필요 박스 완전 제거 · 회장 ➔ 총무 ➔ 회원 직책순 자동 정렬 · 회장/총무 즉시 관리 지원) */}
@@ -7607,101 +7626,325 @@ ${shareUrl}`;
                 );
               })()}
 
-              {/* 탭 2: 💎 클럽 다이아몬드 명예의 전당 (누적 완주 횟수 랭킹) */}
-              {clubDetailTab === 'HALL_OF_FAME' && (
-                <div className="space-y-3">
-                  <div className="bg-gradient-to-r from-amber-50 via-yellow-50 to-amber-100 p-3.5 rounded-2xl border border-amber-300 text-stone-900 shadow-2xs space-y-1">
-                    <div className="flex items-center gap-1.5 font-black text-xs text-amber-950">
-                      <Sparkles className="w-4 h-4 text-amber-700" />
-                      <span>{isJapanese ? '👑 クラブ名誉の殿堂 (ダイヤモンドティアランキング)' : '👑 클럽 명예의 전당 (다이아몬드 티어 랭킹)'}</span>
-                    </div>
-                    <p className="text-[11px] text-amber-900 font-medium leading-relaxed">
-                      {isJapanese
-                        ? 'クラブ会員の累計完走回数に基づき、ゴールデン、ピンク、ブルーの各ダイヤモンドティア順に公式表彰されます。'
-                        : '소속 회원들의 누적 9홀 완주 횟수에 따라 골든(500회+), 핑크(100회+), 블루(30회+) 명예의 전당에 영구 등재됩니다.'}
-                    </p>
-                  </div>
+              {/* 탭 2: 👑 클럽 명예의 전당 (4대 왕좌 + 평균 타수·참여율·우승·티어 4종 랭킹) */}
+              {clubDetailTab === 'HALL_OF_FAME' && (() => {
+                const rawChroniclesForHof = ClubStorage.getClubChronicles(selectedClubDetail.id);
+                const diamondRankingsForHof = ClubStorage.getClubDiamondRankings(selectedClubDetail.id);
+                const hofSummary = buildClubHallOfFameSummary({
+                  chronicles: rawChroniclesForHof,
+                  members: selectedClubDetail.members || [],
+                  diamondRankings: diamondRankingsForHof,
+                  periodFilter: hofPeriodFilter,
+                  genderFilter: hofGenderFilter,
+                });
+                const activeList = hofSummary.lists[hofSortMode] || [];
 
-                  {(() => {
-                    const diamondRankings = ClubStorage.getClubDiamondRankings(selectedClubDetail.id);
-                    if (diamondRankings.length === 0) {
-                      return (
-                        <div className="text-center py-8 text-stone-400 font-bold text-xs">
-                          {isJapanese ? '登録された会員がいません。' : '등록된 회원이 없습니다.'}
-                        </div>
-                      );
-                    }
-                    return (
-                      <div className="space-y-2">
-                        {diamondRankings.map((dr) => {
-                          const medalBadge =
-                            dr.rank === 1
-                              ? (isJapanese ? '🥇 1位' : '🥇 1위')
-                              : dr.rank === 2
-                              ? (isJapanese ? '🥈 2位' : '🥈 2위')
-                              : dr.rank === 3
-                              ? (isJapanese ? '🥉 3位' : '🥉 3위')
-                              : `${dr.rank}${isJapanese ? '位' : '위'}`;
-                          const isTop3 = dr.rank <= 3;
-                          return (
-                            <div
-                              key={dr.memberId}
-                              className={`p-3 rounded-2xl border flex items-center justify-between gap-2.5 transition ${
-                                isTop3
-                                  ? 'bg-gradient-to-r from-amber-50/80 via-white to-amber-50/40 border-amber-300 shadow-2xs'
-                                  : 'bg-white border-stone-200 shadow-2xs'
+                const sortTabs: Array<{ id: HallOfFameSortMode; label: string; labelJa: string }> = [
+                  { id: 'AVG_SCORE', label: '🎯 평균 타수순', labelJa: '🎯 平均打数' },
+                  { id: 'ATTENDANCE', label: '🔥 대회 참여순', labelJa: '🔥 参加回数' },
+                  { id: 'WINS', label: '🏆 우승·입상순', labelJa: '🏆 優勝・入賞' },
+                  { id: 'TIER', label: '💎 티어 랭킹', labelJa: '💎 ティア順位' },
+                ];
+
+                return (
+                  <div data-testid="club-hall-of-fame-panel" className="space-y-3">
+                    {/* ① 우리 클럽 4대 왕좌 요약 카드 */}
+                    <div className="bg-gradient-to-br from-amber-50 via-yellow-50 to-amber-100/80 p-3 rounded-2xl border border-amber-300 space-y-2 shadow-2xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 font-black text-xs text-amber-950">
+                          <Sparkles className="w-4 h-4 text-amber-700" />
+                          <span>{isJapanese ? '👑 クラブ4大タイトル' : '👑 우리 클럽 4대 왕좌'}</span>
+                        </span>
+                        <span className="text-[10px] font-bold text-amber-800">
+                          {isJapanese
+                            ? `集計対象 ${hofSummary.totalValidTournaments}大会`
+                            : `중복 제외 ${hofSummary.totalValidTournaments}개 대회 집계`}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setHofSortMode('AVG_SCORE')}
+                          className={`p-2 rounded-xl border text-left transition cursor-pointer ${
+                            hofSortMode === 'AVG_SCORE'
+                              ? 'bg-white border-emerald-500 ring-1 ring-emerald-400 shadow-2xs'
+                              : 'bg-white/80 border-amber-200 hover:bg-white'
+                          }`}
+                        >
+                          <div className="text-[10px] font-bold text-stone-500">🎯 평균 타수 1위</div>
+                          <div className="text-xs font-black text-stone-900 truncate mt-0.5">
+                            {hofSummary.crowns.avgKing ? hofSummary.crowns.avgKing.memberName : '집계 대기'}
+                          </div>
+                          <div className="text-[10.5px] font-black text-emerald-700 truncate">
+                            {hofSummary.crowns.avgKing && hofSummary.crowns.avgKing.avgScore18 !== null
+                              ? `평균 ${hofSummary.crowns.avgKing.avgScore18.toFixed(1)}타`
+                              : '기록 없음'}
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setHofSortMode('ATTENDANCE')}
+                          className={`p-2 rounded-xl border text-left transition cursor-pointer ${
+                            hofSortMode === 'ATTENDANCE'
+                              ? 'bg-white border-orange-500 ring-1 ring-orange-400 shadow-2xs'
+                              : 'bg-white/80 border-amber-200 hover:bg-white'
+                          }`}
+                        >
+                          <div className="text-[10px] font-bold text-stone-500">🔥 최다 참여왕</div>
+                          <div className="text-xs font-black text-stone-900 truncate mt-0.5">
+                            {hofSummary.crowns.attendanceKing ? hofSummary.crowns.attendanceKing.memberName : '집계 대기'}
+                          </div>
+                          <div className="text-[10.5px] font-black text-orange-700 truncate">
+                            {hofSummary.crowns.attendanceKing
+                              ? `${hofSummary.crowns.attendanceKing.appearances}회 (${hofSummary.crowns.attendanceKing.attendanceRate}%)`
+                              : '기록 없음'}
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setHofSortMode('WINS')}
+                          className={`p-2 rounded-xl border text-left transition cursor-pointer ${
+                            hofSortMode === 'WINS'
+                              ? 'bg-white border-amber-500 ring-1 ring-amber-400 shadow-2xs'
+                              : 'bg-white/80 border-amber-200 hover:bg-white'
+                          }`}
+                        >
+                          <div className="text-[10px] font-bold text-stone-500">🏆 최다 우승왕</div>
+                          <div className="text-xs font-black text-stone-900 truncate mt-0.5">
+                            {hofSummary.crowns.winKing ? hofSummary.crowns.winKing.memberName : '집계 대기'}
+                          </div>
+                          <div className="text-[10.5px] font-black text-amber-700 truncate">
+                            {hofSummary.crowns.winKing
+                              ? `🥇 ${hofSummary.crowns.winKing.winCount}회 · 입상 ${hofSummary.crowns.winKing.podiumCount}회`
+                              : '기록 없음'}
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setHofSortMode('TIER')}
+                          className={`p-2 rounded-xl border text-left transition cursor-pointer ${
+                            hofSortMode === 'TIER'
+                              ? 'bg-white border-purple-500 ring-1 ring-purple-400 shadow-2xs'
+                              : 'bg-white/80 border-amber-200 hover:bg-white'
+                          }`}
+                        >
+                          <div className="text-[10px] font-bold text-stone-500">💎 완주 티어 1위</div>
+                          <div className="text-xs font-black text-stone-900 truncate mt-0.5">
+                            {hofSummary.crowns.tierKing ? hofSummary.crowns.tierKing.memberName : '집계 대기'}
+                          </div>
+                          <div className="text-[10.5px] font-black text-purple-700 truncate">
+                            {hofSummary.crowns.tierKing
+                              ? `${hofSummary.crowns.tierKing.totalCompleted9Holes}회 완주`
+                              : '기록 없음'}
+                          </div>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* ② 4종 랭킹 선택 + 기간/성별 필터 */}
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                        {sortTabs.map((st) => (
+                          <button
+                            key={st.id}
+                            type="button"
+                            data-testid={`btn-hof-sort-${st.id}`}
+                            onClick={() => setHofSortMode(st.id)}
+                            className={`py-2 px-2 rounded-xl text-[11px] font-black border cursor-pointer transition ${
+                              hofSortMode === st.id
+                                ? 'bg-stone-900 text-amber-300 border-stone-900 shadow-xs'
+                                : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
+                            }`}
+                          >
+                            {isJapanese ? st.labelJa : st.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-1">
+                          {(['ALL', 'THIS_YEAR'] as HallOfFamePeriodFilter[]).map((pf) => (
+                            <button
+                              key={pf}
+                              type="button"
+                              onClick={() => setHofPeriodFilter(pf)}
+                              className={`px-2.5 py-1 rounded-lg text-[10.5px] font-black border cursor-pointer ${
+                                hofPeriodFilter === pf
+                                  ? 'bg-emerald-700 text-white border-emerald-700'
+                                  : 'bg-stone-100 text-stone-600 border-stone-200'
                               }`}
                             >
-                              <div className="flex items-center gap-2.5">
-                                <span
-                                  className={`text-xs font-black px-2 py-1 rounded-xl shrink-0 ${
-                                    dr.rank === 1
-                                      ? 'bg-amber-400 text-stone-950 font-black'
-                                      : dr.rank === 2
-                                      ? 'bg-stone-300 text-stone-900 font-bold'
-                                      : dr.rank === 3
-                                      ? 'bg-amber-700 text-white font-bold'
-                                      : 'bg-stone-100 text-stone-600 font-medium'
-                                  }`}
-                                >
-                                  {medalBadge}
-                                </span>
-                                <div>
-                                  <div className="flex items-center gap-1.5 font-black text-xs text-stone-900">
-                                    <span>{dr.memberName}</span>
-                                    <span className="text-[10px] font-mono text-stone-400">({dr.memberCode})</span>
-                                    {dr.customRoleName ? (
-                                      <span className="text-[9px] bg-purple-100 text-purple-800 px-1.5 py-0.2 rounded-full font-bold">
-                                        {dr.customRoleName}
-                                      </span>
-                                    ) : dr.role === 'PRESIDENT' ? (
-                                      <span className="text-[9px] bg-amber-100 text-amber-800 px-1.5 py-0.2 rounded-full font-bold">
-                                        {isJapanese ? '👑 会長' : '👑 회장'}
-                                      </span>
-                                    ) : dr.role === 'MANAGER' ? (
-                                      <span className="text-[9px] bg-blue-100 text-blue-800 px-1.5 py-0.2 rounded-full font-bold">
-                                        {isJapanese ? '📋 総務' : '📋 총무'}
-                                      </span>
-                                    ) : null}
-                                  </div>
-                                  <div className="text-[10px] text-stone-500 font-medium mt-0.5">
-                                    {isJapanese
-                                      ? `計 ${dr.totalCompleted9Holes}回 完走達成 · ${dr.tier.nameJa}`
-                                      : `총 ${dr.totalCompleted9Holes}회 완주 달성 · ${dr.tierTitle}`}
+                              {pf === 'ALL' ? '전체 기간' : `${new Date().getFullYear()}년 올해`}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-1">
+                          {(['ALL', 'M', 'F'] as HallOfFameGenderFilter[]).map((gf) => (
+                            <button
+                              key={gf}
+                              type="button"
+                              onClick={() => setHofGenderFilter(gf)}
+                              className={`px-2.5 py-1 rounded-lg text-[10.5px] font-black border cursor-pointer ${
+                                hofGenderFilter === gf
+                                  ? 'bg-indigo-700 text-white border-indigo-700'
+                                  : 'bg-stone-100 text-stone-600 border-stone-200'
+                              }`}
+                            >
+                              {gf === 'ALL' ? '전체' : gf === 'M' ? '남자부' : '여자부'}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {hofSortMode === 'AVG_SCORE' && hofSummary.minAppearancesForAvg >= 2 && (
+                        <div className="text-[10.5px] font-bold text-stone-500 px-1">
+                          ※ 18홀 환산 기준 · {hofSummary.minAppearancesForAvg}회 이상 출전 정회원 정규 순위 (1회 출전은 참고 표시)
+                        </div>
+                      )}
+                    </div>
+
+                    {/* ③ 선택된 부문 순위 리스트 */}
+                    {activeList.length === 0 ? (
+                      <div className="text-center py-8 bg-stone-50 rounded-2xl border border-dashed border-stone-300 text-stone-500 font-bold text-xs space-y-1">
+                        <div>아직 해당 부문의 집계 기록이 없습니다.</div>
+                        <div className="text-[10.5px] text-stone-400">
+                          대회 실록이 쌓이면 평균 타수·참여율·우승 순위가 자동으로 집계됩니다.
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {(() => {
+                          let qualifiedRankCounter = 0;
+                          return activeList.map((st, idx) => {
+                            const isUnqualifiedAvg =
+                              hofSortMode === 'AVG_SCORE' && !st.isQualifiedForAvg;
+                            if (!isUnqualifiedAvg) {
+                              qualifiedRankCounter += 1;
+                            }
+                            const displayRank = isUnqualifiedAvg ? null : qualifiedRankCounter;
+                            const isTop3 = displayRank !== null && displayRank <= 3;
+                            const medalBadge =
+                              displayRank === null
+                                ? '참고'
+                                : displayRank === 1
+                                ? '🥇 1위'
+                                : displayRank === 2
+                                ? '🥈 2위'
+                                : displayRank === 3
+                                ? '🥉 3위'
+                                : `${displayRank}위`;
+
+                            return (
+                              <div
+                                key={`${st.memberId}_${idx}`}
+                                className={`p-3 rounded-2xl border flex items-center justify-between gap-2.5 transition ${
+                                  isTop3
+                                    ? 'bg-gradient-to-r from-amber-50/80 via-white to-amber-50/40 border-amber-300 shadow-2xs'
+                                    : isUnqualifiedAvg
+                                    ? 'bg-stone-50/80 border-stone-200 opacity-85'
+                                    : 'bg-white border-stone-200 shadow-2xs'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <span
+                                    className={`text-xs font-black px-2 py-1 rounded-xl shrink-0 ${
+                                      displayRank === 1
+                                        ? 'bg-amber-400 text-stone-950'
+                                        : displayRank === 2
+                                        ? 'bg-stone-300 text-stone-900'
+                                        : displayRank === 3
+                                        ? 'bg-amber-700 text-white'
+                                        : 'bg-stone-100 text-stone-600'
+                                    }`}
+                                  >
+                                    {medalBadge}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5 flex-wrap font-black text-xs text-stone-900">
+                                      <span className="truncate">{st.memberName}</span>
+                                      {st.customRoleName ? (
+                                        <span className="text-[9px] bg-purple-100 text-purple-800 px-1.5 py-0.2 rounded-full font-bold">
+                                          {st.customRoleName}
+                                        </span>
+                                      ) : st.role === 'PRESIDENT' ? (
+                                        <span className="text-[9px] bg-amber-100 text-amber-800 px-1.5 py-0.2 rounded-full font-bold">
+                                          👑 회장
+                                        </span>
+                                      ) : st.role === 'MANAGER' ? (
+                                        <span className="text-[9px] bg-blue-100 text-blue-800 px-1.5 py-0.2 rounded-full font-bold">
+                                          📋 총무
+                                        </span>
+                                      ) : null}
+                                      {st.isPerfectAttendance && (
+                                        <span className="text-[9px] bg-orange-100 text-orange-800 px-1.5 py-0.2 rounded-full font-black">
+                                          🏅 개근
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[10px] text-stone-500 font-medium mt-0.5 truncate">
+                                      {st.avgScore18 !== null ? `평균 ${st.avgScore18.toFixed(1)}타` : '타수 없음'}
+                                      {` · ${st.appearances}회 참여(${st.attendanceRate}%)`}
+                                      {st.winCount > 0 ? ` · 🥇 ${st.winCount}회 우승` : ''}
+                                      {` · 완주 ${st.totalCompleted9Holes}회`}
+                                    </div>
                                   </div>
                                 </div>
+
+                                <div className="shrink-0 text-right">
+                                  {hofSortMode === 'AVG_SCORE' && (
+                                    <div>
+                                      <div className="text-sm font-black text-emerald-800">
+                                        {st.avgScore18 !== null ? `${st.avgScore18.toFixed(1)}타` : '-'}
+                                      </div>
+                                      {st.bestScore18 !== null && (
+                                        <div className="text-[10px] font-bold text-stone-500">
+                                          최고 {st.bestScore18.toFixed(0)}타
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                  {hofSortMode === 'ATTENDANCE' && (
+                                    <div>
+                                      <div className="text-sm font-black text-orange-700">
+                                        {st.appearances}회
+                                      </div>
+                                      <div className="text-[10px] font-bold text-stone-500">
+                                        참여율 {st.attendanceRate}%
+                                      </div>
+                                    </div>
+                                  )}
+                                  {hofSortMode === 'WINS' && (
+                                    <div>
+                                      <div className="text-sm font-black text-amber-700">
+                                        🥇 {st.winCount}승
+                                      </div>
+                                      <div className="text-[10px] font-bold text-stone-500">
+                                        🥈{st.runnerUpCount} · 🥉{st.thirdCount}
+                                      </div>
+                                    </div>
+                                  )}
+                                  {hofSortMode === 'TIER' && (
+                                    <DiamondTierBadge
+                                      tier={st.tier}
+                                      completedCount={st.totalCompleted9Holes}
+                                      size="md"
+                                      enableAura={isTop3}
+                                    />
+                                  )}
+                                </div>
                               </div>
-                              <div className="shrink-0">
-                                <DiamondTierBadge tier={dr.tier} completedCount={dr.totalCompleted9Holes} size="md" enableAura={isTop3} />
-                              </div>
-                            </div>
-                          );
-                        })}
+                            );
+                          });
+                        })()}
                       </div>
-                    );
-                  })()}
-                </div>
-              )}
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* 탭 3: 클럽 대회 실록 & 명예의 전당 (회원 100% 열람 허용) */}
               {clubDetailTab === 'CHRONICLE' && (
