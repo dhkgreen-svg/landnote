@@ -81,9 +81,18 @@ function ChronicleContent() {
   const [selectedCompanionCard, setSelectedCompanionCard] = useState<UserBusinessCard | null>(null);
   const [showQrModal, setShowQrModal] = useState(false);
   const [showLightningModal, setShowLightningModal] = useState(false);
+  const [showCompanionManageModal, setShowCompanionManageModal] = useState(false);
+  const [companionManageQuery, setCompanionManageQuery] = useState('');
+  const [newCompanionName, setNewCompanionName] = useState('');
+  const [newCompanionMemo, setNewCompanionMemo] = useState('');
+  const [editingMemoId, setEditingMemoId] = useState<string | null>(null);
+  const [editingMemoText, setEditingMemoText] = useState('');
   const [toastMsg, setToastMsg] = useState<string>('');
   const [activeTab, setActiveTab] = useState<'MILESTONE' | 'CLUB_MATCH' | 'COMPANIONS' | 'STAMP_MAP'>('MILESTONE');
   const [selectedMedalModal, setSelectedMedalModal] = useState<'HIO' | 'EAGLE' | 'ALBATROSS' | null>(null);
+  const [selectedPassportTrack, setSelectedPassportTrack] = useState<
+    'HERITAGE' | 'KOREA_MASTERPIECE' | 'JAPAN_MASTERPIECE' | 'GLOBAL_PIONEER' | null
+  >(null);
   const [selectedPilgrimCourse, setSelectedPilgrimCourse] = useState<PilgrimageCourse | null>(null);
   const [selectedRoundForPopup, setSelectedRoundForPopup] = useState<RoundSession | null>(null);
   const [showPaperScorecardModal, setShowPaperScorecardModal] = useState<boolean>(false);
@@ -98,7 +107,9 @@ function ChronicleContent() {
 
   // 연대기 페이지 인라인 모달 뒤로가기 1단계 복귀 연동
   useBackHandler(Boolean(selectedMedalModal), () => setSelectedMedalModal(null));
+  useBackHandler(Boolean(selectedPassportTrack), () => setSelectedPassportTrack(null));
   useBackHandler(Boolean(selectedCompanionCard), () => setSelectedCompanionCard(null));
+  useBackHandler(showCompanionManageModal, () => setShowCompanionManageModal(false));
 
   useEffect(() => {
     setGourmetBadgeCount(RestaurantStorage.getGourmetBadgeCount());
@@ -500,40 +511,7 @@ function ChronicleContent() {
         </button>
       </div>
 
-      {/* ☁️ 내 계정 & 기기 간 자동 연동 배너 (복잡한 고유번호 암기 불필요 · 휴대폰/카카오/Google 원터치 연동) */}
-      <div className="bg-gradient-to-r from-amber-500 via-amber-400 to-emerald-500 rounded-3xl p-0.5 shadow-lg">
-        <div className="bg-emerald-950 rounded-[22px] p-3.5 sm:p-4 text-white flex items-center justify-between gap-3">
-          <div className="min-w-0 space-y-0.5">
-            <div className="flex items-center gap-1.5 font-black text-amber-300 text-xs sm:text-sm">
-              <span className="text-base">☁️</span>
-              <span>
-                {isEnglish
-                  ? 'Cloud Account Auto-Sync'
-                  : isJapanese
-                  ? 'クラウド自動連動 (携帯・LINE・Google)'
-                  : '내 기록 클라우드 자동 보관 · 기기 연동'}
-              </span>
-            </div>
-            <p className="text-[11px] text-emerald-100 font-medium leading-snug">
-              {isJapanese
-                ? '他のスマホやPCでも携帯番号(下4桁)またはSNSログインで1秒復元！'
-                : '새 폰이나 PC에서도 휴대폰 뒷자리 4자리 · 카카오 · Google로 1초 만에 복원됩니다.'}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setLoginModalMode('login');
-              setShowLoginModal(true);
-            }}
-            className="py-2 px-3 rounded-xl text-xs font-black bg-amber-400 hover:bg-amber-300 text-stone-950 transition active:scale-95 cursor-pointer shrink-0 whitespace-nowrap shadow-xs"
-          >
-            <span>{isEnglish ? 'Account' : isJapanese ? '連携管理' : '연동 관리'}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* 2. 4대 탭 내비게이션 (클럽 대항전 실록 신설) */}
+      {/* 2. 4대 탭 내비게이션 (나의 대회 연대기) */}
       <div className="grid grid-cols-4 p-1.5 bg-stone-200 rounded-2xl gap-1 text-[11px] font-black">
         <button
           type="button"
@@ -558,7 +536,7 @@ function ChronicleContent() {
           }`}
         >
           <Swords className="w-4 h-4 text-purple-600" />
-          <span>{isEnglish ? 'Club Matches' : isJapanese ? 'クラブ対抗戦' : '대항전 실록'}</span>
+          <span>{isEnglish ? 'My Tournaments' : isJapanese ? '私の大会年代記' : '나의 대회 연대기'}</span>
         </button>
 
         <button
@@ -696,32 +674,48 @@ function ChronicleContent() {
               </button>
             </div>
 
-            {/* 4대 여권 스탬프 요약 지표 */}
+            {/* 4대 여권 스탬프 요약 지표 (터치 시 선정 이유·달성 조건 팝업) */}
             <div className="grid grid-cols-4 gap-2 text-center text-xs">
-              <div className="p-2.5 bg-white/10 rounded-2xl border border-white/10">
+              <button
+                type="button"
+                onClick={() => setSelectedPassportTrack('HERITAGE')}
+                className="p-2.5 bg-white/10 hover:bg-white/20 rounded-2xl border border-white/15 hover:border-amber-300/60 transition active:scale-95 cursor-pointer"
+              >
                 <div className="text-[10px] text-amber-300 font-bold">{isEnglish ? 'Historic' : isJapanese ? '歴史聖地' : '역사 성지'}</div>
                 <div className="text-sm font-black text-white mt-0.5">
                   {pilgrimStatus.visitedHeritageCount}/{pilgrimStatus.totalHeritageCount}
                 </div>
-              </div>
-              <div className="p-2.5 bg-white/10 rounded-2xl border border-white/10">
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedPassportTrack('KOREA_MASTERPIECE')}
+                className="p-2.5 bg-white/10 hover:bg-white/20 rounded-2xl border border-white/15 hover:border-emerald-300/60 transition active:scale-95 cursor-pointer"
+              >
                 <div className="text-[10px] text-emerald-300 font-bold">{isEnglish ? 'Korea Top 5' : isJapanese ? '韓国5大' : '한국 5대'}</div>
                 <div className="text-sm font-black text-white mt-0.5">
                   {pilgrimStatus.visitedKoreaMasterpieceCount}/{pilgrimStatus.totalKoreaMasterpieceCount}
                 </div>
-              </div>
-              <div className="p-2.5 bg-white/10 rounded-2xl border border-white/10">
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedPassportTrack('JAPAN_MASTERPIECE')}
+                className="p-2.5 bg-white/10 hover:bg-white/20 rounded-2xl border border-white/15 hover:border-rose-300/60 transition active:scale-95 cursor-pointer"
+              >
                 <div className="text-[10px] text-rose-300 font-bold">{isEnglish ? 'Japan Top 5' : isJapanese ? '日本5大' : '일본 5대'}</div>
                 <div className="text-sm font-black text-white mt-0.5">
                   {pilgrimStatus.visitedJapanMasterpieceCount}/{pilgrimStatus.totalJapanMasterpieceCount}
                 </div>
-              </div>
-              <div className="p-2.5 bg-white/10 rounded-2xl border border-white/10">
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedPassportTrack('GLOBAL_PIONEER')}
+                className="p-2.5 bg-white/10 hover:bg-white/20 rounded-2xl border border-white/15 hover:border-cyan-300/60 transition active:scale-95 cursor-pointer"
+              >
                 <div className="text-[10px] text-cyan-300 font-bold">{isEnglish ? 'Pioneer' : isJapanese ? '開拓者' : '개척자'}</div>
                 <div className="text-sm font-black text-white mt-0.5">
                   {pilgrimStatus.hasGlobalPioneer ? (isEnglish ? '🏆 Done' : isJapanese ? '🏆 達成' : '🏆 달성') : (isEnglish ? 'Challenge' : isJapanese ? '挑戦' : '도전')}
                 </div>
-              </div>
+              </button>
             </div>
           </div>
 
@@ -1630,9 +1624,19 @@ function ChronicleContent() {
                   {isJapanese ? '私のゴルフ仲間名簿' : '나의 1촌 동반자 명부'}
                 </h3>
               </div>
-              <span className="text-xs font-bold text-stone-500">
-                {isJapanese ? `計 ${companions.length}人` : `총 ${companions.length}명`}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-stone-500">
+                  {isJapanese ? `計 ${companions.length}人` : `총 ${companions.length}명`}
+                </span>
+                <button
+                  type="button"
+                  data-testid="btn-open-companion-manage"
+                  onClick={() => setShowCompanionManageModal(true)}
+                  className="px-2.5 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-black cursor-pointer transition active:scale-95"
+                >
+                  ⚙️ {isJapanese ? '名簿管理' : '명부 관리'}
+                </button>
+              </div>
             </div>
 
             {companions.length === 0 ? (
@@ -1732,44 +1736,64 @@ function ChronicleContent() {
               </div>
             </div>
 
-            {/* 4대 여권 스탬프 요약 지표 */}
+            {/* 4대 여권 스탬프 요약 지표 (클릭 시 선정 이유 · 포함 구장 · 달성 기준 안내) */}
             <div className="grid grid-cols-4 gap-2 text-center text-xs">
-              <div className="p-2.5 bg-white/10 rounded-2xl border border-white/10">
+              <button
+                type="button"
+                data-testid="btn-passport-track-HERITAGE"
+                onClick={() => setSelectedPassportTrack('HERITAGE')}
+                className="p-2.5 bg-white/10 hover:bg-white/20 rounded-2xl border border-white/15 hover:border-amber-300/60 transition active:scale-95 cursor-pointer"
+              >
                 <div className="text-[10px] text-amber-300 font-bold">{isJapanese ? '歴史聖地' : '역사 성지'}</div>
                 <div className="text-base font-black text-white mt-0.5">
                   {pilgrimStatus.visitedHeritageCount}/{pilgrimStatus.totalHeritageCount}
                 </div>
                 <div className="text-[9px] text-stone-300 mt-0.5">
-                  {pilgrimStatus.visitedHeritageCount === pilgrimStatus.totalHeritageCount ? '👑 제패' : '순례중'}
+                  {pilgrimStatus.visitedHeritageCount === pilgrimStatus.totalHeritageCount ? '👑 제패' : '순례중 · 안내 ▸'}
                 </div>
-              </div>
-              <div className="p-2.5 bg-white/10 rounded-2xl border border-white/10">
+              </button>
+              <button
+                type="button"
+                data-testid="btn-passport-track-KOREA_MASTERPIECE"
+                onClick={() => setSelectedPassportTrack('KOREA_MASTERPIECE')}
+                className="p-2.5 bg-white/10 hover:bg-white/20 rounded-2xl border border-white/15 hover:border-emerald-300/60 transition active:scale-95 cursor-pointer"
+              >
                 <div className="text-[10px] text-emerald-300 font-bold">{isJapanese ? '韓国5大' : '한국 5대'}</div>
                 <div className="text-base font-black text-white mt-0.5">
                   {pilgrimStatus.visitedKoreaMasterpieceCount}/{pilgrimStatus.totalKoreaMasterpieceCount}
                 </div>
                 <div className="text-[9px] text-stone-300 mt-0.5">
-                  {pilgrimStatus.visitedKoreaMasterpieceCount === pilgrimStatus.totalKoreaMasterpieceCount ? '👑 제패' : '순례중'}
+                  {pilgrimStatus.visitedKoreaMasterpieceCount === pilgrimStatus.totalKoreaMasterpieceCount ? '👑 제패' : '순례중 · 안내 ▸'}
                 </div>
-              </div>
-              <div className="p-2.5 bg-white/10 rounded-2xl border border-white/10">
+              </button>
+              <button
+                type="button"
+                data-testid="btn-passport-track-JAPAN_MASTERPIECE"
+                onClick={() => setSelectedPassportTrack('JAPAN_MASTERPIECE')}
+                className="p-2.5 bg-white/10 hover:bg-white/20 rounded-2xl border border-white/15 hover:border-rose-300/60 transition active:scale-95 cursor-pointer"
+              >
                 <div className="text-[10px] text-rose-300 font-bold">{isJapanese ? '日本5大' : '일본 5대'}</div>
                 <div className="text-base font-black text-white mt-0.5">
                   {pilgrimStatus.visitedJapanMasterpieceCount}/{pilgrimStatus.totalJapanMasterpieceCount}
                 </div>
                 <div className="text-[9px] text-stone-300 mt-0.5">
-                  {pilgrimStatus.visitedJapanMasterpieceCount === pilgrimStatus.totalJapanMasterpieceCount ? '👑 제패' : '순례중'}
+                  {pilgrimStatus.visitedJapanMasterpieceCount === pilgrimStatus.totalJapanMasterpieceCount ? '👑 제패' : '순례중 · 안내 ▸'}
                 </div>
-              </div>
-              <div className="p-2.5 bg-white/10 rounded-2xl border border-white/10">
+              </button>
+              <button
+                type="button"
+                data-testid="btn-passport-track-GLOBAL_PIONEER"
+                onClick={() => setSelectedPassportTrack('GLOBAL_PIONEER')}
+                className="p-2.5 bg-white/10 hover:bg-white/20 rounded-2xl border border-white/15 hover:border-cyan-300/60 transition active:scale-95 cursor-pointer"
+              >
                 <div className="text-[10px] text-cyan-300 font-bold">{isJapanese ? '開拓者' : '개척자'}</div>
                 <div className="text-base font-black text-amber-300 mt-0.5">
                   {pilgrimStatus.hasGlobalPioneer ? '🏆 달성' : '도전'}
                 </div>
                 <div className="text-[9px] text-stone-300 mt-0.5">
-                  {pilgrimStatus.hasGlobalPioneer ? '현해탄 수여' : '해외 완주'}
+                  {pilgrimStatus.hasGlobalPioneer ? '현해탄 수여' : '해외 완주 · 안내 ▸'}
                 </div>
-              </div>
+              </button>
             </div>
 
             <p className="text-[11px] text-amber-200/90 bg-amber-950/60 p-2.5 rounded-xl border border-amber-500/30 text-center font-medium">
@@ -2554,6 +2578,392 @@ function ChronicleContent() {
         isOpen={!!selectedPilgrimCourse}
         onClose={() => setSelectedPilgrimCourse(null)}
       />
+
+      {/* 🏛️ 성지순례 4대 트랙(역사 성지 / 한국 5대 / 일본 5대 / 개척자) 선정 이유 & 달성 안내 팝업 */}
+      {selectedPassportTrack && (() => {
+        const trackMeta: Record<
+          'HERITAGE' | 'KOREA_MASTERPIECE' | 'JAPAN_MASTERPIECE' | 'GLOBAL_PIONEER',
+          {
+            icon: string;
+            tabLabel: string;
+            title: string;
+            subtitle: string;
+            whyTitle: string;
+            whyDesc: string;
+            howToEarn: string;
+          }
+        > = {
+          HERITAGE: {
+            icon: '🏛️',
+            tabLabel: '역사 성지',
+            title: '불멸의 역사 4대 성지',
+            subtitle: '세계 파크골프 발상지부터 한국 도입·공인 1호 구장까지',
+            whyTitle: '왜 역사 성지인가요?',
+            whyDesc:
+              '1983년 파크골프가 탄생한 일본 홋카이도 마쿠베츠와 한국 최초 도입지 진주 상락원, 서울 1호 여의도, 국내 공인 1호 구미 동락 등 파크골프 역사의 뿌리가 된 4곳을 선정했습니다.',
+            howToEarn: '각 구장에서 공식 스코어카드를 1회 이상 완주 저장하면 자동 스탬프가 찍히며, 4곳 모두 완주 시 [역사 성지 제패] 훈장이 수여됩니다.',
+          },
+          KOREA_MASTERPIECE: {
+            icon: '🇰🇷',
+            tabLabel: '한국 5대',
+            title: '대한민국 대표 명품 성지',
+            subtitle: '전국 파크골퍼가 가장 가고 싶어하는 최고 권위 명문 구장',
+            whyTitle: '왜 한국 대표 명품 성지인가요?',
+            whyDesc:
+              '강원 화천 산천어, 경기 양평 강상, 경남 밀양 아리랑, 제주 서귀포 강창학 등 전국 대회 개최지이자 잔디·경관·규모 면에서 전국 동호인들이 손꼽는 명품 구장을 모았습니다.',
+            howToEarn: '선정 구장에서 라운드 완주 및 스코어 저장 시 스탬프가 자동 누적되며, 모두 완주하면 [한국 명품 성지 제패] 인증서가 열립니다.',
+          },
+          JAPAN_MASTERPIECE: {
+            icon: '🇯🇵',
+            tabLabel: '일본 5대',
+            title: '일본 대표 명품 성지',
+            subtitle: '종주국 일본의 정통 토너먼트 명문 코스 순례',
+            whyTitle: '왜 일본 명품 성지인가요?',
+            whyDesc:
+              '삿포로 엘크의 숲, 사가현 가세가와 댐, 구마모토 초요 코스, 도쿄 에도가와 라인 등 일본 파크골프 협회 공인 대회와 현지 골퍼들이 꼽는 대표 명품 코스로 구성했습니다.',
+            howToEarn: '일본 원정 라운드 완주 기록 저장 시 자동 체크되며, 전수 완주 시 [일본 명품 성지 제패]와 함께 개척자 훈장도 동시에 달성됩니다.',
+          },
+          GLOBAL_PIONEER: {
+            icon: '🌏',
+            tabLabel: '개척자',
+            title: '현해탄을 건넌 한·일 글로벌 개척자',
+            subtitle: '해외 파크골프장 원정 완주 시 수여되는 특별 훈장',
+            whyTitle: '개척자 훈장은 어떻게 받나요?',
+            whyDesc:
+              '국내를 넘어 일본 등 해외 파크골프장을 직접 경험하고 두 나라의 파크골프 문화를 잇는 골퍼에게 수여하는 글로벌 개척자 인증 트로피입니다.',
+            howToEarn: '해외(일본 등) 파크골프장에서 공식 라운드를 1회 이상 완주하여 스코어를 저장하면 즉시 자동으로 개척자 훈장이 수여됩니다.',
+          },
+        };
+
+        const meta = trackMeta[selectedPassportTrack];
+        const trackCourses = PILGRIMAGE_COURSES.filter((c) => c.category === selectedPassportTrack);
+
+        return (
+          <div
+            data-testid="modal-passport-track-guide"
+            className="fixed inset-0 bg-black/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-fadeIn"
+            style={{ zIndex: 9998 }}
+          >
+            <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl border border-amber-200 overflow-hidden flex flex-col max-h-[88vh]">
+              <div className="bg-gradient-to-r from-amber-950 via-stone-900 to-emerald-950 text-white p-4 flex items-center justify-between gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setSelectedPassportTrack(null)}
+                  className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-black cursor-pointer shrink-0"
+                >
+                  ← 이전
+                </button>
+                <h3 className="font-extrabold text-sm sm:text-base truncate">
+                  {meta.icon} {meta.tabLabel} 안내
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPassportTrack(null)}
+                  className="text-amber-200 hover:text-white p-1 rounded-lg cursor-pointer shrink-0"
+                  aria-label="닫기"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* 상단 4트랙 빠른 전환 탭 */}
+              <div className="grid grid-cols-4 gap-1 p-2 bg-stone-100 border-b border-stone-200 shrink-0">
+                {(['HERITAGE', 'KOREA_MASTERPIECE', 'JAPAN_MASTERPIECE', 'GLOBAL_PIONEER'] as const).map((tk) => (
+                  <button
+                    key={tk}
+                    type="button"
+                    onClick={() => setSelectedPassportTrack(tk)}
+                    className={`py-1.5 px-1 rounded-xl text-[11px] font-black transition cursor-pointer ${
+                      selectedPassportTrack === tk
+                        ? 'bg-amber-500 text-stone-950 shadow-2xs'
+                        : 'bg-white text-stone-600 hover:bg-stone-50 border border-stone-200'
+                    }`}
+                  >
+                    {trackMeta[tk].tabLabel}
+                  </button>
+                ))}
+              </div>
+
+              <div className="p-4 space-y-3 overflow-y-auto flex-1 text-stone-800">
+                <div className="space-y-1">
+                  <div className="text-base font-black text-stone-950">
+                    {meta.icon} {meta.title}
+                  </div>
+                  <p className="text-xs font-bold text-stone-500">{meta.subtitle}</p>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-amber-50/90 border border-amber-200 space-y-1.5">
+                  <div className="text-xs font-black text-amber-950">💡 {meta.whyTitle}</div>
+                  <p className="text-xs text-stone-700 font-medium leading-relaxed">{meta.whyDesc}</p>
+                </div>
+
+                <div className="p-3 rounded-2xl bg-emerald-50/80 border border-emerald-200 space-y-1">
+                  <div className="text-xs font-black text-emerald-950">🏆 달성 · 인증 방법</div>
+                  <p className="text-xs text-stone-700 font-medium leading-relaxed">{meta.howToEarn}</p>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="text-xs font-black text-stone-900">
+                    📍 포함 구장 및 나의 완주 현황 ({trackCourses.length}곳)
+                  </div>
+                  {trackCourses.map((course) => {
+                    const rec =
+                      course.category === 'GLOBAL_PIONEER'
+                        ? { isVisited: pilgrimStatus.hasGlobalPioneer, roundCount: pilgrimStatus.hasGlobalPioneer ? 1 : 0, bestScore: null }
+                        : PilgrimageStorage.getUserCourseRecord(course.courseId, completedRounds);
+
+                    return (
+                      <button
+                        key={course.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedPassportTrack(null);
+                          setSelectedPilgrimCourse(course);
+                        }}
+                        className="w-full text-left p-3 rounded-2xl bg-stone-50 hover:bg-amber-50 border border-stone-200 hover:border-amber-300 flex items-center justify-between gap-2 transition cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-black text-stone-900 truncate">
+                            {course.country === 'JP' ? '🇯🇵' : '🇰🇷'} {course.nameKo}
+                          </div>
+                          <div className="text-[11px] text-stone-500 font-medium truncate">
+                            {course.regionKo} · {course.historicTitleKo}
+                          </div>
+                        </div>
+                        <span
+                          className={`text-[10.5px] font-black px-2 py-1 rounded-xl shrink-0 ${
+                            rec.isVisited
+                              ? 'bg-amber-200 text-amber-950'
+                              : 'bg-stone-200 text-stone-600'
+                          }`}
+                        >
+                          {rec.isVisited ? '✓ 완주' : '상세 ▸'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="p-4 pt-2.5 border-t border-stone-200 shrink-0 bg-white">
+                <button
+                  type="button"
+                  onClick={() => setSelectedPassportTrack(null)}
+                  className="w-full py-3 bg-stone-100 hover:bg-stone-200 text-stone-800 font-black text-xs rounded-xl cursor-pointer transition border border-stone-300"
+                >
+                  닫기
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* 👥 1촌 명부 관리 전용 팝업 (추가 · 메모 수정 · 삭제) */}
+      {showCompanionManageModal && (() => {
+        const q = companionManageQuery.trim().toLowerCase();
+        const filteredCompanions = q
+          ? companions.filter(
+              (c) =>
+                c.companionName.toLowerCase().includes(q) ||
+                (c.memo && c.memo.toLowerCase().includes(q)) ||
+                (c.lastCourseName && c.lastCourseName.toLowerCase().includes(q))
+            )
+          : companions;
+
+        return (
+          <div
+            data-testid="modal-companion-manage"
+            className="fixed inset-0 bg-black/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-fadeIn"
+            style={{ zIndex: 9999 }}
+          >
+            <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl border border-emerald-200 overflow-hidden flex flex-col max-h-[88vh]">
+              <div className="bg-gradient-to-r from-emerald-700 to-teal-800 text-white p-4 flex items-center justify-between gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowCompanionManageModal(false)}
+                  className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-black cursor-pointer shrink-0"
+                >
+                  ← {isJapanese ? '戻る' : '이전'}
+                </button>
+                <h3 className="font-extrabold text-sm sm:text-base truncate">
+                  👥 {isJapanese ? 'ゴルフ仲間 名簿管理' : '1촌 명부 관리'} ({companions.length}명)
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowCompanionManageModal(false)}
+                  className="text-emerald-100 hover:text-white p-1 rounded-lg cursor-pointer shrink-0"
+                  aria-label="닫기"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-4 space-y-3 overflow-y-auto flex-1 text-stone-800">
+                {/* 1촌 직접 추가 */}
+                <div className="bg-emerald-50/70 p-3 rounded-2xl border border-emerald-200 space-y-2">
+                  <div className="text-xs font-black text-emerald-950">➕ 1촌 직접 추가</div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      data-testid="input-new-companion-name"
+                      value={newCompanionName}
+                      onChange={(e) => setNewCompanionName(e.target.value)}
+                      placeholder="동반자 이름 (2자 이상)"
+                      className="flex-1 min-w-0 px-3 py-2 bg-white border border-stone-300 rounded-xl text-xs font-bold focus:outline-none focus:border-emerald-600"
+                    />
+                    <button
+                      type="button"
+                      data-testid="btn-add-companion"
+                      onClick={() => {
+                        const clean = newCompanionName.trim();
+                        if (clean.length < 2) {
+                          setToastMsg('이름을 2글자 이상 입력해 주세요.');
+                          setTimeout(() => setToastMsg(''), 2500);
+                          return;
+                        }
+                        CompanionStorage.addOrUpdateCompanion(
+                          clean,
+                          undefined,
+                          undefined,
+                          newCompanionMemo.trim() || undefined
+                        );
+                        setCompanions(CompanionStorage.getCompanions());
+                        setNewCompanionName('');
+                        setNewCompanionMemo('');
+                        setToastMsg(`✅ '${clean}' 님이 1촌 명부에 추가되었습니다.`);
+                        setTimeout(() => setToastMsg(''), 2500);
+                      }}
+                      className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black rounded-xl cursor-pointer shrink-0"
+                    >
+                      추가
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={newCompanionMemo}
+                    onChange={(e) => setNewCompanionMemo(e.target.value)}
+                    placeholder="메모 (예: 동락클럽, 구력 3년 — 선택)"
+                    className="w-full px-3 py-1.5 bg-white border border-stone-200 rounded-xl text-[11px] font-bold placeholder:text-stone-400 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                {/* 검색 */}
+                {companions.length > 0 && (
+                  <input
+                    type="text"
+                    value={companionManageQuery}
+                    onChange={(e) => setCompanionManageQuery(e.target.value)}
+                    placeholder="🔍 1촌 이름 · 메모 검색"
+                    className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-xl text-xs font-bold focus:outline-none focus:border-emerald-500"
+                  />
+                )}
+
+                {/* 명단 목록 */}
+                {filteredCompanions.length === 0 ? (
+                  <div className="py-8 text-center text-xs font-bold text-stone-400">
+                    {companions.length === 0
+                      ? '등록된 1촌이 없습니다. 위에서 직접 추가하거나 QR로 연결하세요.'
+                      : '검색 결과가 없습니다.'}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {filteredCompanions.map((c) => {
+                      const isEditing = editingMemoId === c.id;
+                      return (
+                        <div
+                          key={c.id}
+                          className="p-3 rounded-2xl bg-stone-50 border border-stone-200 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs font-black text-stone-900 truncate">
+                                  {c.companionName}
+                                </span>
+                                <span className="text-[10px] font-black text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
+                                  {c.roundCount}회 동반
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-stone-500 font-medium truncate">
+                                {c.memo || c.lastCourseName || '메모 없음'}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (isEditing) {
+                                    setEditingMemoId(null);
+                                  } else {
+                                    setEditingMemoId(c.id);
+                                    setEditingMemoText(c.memo || '');
+                                  }
+                                }}
+                                className="px-2 py-1 rounded-lg bg-white hover:bg-stone-100 text-stone-700 border border-stone-300 text-[11px] font-bold cursor-pointer"
+                              >
+                                {isEditing ? '취소' : '✏️ 메모'}
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`btn-delete-companion-${c.id}`}
+                                onClick={() => {
+                                  CompanionStorage.removeCompanion(c.id);
+                                  setCompanions(CompanionStorage.getCompanions());
+                                  setToastMsg(`🗑️ '${c.companionName}' 님을 1촌 명부에서 삭제했습니다.`);
+                                  setTimeout(() => setToastMsg(''), 2500);
+                                }}
+                                className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-black cursor-pointer"
+                              >
+                                삭제
+                              </button>
+                            </div>
+                          </div>
+
+                          {isEditing && (
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={editingMemoText}
+                                onChange={(e) => setEditingMemoText(e.target.value)}
+                                placeholder="메모 입력"
+                                className="flex-1 px-2.5 py-1.5 bg-white border border-emerald-300 rounded-lg text-xs font-bold"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  CompanionStorage.updateCompanionMemo(c.id, editingMemoText);
+                                  setCompanions(CompanionStorage.getCompanions());
+                                  setEditingMemoId(null);
+                                  setToastMsg('💾 메모가 저장되었습니다.');
+                                  setTimeout(() => setToastMsg(''), 2000);
+                                }}
+                                className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black rounded-lg cursor-pointer"
+                              >
+                                저장
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="p-4 pt-2.5 border-t border-stone-200 shrink-0 bg-white">
+                <button
+                  type="button"
+                  onClick={() => setShowCompanionManageModal(false)}
+                  className="w-full py-3 bg-stone-100 hover:bg-stone-200 text-stone-800 font-black text-xs rounded-xl cursor-pointer transition border border-stone-300"
+                >
+                  닫기
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* 👑 회원번호 로그인 & 프로필 관리 모달 */}
       <KakaoLoginModal

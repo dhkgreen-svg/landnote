@@ -161,6 +161,20 @@ export const CompanionStorage = {
     return result;
   },
 
+  // 3-1. 1촌 명부 단건 삭제
+  removeCompanion(id: string): void {
+    const list = this.getCompanions().filter((c) => c.id !== id);
+    this.saveCompanions(list);
+  },
+
+  // 3-2. 1촌 메모 수정
+  updateCompanionMemo(id: string, memo: string): void {
+    const list = this.getCompanions().map((c) =>
+      c.id === id ? { ...c, memo: memo.trim() } : c
+    );
+    this.saveCompanions(list);
+  },
+
   // 4. 라운드 완료 시 자동 1촌 연결 & 누적 횟수 증가 (핵심 락인 로직)
   autoConnectRoundCompanions(session: RoundSession): Companionship[] {
     if (!session.players || session.players.length === 0) return [];
