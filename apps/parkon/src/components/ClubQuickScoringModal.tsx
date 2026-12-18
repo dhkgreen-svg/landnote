@@ -6605,7 +6605,7 @@ export function ClubQuickScoringModal({
                           className="w-full py-3.5 px-3 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-stone-950 font-black text-xs sm:text-sm rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition"
                         >
                           <Camera className="w-4 h-4 shrink-0" />
-                          <span>📐 네모 가이드 스캔 촬영 (A4 4등분·3:4 자동 크롭)</span>
+                          <span>📐 네모 가이드 스캔 촬영 (가로 4:3 · 세로 3:4 자동 크롭)</span>
                         </button>
 
                         <div className="grid grid-cols-2 gap-2.5">

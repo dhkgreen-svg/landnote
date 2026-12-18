@@ -49,9 +49,10 @@ const OCR_MODEL_CHAIN: Array<{
   thinkingBudget?: number;
   timeoutMs: number;
 }> = [
-  { model: 'gemini-3.8-flash', timeoutMs: 22000 },
-  { model: 'gemini-3.5-flash-lite', timeoutMs: 20000 },
-  { model: 'gemini-flash-latest', timeoutMs: 20000 },
+  { model: 'gemini-3.5-flash-lite', timeoutMs: 25000 },
+  { model: 'gemini-3.8-flash', timeoutMs: 20000 },
+  { model: 'gemini-3.5-flash', thinkingBudget: 0, timeoutMs: 28000 },
+  { model: 'gemini-flash-latest', timeoutMs: 22000 },
 ];
 
 let cachedDiscoveredModel: { name: string; expiresAt: number } | null = null;
@@ -198,15 +199,19 @@ async function callGeminiVisionForGroups(params: {
         if (groups.length > 0 && groups.some((g) => g.players.length > 0)) {
           return groups;
         }
+        console.warn('[scorecard-ocr] parsed 0 players from', candidate.model);
+      } else {
+        console.warn('[scorecard-ocr] model failed:', candidate.model, 'status=', res.status);
       }
 
       if (res.status === 404) {
         saw404 = true;
       }
 
-      if (res.status === 429 || res.status === 503 || res.status === 500 || res.status === 0) {
+      // 503/429 혼잡 시 같은 모델을 기다리며 재시도하지 않고 즉시 다음 백업 모델로 빠른 전환
+      if (res.status === 500 || res.status === 0) {
         if (retry === 0) {
-          await new Promise((r) => setTimeout(r, 400 + (params.indexOffset % 4) * 120));
+          await new Promise((r) => setTimeout(r, 300));
           continue;
         }
       }
@@ -236,6 +241,9 @@ async function callGeminiVisionForGroups(params: {
         if (groups.length > 0 && groups.some((g) => g.players.length > 0)) {
           return groups;
         }
+        console.warn('[scorecard-ocr] parsed 0 players from', discovered);
+      } else {
+        console.warn('[scorecard-ocr] model failed:', discovered, 'status=', res.status);
       }
     }
   }

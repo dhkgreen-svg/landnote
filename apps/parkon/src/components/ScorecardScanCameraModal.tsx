@@ -12,7 +12,7 @@ interface ScorecardScanCameraModalProps {
   existingCount?: number;
 }
 
-type CardOrientation = 'PORTRAIT_A6' | 'LANDSCAPE_A6';
+type CardOrientation = 'LANDSCAPE_4_3' | 'PORTRAIT_3_4';
 
 /**
  * 어두운 조명·저대비 스코어카드 자동 감마/명암비 보정 (1600px 크롭 후 호출)
@@ -93,7 +93,7 @@ export function ScorecardScanCameraModal({
   const guideRef = useRef<HTMLDivElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
-  const [orientation, setOrientation] = useState<CardOrientation>('PORTRAIT_A6');
+  const [orientation, setOrientation] = useState<CardOrientation>('LANDSCAPE_4_3');
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [isStarting, setIsStarting] = useState(false);
   const [flashActive, setFlashActive] = useState(false);
@@ -230,27 +230,27 @@ export function ScorecardScanCameraModal({
         <div className="flex items-center gap-1 bg-stone-900 p-1 rounded-xl border border-white/15">
           <button
             type="button"
-            data-testid="btn-scan-orientation-portrait"
-            onClick={() => setOrientation('PORTRAIT_A6')}
+            data-testid="btn-scan-orientation-landscape"
+            onClick={() => setOrientation('LANDSCAPE_4_3')}
             className={`px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer transition ${
-              orientation === 'PORTRAIT_A6'
+              orientation === 'LANDSCAPE_4_3'
                 ? 'bg-emerald-500 text-stone-950'
                 : 'text-stone-300 hover:text-white'
             }`}
           >
-            세로 A6 (1:1.41)
+            가로 4:3 (기본)
           </button>
           <button
             type="button"
-            data-testid="btn-scan-orientation-landscape"
-            onClick={() => setOrientation('LANDSCAPE_A6')}
+            data-testid="btn-scan-orientation-portrait"
+            onClick={() => setOrientation('PORTRAIT_3_4')}
             className={`px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer transition ${
-              orientation === 'LANDSCAPE_A6'
+              orientation === 'PORTRAIT_3_4'
                 ? 'bg-emerald-500 text-stone-950'
                 : 'text-stone-300 hover:text-white'
             }`}
           >
-            가로형 (1.41:1)
+            세로 3:4
           </button>
         </div>
 
@@ -303,13 +303,13 @@ export function ScorecardScanCameraModal({
             <div
               ref={guideRef}
               style={{
-                aspectRatio: orientation === 'PORTRAIT_A6' ? '1 / 1.414' : '1.414 / 1',
+                aspectRatio: orientation === 'LANDSCAPE_4_3' ? '4 / 3' : '3 / 4',
                 boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.56)',
               }}
               className={`relative z-10 rounded-2xl border-2 border-dashed border-emerald-400/90 transition-all duration-200 flex items-center justify-center ${
-                orientation === 'PORTRAIT_A6'
-                  ? 'w-[76vw] max-w-[360px] max-h-[68vh]'
-                  : 'w-[90vw] max-w-[480px] max-h-[58vh]'
+                orientation === 'LANDSCAPE_4_3'
+                  ? 'w-[92vw] max-w-[500px] max-h-[60vh]'
+                  : 'w-[76vw] max-w-[360px] max-h-[68vh]'
               }`}
             >
               {/* 네 모서리 L자 강조 브래킷 */}
@@ -337,7 +337,7 @@ export function ScorecardScanCameraModal({
         <button
           type="button"
           onClick={() =>
-            setOrientation((prev) => (prev === 'PORTRAIT_A6' ? 'LANDSCAPE_A6' : 'PORTRAIT_A6'))
+            setOrientation((prev) => (prev === 'LANDSCAPE_4_3' ? 'PORTRAIT_3_4' : 'LANDSCAPE_4_3'))
           }
           className="px-3 py-2.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-200 text-xs font-black flex items-center gap-1 cursor-pointer"
         >
