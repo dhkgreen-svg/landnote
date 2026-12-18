@@ -16,6 +16,7 @@ import { calculateTier, getUserCompleted9Holes } from '@/lib/courseBlockTier';
 import { GeoCountryService, ServiceCountry, ServiceLanguage } from '@/lib/geoCountryService';
 import { useSportMode } from '@/lib/sportMode';
 import { GolfRulesModal } from './GolfRulesModal';
+import { useBackHandler } from '@/lib/backNavigation';
 
 interface NavGuardInfo {
   url: string;
@@ -49,6 +50,7 @@ export function Header() {
   const [userProfile, setUserProfile] = useState<any>(null);
   const [memberCode, setMemberCode] = useState<string>('');
   const [pendingGuard, setPendingGuard] = useState<NavGuardInfo | null>(null);
+  useBackHandler(Boolean(pendingGuard), () => setPendingGuard(null));
   const [showLoginTip, setShowLoginTip] = useState(false);
   const [tipUserName, setTipUserName] = useState('');
 
@@ -156,7 +158,7 @@ export function Header() {
         } catch {}
         sp.delete('line_auth_profile');
         const nextUrl = window.location.pathname + (sp.toString() ? `?${sp.toString()}` : '');
-        window.history.replaceState({}, '', nextUrl);
+        window.history.replaceState(window.history.state ?? {}, '', nextUrl);
       }
     }
 

@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Lightbulb, ThumbsUp, Edit3, X, CheckCircle2, Sparkles } from 'lucide-react';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
+import { useBackHandler } from '@/lib/backNavigation';
 
 interface TipCardProps {
   hole: number;
@@ -94,6 +95,7 @@ export function TipCard({ hole, tip, courseLabel, onSaveTip }: TipCardProps) {
   const [upvotes, setUpvotes] = useState(0);
   const [voted, setVoted] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  useBackHandler(isModalOpen, () => setIsModalOpen(false));
   const [inputTip, setInputTip] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 

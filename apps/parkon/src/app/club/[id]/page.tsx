@@ -68,6 +68,7 @@ import {
   TournamentTieRuleAccordion,
 } from '@/components/BackCountRuleAndModals';
 import { DEFAULT_TIE_RULE, PlayoffResolution, TournamentTieRule } from '@/lib/backCountEngine';
+import { navigateBackOneStep, useBackHandler } from '@/lib/backNavigation';
 import { TournamentTimelineBar } from '@/components/TournamentTimelineBar';
 
 const MEMBERS_10P: ClubPlayer[] = [
@@ -287,6 +288,19 @@ function ClubRoomDetailContent() {
   const [managerPhotoCaption, setManagerPhotoCaption] = useState<string>('');
   const [managerPhotoDataUrl, setManagerPhotoDataUrl] = useState<string>('');
   const [managerPhotoSaved, setManagerPhotoSaved] = useState<boolean>(false);
+
+  // 3중 뒤로가기 LIFO 팝업 스택 연동 (열린 팝업/단계별 화면 1단계씩 복귀)
+  useBackHandler(showManagerConsoleModal, () => setShowManagerConsoleModal(false));
+  useBackHandler(showLeaderboardModal, () => setShowLeaderboardModal(false));
+  useBackHandler(showAutoGroupModal, () => setShowAutoGroupModal(false));
+  useBackHandler(Boolean(showAutoGroupModal && modalStep === 'PREVIEW'), () => setModalStep('CONFIG'));
+  useBackHandler(Boolean(movingPlayer), () => setMovingPlayer(null));
+  useBackHandler(showJoinModal, () => setShowJoinModal(false));
+  useBackHandler(showPaymentConfigModal, () => setShowPaymentConfigModal(false));
+  useBackHandler(showRulesModal, () => setShowRulesModal(false));
+  useBackHandler(showAwardConfigModal, () => setShowAwardConfigModal(false));
+  useBackHandler(showLuckyDrawModal, () => setShowLuckyDrawModal(false));
+  useBackHandler(showManagerPhotoModal, () => setShowManagerPhotoModal(false));
   const [photoCommentDraft, setPhotoCommentDraft] = useState<Record<string, string>>({});
   const [fieldPhotoFeed, setFieldPhotoFeed] = useState<
     Array<{
@@ -3547,7 +3561,7 @@ ${origin}/club/${room.id}`;
         </div>
       )}
     </div>
-  );
+    );
   };
 
   // 👑 [대표님 절대 표준] 총무 전용 관제 센터 (실시간 경기 관제 + 수납/시상/모니터링)
@@ -3890,13 +3904,7 @@ ${origin}/club/${room.id}`;
       <div className="flex items-center justify-between bg-white rounded-2xl p-3 shadow-xs border border-stone-200">
         <button
           type="button"
-          onClick={() => {
-            if (typeof window !== 'undefined' && window.history.length > 1) {
-              router.back();
-            } else {
-              router.push('/club?tab=tournaments');
-            }
-          }}
+          onClick={() => navigateBackOneStep(router, '/club?tab=tournaments')}
           className="flex items-center gap-1 text-xs font-black text-stone-700 hover:text-stone-900 transition active:scale-95 cursor-pointer"
         >
           <ChevronLeft className="w-4 h-4" />
@@ -3925,13 +3933,7 @@ ${origin}/club/${room.id}`;
           {/* 대표님 요청: 상단 우측 닫기 (X) 버튼 누르면 항상 직전 화면으로 복귀 */}
           <button
             type="button"
-            onClick={() => {
-              if (typeof window !== 'undefined' && window.history.length > 1) {
-                router.back();
-              } else {
-                router.push('/club?tab=tournaments');
-              }
-            }}
+            onClick={() => navigateBackOneStep(router, '/club?tab=tournaments')}
             className="p-1.5 text-stone-400 hover:text-stone-700 hover:bg-stone-100 rounded-xl transition cursor-pointer flex items-center justify-center"
             title={isJapanese ? '閉じる (前の画面へ)' : '닫기 (이전 화면으로)'}
           >

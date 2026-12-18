@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useBackHandler } from '@/lib/backNavigation';
 
 interface ChapterCutDiagramProps {
   chapterId: string;
@@ -11,6 +12,7 @@ interface ChapterCutDiagramProps {
 function Ch2Cut1Diagram({ isJapanese }: { isJapanese?: boolean }) {
   const [viewMode, setViewMode] = useState<'comic' | 'diagram'>(isJapanese ? 'diagram' : 'comic');
   const [isZoomed, setIsZoomed] = useState(false);
+  useBackHandler(isZoomed, () => setIsZoomed(false));
 
   return (
     <div className="w-full bg-stone-900 rounded-2xl overflow-hidden border-2 border-emerald-500/80 shadow-md p-3 text-white space-y-2.5">

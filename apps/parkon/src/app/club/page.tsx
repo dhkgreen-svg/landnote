@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useSportMode } from '@/lib/sportMode';
@@ -59,6 +59,7 @@ import { ClubChronicleManageModal } from '@/components/ClubChronicleManageModal'
 import { ClubMagazineTimelineModal } from '@/components/ClubMagazineTimelineModal';
 import { ClubDuesEditorPanel, type DuesEditorTabType } from '@/components/ClubDuesEditorPanel';
 import { ClubGameFeeModal } from '@/components/ClubGameFeeModal';
+import { TournamentTimelineBar } from '@/components/TournamentTimelineBar';
 import { CompanionStorage, Companionship, CompanionLightningRound } from '@/lib/companionStorage';
 import { ParkOnStorage } from '@/lib/storage';
 import { DEFAULT_COURSES } from '@/lib/defaultCourses';
@@ -67,8 +68,7 @@ import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { getCourseDualName } from '@/lib/courseLocalization';
 import { calculateTier, getUserCompleted9Holes } from '@/lib/courseBlockTier';
 import { DiamondTierBadge } from '@/components/DiamondTierBadge';
-import { TournamentTimelineBar } from '@/components/TournamentTimelineBar';
-import { useBackHandler } from '@/lib/backNavigation';
+import { navigateBackOneStep, useBackHandler } from '@/lib/backNavigation';
 import {
   findDuplicateChronicleMap,
   formatChronicleCourseTitle,
@@ -147,6 +147,25 @@ export default function ClubGatheringHomePage() {
   // 대회 개설 모달 호출 출처 ('HUB' | 'MANAGING_CLUB' | 'CLUB_GATHERING')
   const [createModalSource, setCreateModalSource] = useState<'HUB' | 'MANAGING_CLUB' | 'CLUB_GATHERING'>('HUB');
 
+  type ClubViewSnapshot = {
+    activeHubTab: 'CLUBS' | 'TOURNAMENTS' | 'FLASH';
+    clubSubTab: 'SHORTCUT' | 'CREATE' | 'BROWSE';
+    flashSubTab: '1CHON' | 'CLUB_ONLY';
+    tournamentViewMode: 'CREATE' | 'LIVE_BOARD';
+  };
+  const [clubViewHistory, setClubViewHistory] = useState<ClubViewSnapshot[]>([]);
+  const clubViewHistoryRef = useRef<ClubViewSnapshot[]>([]);
+  clubViewHistoryRef.current = clubViewHistory;
+  const popClubViewHistoryRef = useRef<() => void>(() => {});
+  useBackHandler(clubViewHistory.length > 0, () => popClubViewHistoryRef.current());
+
+  const currentViewRef = useRef<ClubViewSnapshot>({
+    activeHubTab: 'CLUBS',
+    clubSubTab: 'SHORTCUT',
+    flashSubTab: '1CHON',
+    tournamentViewMode: 'LIVE_BOARD',
+  });
+
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -217,12 +236,12 @@ export default function ClubGatheringHomePage() {
   const [editClubDescription, setEditClubDescription] = useState<string>('');
   const [showClubEditCourseSearchModal, setShowClubEditCourseSearchModal] = useState<boolean>(false);
   const [clubEditCourseQuery, setClubEditCourseQuery] = useState<string>('');
-  useBackHandler(showClubEditCourseSearchModal, () => setShowClubEditCourseSearchModal(false));
   useBackHandler(Boolean(clubSettingModal), () => {
     setClubSettingModal(null);
     setIsEditingClubInfo(false);
     setShowClubEditCourseSearchModal(false);
   });
+  useBackHandler(showClubEditCourseSearchModal, () => setShowClubEditCourseSearchModal(false));
   const [confirmLeaveTarget, setConfirmLeaveTarget] = useState<ParkGolfClub | null>(null);
   const [confirmDeleteClubTarget, setConfirmDeleteClubTarget] = useState<ParkGolfClub | null>(null);
   const [memberRemoveTarget, setMemberRemoveTarget] = useState<{ clubId: string; clubName: string; memberId: string; memberName: string } | null>(null);
@@ -427,11 +446,11 @@ export default function ClubGatheringHomePage() {
     isSenior: boolean;
     role: string;
     customRoleName: string;
+    hasActingManagerPermission: boolean;
     canRemove: boolean;
     duesPeriodKey: string;
     duesPaid: boolean;
     duesAmount: string;
-    hasActingManagerPermission: boolean;
     duesDraft: Record<string, { paid: boolean; amount: number }>;
   } | null>(null);
   useBackHandler(Boolean(memberManageModal), () => setMemberManageModal(null));
@@ -662,8 +681,6 @@ export default function ClubGatheringHomePage() {
   const [newApplicantName, setNewApplicantName] = useState('');
   const [newApplicantGender, setNewApplicantGender] = useState<'M' | 'F'>('M');
   const [bulkApplicantText, setBulkApplicantText] = useState('');
-  useBackHandler(Boolean(recruitPolicyPopup), () => setRecruitPolicyPopup(null));
-  useBackHandler(showApplicantManageModal, () => setShowApplicantManageModal(false));
   const appendUniquePreApplicants = (entries: Array<{ name: string; gender?: 'M' | 'F' }>): number => {
     let addedCount = 0;
     setPreApplicants((prev) => {
@@ -818,6 +835,111 @@ export default function ClubGatheringHomePage() {
     playerName: string;
   } | null>(null);
 
+  currentViewRef.current = {
+    activeHubTab,
+    clubSubTab,
+    flashSubTab,
+    tournamentViewMode,
+  };
+
+  const syncClubTabUrlAndStorage = (tab: 'CLUBS' | 'TOURNAMENTS' | 'FLASH') => {
+    if (typeof window === 'undefined') return;
+    try {
+      localStorage.setItem('parkon_club_active_tab', tab);
+      const url = new URL(window.location.href);
+      url.searchParams.set('tab', tab.toLowerCase());
+      window.history.replaceState(window.history.state ?? {}, '', url.toString());
+    } catch {
+      // ignore
+    }
+  };
+
+  const transitionClubView = (next: Partial<ClubViewSnapshot>) => {
+    const prev = currentViewRef.current;
+    const target: ClubViewSnapshot = {
+      activeHubTab: next.activeHubTab ?? prev.activeHubTab,
+      clubSubTab: next.clubSubTab ?? prev.clubSubTab,
+      flashSubTab: next.flashSubTab ?? prev.flashSubTab,
+      tournamentViewMode: next.tournamentViewMode ?? prev.tournamentViewMode,
+    };
+    if (
+      target.activeHubTab === prev.activeHubTab &&
+      target.clubSubTab === prev.clubSubTab &&
+      target.flashSubTab === prev.flashSubTab &&
+      target.tournamentViewMode === prev.tournamentViewMode
+    ) {
+      return;
+    }
+    const nextHist = [...clubViewHistoryRef.current, prev].slice(-15);
+    clubViewHistoryRef.current = nextHist;
+    setClubViewHistory(nextHist);
+    currentViewRef.current = target;
+    setActiveHubTab(target.activeHubTab);
+    setClubSubTab(target.clubSubTab);
+    setFlashSubTab(target.flashSubTab);
+    setTournamentViewMode(target.tournamentViewMode);
+    if (target.activeHubTab !== prev.activeHubTab) {
+      syncClubTabUrlAndStorage(target.activeHubTab);
+    }
+  };
+
+  const popClubViewHistory = () => {
+    const hist = clubViewHistoryRef.current;
+    if (hist.length === 0) return;
+    const prev = hist[hist.length - 1];
+    const remaining = hist.slice(0, -1);
+    clubViewHistoryRef.current = remaining;
+    setClubViewHistory(remaining);
+    const currTab = currentViewRef.current.activeHubTab;
+    currentViewRef.current = prev;
+    setActiveHubTab(prev.activeHubTab);
+    setClubSubTab(prev.clubSubTab);
+    setFlashSubTab(prev.flashSubTab);
+    setTournamentViewMode(prev.tournamentViewMode);
+    if (prev.activeHubTab !== currTab) {
+      syncClubTabUrlAndStorage(prev.activeHubTab);
+    }
+  };
+  popClubViewHistoryRef.current = popClubViewHistory;
+
+  const handleCloseCreateModal = () => {
+    setShowApplicantManageModal(false);
+    setRecruitPolicyPopup(null);
+    setShowCreateModal(false);
+    if (createModalSource === 'MANAGING_CLUB' && tournamentClubId) {
+      const cl = clubs.find((c) => c.id === tournamentClubId);
+      if (cl) setManagingClub(cl);
+    } else if (createModalSource === 'CLUB_GATHERING' && tournamentClubId) {
+      const cl = clubs.find((c) => c.id === tournamentClubId);
+      if (cl) setClubGatheringModal(cl);
+    }
+  };
+
+  // All previously unhooked modals + multi-step wizard (strict LIFO order)
+  useBackHandler(showCreateClubModal, () => setShowCreateClubModal(false));
+  useBackHandler(showClubBrowseModal, () => setShowClubBrowseModal(false));
+  useBackHandler(Boolean(applyingClub), () => setApplyingClub(null));
+  useBackHandler(showCreateModal, handleCloseCreateModal);
+  useBackHandler(
+    Boolean(showCreateModal && tournamentWizardStep > 1),
+    () => setTournamentWizardStep((prev) => (prev === 3 ? 2 : 1))
+  );
+  useBackHandler(Boolean(recruitPolicyPopup), () => setRecruitPolicyPopup(null));
+  useBackHandler(showApplicantManageModal, () => setShowApplicantManageModal(false));
+  useBackHandler(showOpponentClubPicker, () => setShowOpponentClubPicker(false));
+  useBackHandler(showCreateFeeModal, () => setShowCreateFeeModal(false));
+  useBackHandler(showCreateGameModeModal, () => setShowCreateGameModeModal(false));
+  useBackHandler(showCreateRulesModal, () => setShowCreateRulesModal(false));
+  useBackHandler(Boolean(editingRoom), () => setEditingRoom(null));
+  useBackHandler(Boolean(roomToDelete), () => setRoomToDelete(null));
+  useBackHandler(Boolean(aliasTargetClub), () => setAliasTargetClub(null));
+  useBackHandler(Boolean(inviteModalClub), () => setInviteModalClub(null));
+  useBackHandler(showCreate1ChonModal, () => setShowCreate1ChonModal(false));
+  useBackHandler(showCreateClubFlashModal, () => setShowCreateClubFlashModal(false));
+  useBackHandler(Boolean(previewRoom), () => setPreviewRoom(null));
+  useBackHandler(Boolean(createdSuccessRoom), () => setCreatedSuccessRoom(null));
+  useBackHandler(showCourseSearchModal, () => setShowCourseSearchModal(false));
+
   useEffect(() => {
     if (isJapanese) {
       if (!ltnNotes || ltnNotes === '2인 이상 모이면 바로 출발합니다!') {
@@ -938,12 +1060,12 @@ export default function ClubGatheringHomePage() {
 
     const list = ParkOnStorage.getAllCourses();
     setAllCourses(list);
-    const filteredList = list.filter((c) => {
+    const modeList = list.filter((c) => {
       const looksRegularGolf =
         c.sportType === 'GOLF' || /(cc$|cc\s|컨트리클럽|골프클럽)/i.test(c.name || '');
       return sportMode === 'GOLF' ? looksRegularGolf : !looksRegularGolf;
     });
-    const effectiveList = filteredList.length > 0 ? filteredList : list;
+    const effectiveList = modeList.length > 0 ? modeList : list;
     const homeCourseId = ParkOnStorage.getHomeCourseId();
     if (homeCourseId && effectiveList.some((c) => c.id === homeCourseId)) {
       setSelectedCourseId(homeCourseId);
@@ -1030,23 +1152,11 @@ export default function ClubGatheringHomePage() {
   };
 
   const handleTabSwitch = (tab: 'CLUBS' | 'TOURNAMENTS' | 'FLASH') => {
-    setActiveHubTab(tab);
-    if (tab === 'TOURNAMENTS') {
-      // 일반 회원은 항상 '실시간 전광판'으로 우선 진입 (대회 개설 센터 강제 진입 차단)
-      if (!isAnyClubExecutive()) {
-        setTournamentViewMode('LIVE_BOARD');
-      }
-    }
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem('parkon_club_active_tab', tab);
-        const url = new URL(window.location.href);
-        url.searchParams.set('tab', tab.toLowerCase());
-        window.history.replaceState({}, '', url.toString());
-      } catch (e) {
-        // ignore
-      }
-    }
+    const forceLiveBoard = tab === 'TOURNAMENTS' && !isAnyClubExecutive();
+    transitionClubView({
+      activeHubTab: tab,
+      ...(forceLiveBoard ? { tournamentViewMode: 'LIVE_BOARD' } : {}),
+    });
   };
 
   // 모바일 / 카카오톡 인앱 브라우저 완벽 호환 클립보드 복사 함수
@@ -1089,37 +1199,53 @@ export default function ClubGatheringHomePage() {
     }
   };
 
-  const isCourseMatchingSport = (c: { sportType?: string; name?: string }) => {
+  const isCourseMatchingSport = (course: Course, mode: 'PARK' | 'GOLF'): boolean => {
     const looksRegularGolf =
-      c.sportType === 'GOLF' || /(cc$|cc\s|컨트리클럽|골프클럽)/i.test(c.name || '');
-    return sportMode === 'GOLF' ? looksRegularGolf : !looksRegularGolf;
+      course.sportType === 'GOLF' || /(cc$|cc\s|컨트리클럽|골프클럽)/i.test(course.name || '');
+    return mode === 'GOLF' ? looksRegularGolf : !looksRegularGolf;
   };
-  const modeFilteredCourses = allCourses.filter(isCourseMatchingSport);
+  const modeFilteredCourses = allCourses.filter((c) => isCourseMatchingSport(c, sportMode));
   const safeCoursePool = modeFilteredCourses.length > 0 ? modeFilteredCourses : allCourses;
 
-  // 사용자가 실제로 홈구장 등록·클럽 홈구장 지정·라운드 방문한 적 있는 구장만 최대 4개 추출 (타 구장/일반 골프장 배제)
-  const mySavedQuickCourses = (() => {
-    const candidateIds: string[] = [];
-    const pushId = (id?: string) => {
-      if (id && !candidateIds.includes(id)) candidateIds.push(id);
-    };
-    pushId(ParkOnStorage.getHomeCourseId() || undefined);
-    clubs.filter((c) => myClubIds.includes(c.id)).forEach((c) => pushId(c.homeCourseId));
-    ParkOnStorage.getCompletedRounds()
-      .filter((r) => !r.isVirtual && r.courseId)
-      .forEach((r) => pushId(r.courseId));
-    return candidateIds
-      .map((id) => modeFilteredCourses.find((c) => c.id === id))
-      .filter((c): c is NonNullable<typeof c> => Boolean(c))
-      .slice(0, 4);
-  })();
-
-  const selectedCourse = safeCoursePool.find((c) => c.id === selectedCourseId) || safeCoursePool[0] || DEFAULT_COURSES[0];
-  const ltnSelectedCourse = safeCoursePool.find((c) => c.id === ltnCourseId) || safeCoursePool[0] || DEFAULT_COURSES[0];
-  const clubFlashSelectedCourse = safeCoursePool.find((c) => c.id === clubFlashCourseId) || safeCoursePool[0] || DEFAULT_COURSES[0];
-  const newClubSelectedCourse = safeCoursePool.find((c) => c.id === newClubHomeCourseId) || safeCoursePool[0] || DEFAULT_COURSES[0];
+  const selectedCourse =
+    safeCoursePool.find((c) => c.id === selectedCourseId) || safeCoursePool[0] || DEFAULT_COURSES[0];
+  const ltnSelectedCourse =
+    safeCoursePool.find((c) => c.id === ltnCourseId) || safeCoursePool[0] || DEFAULT_COURSES[0];
+  const clubFlashSelectedCourse =
+    safeCoursePool.find((c) => c.id === clubFlashCourseId) || safeCoursePool[0] || DEFAULT_COURSES[0];
+  const newClubSelectedCourse =
+    safeCoursePool.find((c) => c.id === newClubHomeCourseId) || safeCoursePool[0] || DEFAULT_COURSES[0];
   const totalNumCourses = selectedCourse.totalCourses || Math.max(1, Math.round(selectedCourse.totalHoles / 9));
   const availableLetters = COURSE_LETTERS.slice(0, totalNumCourses);
+
+  // 사용자가 실제로 저장(홈구장·클럽 홈구장)하거나 라운드한 구장만 원터치 칩으로 노출 (미방문 추천·타종목 CC 차단)
+  const mySavedQuickCourses: Course[] = (() => {
+    if (typeof window === 'undefined') return [];
+    const seenIds = new Set<string>();
+    const candidateIds: string[] = [];
+    const homeId = ParkOnStorage.getHomeCourseId();
+    if (homeId) candidateIds.push(homeId);
+    clubs
+      .filter((c) => myClubIds.includes(c.id))
+      .forEach((c) => {
+        if (c.homeCourseId) candidateIds.push(c.homeCourseId);
+      });
+    try {
+      ParkOnStorage.getCompletedRounds()
+        .filter((r) => !r.isVirtual && r.courseId)
+        .forEach((r) => candidateIds.push(r.courseId));
+    } catch {}
+    const resolved: Course[] = [];
+    candidateIds.forEach((cid) => {
+      if (!cid || seenIds.has(cid)) return;
+      const found = modeFilteredCourses.find((c) => c.id === cid);
+      if (found) {
+        seenIds.add(cid);
+        resolved.push(found);
+      }
+    });
+    return resolved.slice(0, 4);
+  })();
 
   const handleCourseChange = (courseId: string) => {
     setSelectedCourseId(courseId);
@@ -1152,7 +1278,7 @@ export default function ClubGatheringHomePage() {
     setShowCourseSearchModal(false);
   };
 
-  // 전국 구장 검색 필터링 (종목 격리 + 구장명, 지역, 무공백 매칭)
+  // 전국 구장 검색 필터링 (현재 종목 전용 필터 + 구장명, 지역, 무공백 매칭)
   const filteredSearchCourses = safeCoursePool.filter((c) => {
     if (courseRegionFilter !== '전체') {
       if (!c.region.includes(courseRegionFilter)) return false;
@@ -1246,7 +1372,8 @@ export default function ClubGatheringHomePage() {
   // ========================================================
   const handleCreateRoom = (e: React.FormEvent) => {
     e.preventDefault();
-    const course = safeCoursePool.find((c) => c.id === selectedCourseId) || safeCoursePool[0] || DEFAULT_COURSES[0];
+    const course =
+      safeCoursePool.find((c) => c.id === selectedCourseId) || safeCoursePool[0] || DEFAULT_COURSES[0];
     const linkedClub = clubs.find((c) => c.id === tournamentClubId);
 
     // 대항전 참가 클럽 목록 정리
@@ -1321,7 +1448,9 @@ export default function ClubGatheringHomePage() {
       prelimSlotCount: tournamentFormat === 'PRELIM_FINAL' ? prelimSlotCount : undefined,
       advanceTopN: tournamentFormat === 'PRELIM_FINAL' ? advanceTopN : undefined,
       prelim2AdvanceTopN:
-        tournamentFormat === 'PRELIM_FINAL' && prelimRoundCount === 2 ? prelim2AdvanceTopN : undefined,
+        tournamentFormat === 'PRELIM_FINAL' && prelimRoundCount === 2
+          ? prelim2AdvanceTopN
+          : undefined,
     });
 
     setRooms(ClubStorage.getAllRooms());
@@ -1347,8 +1476,7 @@ export default function ClubGatheringHomePage() {
       handleCourseChange(club.homeCourseId);
     }
     setHostName(club.managerName || '총무');
-    setActiveHubTab('TOURNAMENTS');
-    setTournamentViewMode('CREATE');
+    transitionClubView({ activeHubTab: 'TOURNAMENTS', tournamentViewMode: 'CREATE' });
     setShowCreateModal(true);
   };
 
@@ -1373,8 +1501,7 @@ export default function ClubGatheringHomePage() {
     const hostName = hostClub ? hostClub.name.replace(' 파크골프 클럽', '').replace(' 클럽', '') : '우리 클럽';
     setTitle(`${hostName} 클럽 대항전 ⚔️`);
     setCreateModalSource('HUB');
-    handleTabSwitch('TOURNAMENTS');
-    setTournamentViewMode('CREATE');
+    transitionClubView({ activeHubTab: 'TOURNAMENTS', tournamentViewMode: 'CREATE' });
     setShowCreateModal(true);
   };
 
@@ -1392,8 +1519,7 @@ export default function ClubGatheringHomePage() {
     setSelectedLetters(['A', 'B', 'C', 'D']);
     setTournamentClubId('');
     setCreateModalSource('HUB');
-    handleTabSwitch('TOURNAMENTS');
-    setTournamentViewMode('CREATE');
+    transitionClubView({ activeHubTab: 'TOURNAMENTS', tournamentViewMode: 'CREATE' });
     setShowCreateModal(true);
   };
 
@@ -1849,6 +1975,7 @@ ${shareUrl}`;
     refreshAllData();
     setShowCreateClubModal(false);
     setClubSubTab('SHORTCUT');
+    syncClubTabUrlAndStorage('CLUBS');
     showToast(`🎉 '${created.name}' 클럽이 비공개(기본)로 창단되었습니다!`);
   };
 
@@ -2150,8 +2277,7 @@ ${shareUrl}`;
     ClubStorage.saveRoom(newRoom);
     refreshAllData();
     setManagingClub(null);
-    setActiveHubTab('TOURNAMENTS');
-    setTournamentViewMode('LIVE_BOARD');
+    transitionClubView({ activeHubTab: 'TOURNAMENTS', tournamentViewMode: 'LIVE_BOARD' });
     setJustCreatedId(newRoom.id);
     setCreatedSuccessRoom(newRoom);
     setCopiedSuccessInvite(false);
@@ -2576,13 +2702,7 @@ ${shareUrl}`;
           </Link>
           <button
             type="button"
-            onClick={() => {
-              if (typeof window !== 'undefined' && window.history.length > 1) {
-                router.back();
-              } else {
-                router.push('/');
-              }
-            }}
+            onClick={() => navigateBackOneStep(router, '/')}
             className="p-1.5 text-stone-400 hover:text-white hover:bg-white/10 rounded-xl transition cursor-pointer shrink-0"
             title={isJapanese ? "閉じる" : "닫기"}
           >
@@ -2708,7 +2828,7 @@ ${shareUrl}`;
           <div className="bg-white p-1.5 rounded-2xl border-2 border-stone-200 shadow-xs grid grid-cols-3 gap-1.5">
             <button
               type="button"
-              onClick={() => setClubSubTab('SHORTCUT')}
+              onClick={() => transitionClubView({ activeHubTab: 'CLUBS', clubSubTab: 'SHORTCUT' })}
               className={`relative py-2 px-1 rounded-xl text-xs font-black transition flex flex-col items-center justify-center gap-1 cursor-pointer border ${
                 clubSubTab === 'SHORTCUT'
                   ? 'bg-gradient-to-b from-emerald-600 to-emerald-800 text-white border-emerald-900 shadow-md ring-2 ring-emerald-400/40'
@@ -2729,7 +2849,7 @@ ${shareUrl}`;
 
             <button
               type="button"
-              onClick={() => setClubSubTab('CREATE')}
+              onClick={() => transitionClubView({ activeHubTab: 'CLUBS', clubSubTab: 'CREATE' })}
               className={`py-2 px-1 rounded-xl text-xs font-black transition flex flex-col items-center justify-center gap-1 cursor-pointer border ${
                 clubSubTab === 'CREATE'
                   ? 'bg-gradient-to-b from-amber-500 to-amber-700 text-stone-950 border-amber-800 shadow-md ring-2 ring-amber-300/60'
@@ -2743,7 +2863,7 @@ ${shareUrl}`;
             <button
               type="button"
               onClick={() => {
-                setClubSubTab('BROWSE');
+                transitionClubView({ activeHubTab: 'CLUBS', clubSubTab: 'BROWSE' });
                 setShowClubBrowseModal(true);
               }}
               className={`py-2 px-1 rounded-xl text-xs font-black transition flex flex-col items-center justify-center gap-1 cursor-pointer border ${
@@ -2909,7 +3029,7 @@ ${shareUrl}`;
                     <div className="flex items-center justify-center gap-2 pt-1">
                       <button
                         type="button"
-                        onClick={() => setClubSubTab('CREATE')}
+                        onClick={() => transitionClubView({ activeHubTab: 'CLUBS', clubSubTab: 'CREATE' })}
                         className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-stone-950 text-xs font-black rounded-xl cursor-pointer shadow-xs transition active:scale-95"
                       >
                         + {isJapanese ? '新クラブ創設' : '새 클럽 창단하기'}
@@ -2917,7 +3037,7 @@ ${shareUrl}`;
                       <button
                         type="button"
                         onClick={() => {
-                          setClubSubTab('BROWSE');
+                          transitionClubView({ activeHubTab: 'CLUBS', clubSubTab: 'BROWSE' });
                           setShowClubBrowseModal(true);
                         }}
                         className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black rounded-xl cursor-pointer shadow-xs transition active:scale-95"
@@ -3108,8 +3228,7 @@ ${shareUrl}`;
                               data-testid={`btn-club-flash-${club.id}`}
                               onClick={() => {
                                 setSelectedFlashClubId(club.id);
-                                setFlashSubTab('CLUB_ONLY');
-                                setActiveHubTab('FLASH');
+                                transitionClubView({ activeHubTab: 'FLASH', flashSubTab: 'CLUB_ONLY' });
                               }}
                               className="relative py-2.5 px-1.5 bg-gradient-to-r from-sky-600 to-indigo-700 hover:from-sky-700 hover:to-indigo-800 active:scale-95 text-white font-black text-xs rounded-xl shadow-xs transition flex flex-col sm:flex-row items-center justify-center gap-1 cursor-pointer text-center"
                               title={isJapanese ? "クラブメンバー専用 招集ラウンド" : "우리 클럽 회원 전용 번개치기 개설 및 참가"}
@@ -3170,8 +3289,7 @@ ${shareUrl}`;
                               data-testid={`btn-club-flash-${club.id}`}
                               onClick={() => {
                                 setSelectedFlashClubId(club.id);
-                                setFlashSubTab('CLUB_ONLY');
-                                setActiveHubTab('FLASH');
+                                transitionClubView({ activeHubTab: 'FLASH', flashSubTab: 'CLUB_ONLY' });
                               }}
                               className="relative py-2.5 px-1.5 bg-gradient-to-r from-sky-600 to-indigo-700 hover:from-sky-700 hover:to-indigo-800 active:scale-95 text-white font-black text-xs rounded-xl shadow-xs transition flex flex-col sm:flex-row items-center justify-center gap-1 cursor-pointer text-center"
                               title={isJapanese ? "クラブメンバー専用 招集ラウンドを確認" : "우리 클럽 전용 번개치기 확인 및 참가"}
@@ -3562,7 +3680,7 @@ ${shareUrl}`;
                       </div>
                       <button
                         type="button"
-                        onClick={() => setClubSubTab('CREATE')}
+                        onClick={() => transitionClubView({ activeHubTab: 'CLUBS', clubSubTab: 'CREATE' })}
                         className="px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 text-stone-950 font-black text-xs rounded-xl shadow-xs active:scale-95 cursor-pointer"
                       >
                         {isJapanese ? '➕ 新クラブを直接創設' : '➕ 새 클럽 직접 창단하기'}
@@ -3739,7 +3857,7 @@ ${shareUrl}`;
                   showToast(isJapanese ? '🔒 大会の開設はクラブ総務および役員専用の権限です。一般会員はリアルタイム電光掲示板から大会に参加できます。' : '🔒 대회 개설은 클럽 총무 및 임원진 전용 권한입니다. 일반 회원은 실시간 전광판을 통해 대회에 참가하실 수 있습니다.');
                   return;
                 }
-                setTournamentViewMode('CREATE');
+                transitionClubView({ activeHubTab: 'TOURNAMENTS', tournamentViewMode: 'CREATE' });
               }}
               className={`py-2.5 px-3 rounded-xl text-xs font-black transition flex items-center justify-center gap-1.5 cursor-pointer border ${
                 tournamentViewMode === 'CREATE'
@@ -3754,7 +3872,7 @@ ${shareUrl}`;
             </button>
             <button
               type="button"
-              onClick={() => setTournamentViewMode('LIVE_BOARD')}
+              onClick={() => transitionClubView({ activeHubTab: 'TOURNAMENTS', tournamentViewMode: 'LIVE_BOARD' })}
               className={`py-2.5 px-3 rounded-xl text-xs font-black transition flex items-center justify-center gap-1.5 cursor-pointer border ${
                 tournamentViewMode === 'LIVE_BOARD'
                   ? 'bg-gradient-to-r from-purple-700 to-purple-800 text-white border-purple-900 shadow-sm'
@@ -3972,7 +4090,6 @@ ${shareUrl}`;
                     );
                   })()}
 
-                  {/* 6단계 대회 진행 타임라인 바 (컴팩트) */}
                   <TournamentTimelineBar room={room} compact />
 
                   {/* 대항전 전용 매치 정보 & 카톡 공식 도전장 발송 버튼 */}
@@ -4044,7 +4161,7 @@ ${shareUrl}`;
           <div className="bg-white p-1.5 rounded-2xl border-2 border-stone-200 shadow-sm grid grid-cols-2 gap-1.5">
             <button
               type="button"
-              onClick={() => setFlashSubTab('1CHON')}
+              onClick={() => transitionClubView({ activeHubTab: 'FLASH', flashSubTab: '1CHON' })}
               className={`relative py-3 px-2 rounded-xl text-xs font-black transition flex items-center justify-center gap-1.5 cursor-pointer border ${
                 flashSubTab === '1CHON'
                   ? 'bg-gradient-to-r from-emerald-600 to-emerald-700 text-white border-emerald-800 shadow-sm'
@@ -4070,7 +4187,7 @@ ${shareUrl}`;
 
             <button
               type="button"
-              onClick={() => setFlashSubTab('CLUB_ONLY')}
+              onClick={() => transitionClubView({ activeHubTab: 'FLASH', flashSubTab: 'CLUB_ONLY' })}
               className={`relative py-3 px-2 rounded-xl text-xs font-black transition flex items-center justify-center gap-1.5 cursor-pointer border ${
                 flashSubTab === 'CLUB_ONLY'
                   ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-stone-950 border-amber-700 shadow-sm'
@@ -4705,13 +4822,7 @@ ${shareUrl}`;
       <div className="pt-2 pb-8">
         <button
           type="button"
-          onClick={() => {
-            if (typeof window !== 'undefined' && window.history.length > 1) {
-              router.back();
-            } else {
-              router.push('/');
-            }
-          }}
+          onClick={() => navigateBackOneStep(router, '/')}
           className="w-full py-3.5 px-4 bg-white hover:bg-stone-50 border-2 border-stone-300 hover:border-stone-400 text-stone-800 font-black text-sm rounded-2xl shadow-xs transition active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer"
         >
           <ChevronLeft className="w-5 h-5 text-stone-600" />
@@ -5055,7 +5166,7 @@ ${shareUrl}`;
                       type="button"
                       onClick={() => {
                         setShowClubBrowseModal(false);
-                        setClubSubTab('CREATE');
+                        transitionClubView({ activeHubTab: 'CLUBS', clubSubTab: 'CREATE' });
                       }}
                       className="px-4 py-2.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-stone-950 font-black text-xs rounded-xl shadow-md active:scale-95 cursor-pointer"
                     >
@@ -10688,8 +10799,6 @@ ${shareUrl}`;
           }}
         />
       )}
-
-      {/* MODAL: 회원 이름 · 전화번호 · 생년월일 1초 수정 팝업 (LIFO 뒤로가기 연동) */}
       {memberQuickFieldModal && (
         <div
           data-testid="modal-member-quick-field"
@@ -12226,8 +12335,7 @@ ${shareUrl}`;
                         onClick={() => {
                           setClubGatheringModal(null);
                           setSelectedFlashClubId(c.id);
-                          setFlashSubTab('CLUB_ONLY');
-                          setActiveHubTab('FLASH');
+                          transitionClubView({ activeHubTab: 'FLASH', flashSubTab: 'CLUB_ONLY' });
                         }}
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-[11px] font-black cursor-pointer transition"
                       >
@@ -12299,19 +12407,6 @@ ${shareUrl}`;
       {/* MODAL 4: 새 대회 개설 모달 (주최 클럽 선택 + A-B-C-D 4열 + +/- 오르내림 스테퍼) */}
       {/* ========================================================================= */}
       {showCreateModal && (() => {
-        const handleCloseCreateModal = () => {
-          setShowApplicantManageModal(false);
-          setRecruitPolicyPopup(null);
-          setShowCreateModal(false);
-          if (createModalSource === 'MANAGING_CLUB' && tournamentClubId) {
-            const cl = clubs.find((c) => c.id === tournamentClubId);
-            if (cl) setManagingClub(cl);
-          } else if (createModalSource === 'CLUB_GATHERING' && tournamentClubId) {
-            const cl = clubs.find((c) => c.id === tournamentClubId);
-            if (cl) setClubGatheringModal(cl);
-          }
-        };
-
         return (
           <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
             <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl border border-stone-200 overflow-hidden">
@@ -12631,10 +12726,10 @@ ${shareUrl}`;
                 </div>
               </div>
 
-              {/* 대회 진행 방식 (단판 vs 예선 1차·2차 ➔ 결선 단계별 타임라인 지원) */}
+              {/* 대회 진행 방식 (단판 vs 1차 예선->결선 vs 1차·2차 예선->결선 타임라인 선택) */}
               <div className="p-3 rounded-2xl bg-purple-50/70 border border-purple-200 space-y-2">
                 <label className="text-[11px] font-black text-purple-950 block">
-                  🏟️ 대회 진행 방식 (예선 1·2차 ➔ 결선 단계 선택)
+                  🏟️ 대회 진행 방식 (개설 ➔ 조 편성 ➔ 예선 1차·2차 ➔ 결선 ➔ 연대기)
                 </label>
                 <div className="grid grid-cols-3 gap-1.5">
                   <button
@@ -12673,24 +12768,25 @@ ${shareUrl}`;
                     }}
                     className={`py-2 px-1.5 rounded-xl text-[11px] font-black border cursor-pointer transition ${
                       tournamentFormat === 'PRELIM_FINAL' && prelimRoundCount === 2
-                        ? 'bg-orange-600 text-white border-orange-700 shadow-2xs'
+                        ? 'bg-purple-700 text-white border-purple-800 shadow-2xs'
                         : 'bg-white text-stone-700 border-stone-300'
                     }`}
                   >
                     예선 1·2차 ➔ 결선
                   </button>
                 </div>
+
                 {tournamentFormat === 'PRELIM_FINAL' && (
                   <div className="space-y-2 pt-1">
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <label className="text-[10.5px] font-bold text-purple-900 block mb-1">1차 예선 조 수</label>
+                        <label className="text-[10.5px] font-bold text-purple-900 block mb-1">예선 조 수</label>
                         <select
                           value={prelimSlotCount}
                           onChange={(e) => setPrelimSlotCount(Number(e.target.value))}
                           className="w-full px-2.5 py-1.5 bg-white border border-purple-300 rounded-xl text-xs font-black text-stone-900"
                         >
-                          {[2, 3, 4, 6, 8].map((n) => (
+                          {[2, 3, 4, 6, 8, 12, 16].map((n) => (
                             <option key={n} value={n}>예선 {n}개 조</option>
                           ))}
                         </select>
@@ -12702,26 +12798,24 @@ ${shareUrl}`;
                           onChange={(e) => setAdvanceMode(e.target.value as 'PER_SLOT' | 'OVERALL')}
                           className="w-full px-2.5 py-1.5 bg-white border border-purple-300 rounded-xl text-xs font-black text-stone-900"
                         >
-                          <option value="PER_SLOT">예선 각 조별 상위 N명</option>
-                          <option value="OVERALL">전체 성적 통합 상위 N명</option>
+                          <option value="PER_SLOT">조별 상위 N명</option>
+                          <option value="OVERALL">전체 통합 상위 N명</option>
                         </select>
                       </div>
                     </div>
+
                     <div className={`grid ${prelimRoundCount === 2 ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
                       <div>
                         <label className="text-[10.5px] font-bold text-purple-900 block mb-1">
-                          {prelimRoundCount === 2
-                            ? '1차 예선 ➔ 2차 예선 진출'
-                            : advanceMode === 'OVERALL'
-                            ? '1차 예선 ➔ 결선 진출 (전체)'
-                            : '1차 예선 ➔ 결선 진출 (조별)'}
+                          {prelimRoundCount === 2 ? '1차 예선 통과 인원' : '예선 ➔ 결선 진출 인원'}
                         </label>
                         <select
+                          data-testid="select-prelim1-advance"
                           value={advanceTopN}
                           onChange={(e) => setAdvanceTopN(Number(e.target.value))}
                           className="w-full px-2.5 py-1.5 bg-white border border-purple-300 rounded-xl text-xs font-black text-stone-900"
                         >
-                          {[2, 4, 8, 12, 16, 24, 32].map((n) => (
+                          {[2, 4, 8, 12, 16, 32, 64, 100].map((n) => (
                             <option key={n} value={n}>
                               {advanceMode === 'OVERALL' ? `전체 상위 ${n}명` : `조별 상위 ${n}명`}
                             </option>
@@ -12730,15 +12824,16 @@ ${shareUrl}`;
                       </div>
                       {prelimRoundCount === 2 && (
                         <div>
-                          <label className="text-[10.5px] font-bold text-orange-900 block mb-1">
-                            2차 예선 ➔ 최종 결선 진출
+                          <label className="text-[10.5px] font-bold text-purple-900 block mb-1">
+                            2차 예선 ➔ 결선 진출
                           </label>
                           <select
+                            data-testid="select-prelim2-advance"
                             value={prelim2AdvanceTopN}
                             onChange={(e) => setPrelim2AdvanceTopN(Number(e.target.value))}
-                            className="w-full px-2.5 py-1.5 bg-white border border-orange-300 rounded-xl text-xs font-black text-stone-900"
+                            className="w-full px-2.5 py-1.5 bg-white border border-purple-300 rounded-xl text-xs font-black text-stone-900"
                           >
-                            {[2, 4, 8, 12, 16].map((n) => (
+                            {[4, 8, 12, 16, 24, 32, 64].map((n) => (
                               <option key={n} value={n}>
                                 {advanceMode === 'OVERALL' ? `전체 상위 ${n}명` : `조별 상위 ${n}명`}
                               </option>
@@ -12751,7 +12846,7 @@ ${shareUrl}`;
                 )}
               </div>
 
-              {/* 구장 선택 (내가 저장·방문한 구장만 원터치 칩 노출) */}
+              {/* 구장 선택 (시니어 맞춤 홈구장 원터치 칩 포함) */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-extrabold text-stone-800">{isJapanese ? '大会コース選択' : '대회 구장 선택'}</label>
@@ -12769,7 +12864,7 @@ ${shareUrl}`;
                   </button>
                 </div>
 
-                {/* 사용자가 저장·방문한 구장이 있을 때만 원터치 칩 노출 */}
+                {/* 내가 실제로 저장하거나 방문한 구장만 원터치 표시 (타종목 CC · 미방문 구장 추천 제외) */}
                 {mySavedQuickCourses.length > 0 && (
                   <div data-testid="my-saved-quick-courses" className="space-y-1">
                     <span className="text-[10px] text-stone-500 font-bold">⚡ 내가 저장·방문한 구장 원터치:</span>

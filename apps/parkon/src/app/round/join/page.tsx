@@ -12,6 +12,7 @@ import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { getOrGenerateMemberCode, getSavedMemberCode, MEMBER_CODE_STORAGE_KEY, normalizeMemberCode, fetchAndRestoreMemberData } from '@/lib/memberCodeUtils';
 import { isSampleOrPlaceholder, isDefaultCompanionName } from '@/lib/playerUtils';
 import { supabase } from '@/lib/supabase';
+import { useBackHandler } from '@/lib/backNavigation';
 
 function RoundJoinContent() {
   const router = useRouter();
@@ -52,6 +53,7 @@ function RoundJoinContent() {
   const [joinedMemberName, setJoinedMemberName] = useState<string>('');
   const [joinedMemberCode, setJoinedMemberCode] = useState<string>('');
   const [joinedIsGuest, setJoinedIsGuest] = useState<boolean>(false);
+  useBackHandler(showInstallModal, () => setShowInstallModal(false));
 
   useEffect(() => {
     // 0. PWA 설치 이벤트 가로채기

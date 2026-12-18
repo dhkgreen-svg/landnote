@@ -31,6 +31,7 @@ import {
 } from '@/lib/memberCodeUtils';
 import { bindMemberCodeToSocialAccount } from '@/lib/supabaseAuth';
 import { useBackHandler } from '@/lib/backNavigation';
+import { PageBackButton } from '@/components/PageBackButton';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 
 function cleanBaseName(raw?: string | null): string {
@@ -433,12 +434,12 @@ function ClubJoinContent() {
           <p className="text-xs text-stone-500 font-medium leading-relaxed">
             초대 링크의 클럽 주소가 잘못되었거나 아직 클라우드에 등록되지 않은 클럽입니다.
           </p>
-          <Link
-            href="/club"
+          <PageBackButton
+            fallbackHref="/club"
             className="block w-full py-3 bg-emerald-700 hover:bg-emerald-600 text-white font-black text-sm rounded-2xl shadow-md transition active:scale-95"
           >
-            전국 클럽 목록으로 이동
-          </Link>
+            이전 화면으로 돌아가기
+          </PageBackButton>
         </div>
       </div>
     );
@@ -638,13 +639,13 @@ function ClubJoinContent() {
         </div>
       </div>
 
-      <Link
-        href="/club"
+      <PageBackButton
+        fallbackHref="/club"
         className="text-xs font-bold text-stone-600 hover:text-stone-900 flex items-center gap-1 transition"
       >
         <ChevronLeft className="w-4 h-4" />
         <span>전국 클럽 목록으로 돌아가기</span>
-      </Link>
+      </PageBackButton>
 
       {/* ================= [단계별 팝업 1: 내 이름 터치 ➔ 3초 본인 확인 / 연락처 등록] ================= */}
       {selectedRosterMember && (() => {

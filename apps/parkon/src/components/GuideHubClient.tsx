@@ -7,6 +7,7 @@ import { PARK_GOLF_GUIDES } from '@/data/parkGolfGuides';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { useSportMode } from '@/lib/sportMode';
 import { GolfOfficialRulesView } from '@/components/GolfRulesModal';
+import { PageBackButton } from '@/components/PageBackButton';
 
 interface JaGuideMeta {
   category: string;
@@ -102,13 +103,13 @@ export function GuideHubClient() {
       <div className="max-w-2xl mx-auto space-y-4">
         {/* 상단 네비게이션 */}
         <div className="flex items-center justify-between pt-2">
-          <Link
-            href="/"
+          <PageBackButton
+            fallbackHref="/"
             className="flex items-center gap-1.5 text-xs font-bold text-stone-600 hover:text-emerald-700 transition"
           >
             <ArrowLeft className="w-4 h-4" />
-            {isJapanese ? 'ホームへ戻る' : '홈으로 돌아가기'}
-          </Link>
+            {isJapanese ? '前の画面に戻る' : '이전 화면으로'}
+          </PageBackButton>
           <span className="text-[11px] font-bold text-stone-500">
             ParkGolf Official Knowledge Hub
           </span>

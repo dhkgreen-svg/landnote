@@ -45,6 +45,7 @@ export function CompanionLightningModal({ isOpen, onClose, onRoundCreated }: Com
   }, [isOpen]);
 
   useBackHandler(isOpen, onClose);
+  useBackHandler(Boolean(isOpen && showCourseSearchModal), () => setShowCourseSearchModal(false));
 
   if (!isOpen) return null;
 

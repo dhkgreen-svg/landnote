@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Users, Flag, Play, Plus, Trash2, ArrowLeft, MapPin, Edit3, Settings, QrCode, Copy, Check, Sparkles, Share2, Search, X } from 'lucide-react';
-import { useBackHandler } from '@/lib/backNavigation';
+import { navigateBackOneStep, useBackHandler } from '@/lib/backNavigation';
 import Link from 'next/link';
 import { Course, GolfTeeBox, RoundPlayer, RoundSession, formatCourseHolesText } from '@/types/parkon';
 import { getSportMode, useSportMode, TEE_BOX_OPTIONS, DEFAULT_GOLF_COURSES } from '@/lib/sportMode';
@@ -1139,13 +1139,7 @@ function NewRoundForm() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => {
-              if (typeof window !== 'undefined' && window.history.length > 1) {
-                router.back();
-              } else {
-                router.push('/');
-              }
-            }}
+            onClick={() => navigateBackOneStep(router, '/')}
             className="p-1.5 -ml-1.5 text-stone-700 hover:text-stone-950 cursor-pointer"
             title="이전으로"
           >
@@ -1175,13 +1169,7 @@ function NewRoundForm() {
         {/* 닫기 (X) 버튼 */}
         <button
           type="button"
-          onClick={() => {
-            if (typeof window !== 'undefined' && window.history.length > 1) {
-              router.back();
-            } else {
-              router.push('/');
-            }
-          }}
+          onClick={() => navigateBackOneStep(router, '/')}
           className="p-1.5 text-stone-400 hover:text-stone-700 hover:bg-stone-100 rounded-xl transition cursor-pointer flex items-center justify-center"
           title={isJapanese ? '閉じる (前の画面へ)' : '닫기 (이전 화면으로)'}
         >

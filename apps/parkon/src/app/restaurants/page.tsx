@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import Link from 'next/link';
+import { PageBackButton } from '@/components/PageBackButton';
 import {
   ArrowLeft,
   Search,
@@ -112,12 +112,13 @@ export default function NationalRestaurantsPage() {
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-stone-200 shadow-xs">
         <div className="max-w-md mx-auto px-4 h-14 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <Link
-              href="/"
+            <PageBackButton
+              fallbackHref="/"
               className="p-1.5 rounded-xl text-stone-600 hover:text-stone-950 hover:bg-stone-100 transition active:scale-95 cursor-pointer"
+              title="이전으로"
             >
               <ArrowLeft className="w-5 h-5" />
-            </Link>
+            </PageBackButton>
             <div className="flex items-center gap-1.5">
               <span className="text-xl">🍲</span>
               <h1 className="font-black text-base text-stone-950">

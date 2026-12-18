@@ -27,6 +27,7 @@ export function PilgrimageDetailModal({
   const [copiedToast, setCopiedToast] = useState(false);
 
   useBackHandler(Boolean(isOpen && course), onClose);
+  useBackHandler(Boolean(isOpen && course && showCertificate), () => setShowCertificate(false));
   if (!isOpen || !course) return null;
 
   const userRecord = PilgrimageStorage.getUserCourseRecord(course.courseId, completedRounds);

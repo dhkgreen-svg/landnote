@@ -766,6 +766,13 @@ export function PaperScorecardModal({
   };
 
   useBackHandler(isOpen, onClose);
+  useBackHandler(Boolean(isOpen && step !== 'UPLOAD'), () => {
+    if (step === 'LEADERBOARD' || step === 'MERGE_RESOLVE') {
+      setStep('REVIEW');
+    } else {
+      setStep('UPLOAD');
+    }
+  });
 
   if (!isOpen) return null;
 

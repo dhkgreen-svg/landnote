@@ -405,7 +405,7 @@ export default function HomePage() {
       if (paramCourseId) {
         ParkOnStorage.setHomeCourseId(paramCourseId);
         if (typeof window !== 'undefined' && window.location.search) {
-          window.history.replaceState({}, '', window.location.pathname);
+          window.history.replaceState(window.history.state ?? {}, '', window.location.pathname);
         }
       }
 
@@ -563,7 +563,7 @@ export default function HomePage() {
               };
               ParkOnStorage.saveCompletedRound(importedRound);
               setShowStatsModal(true);
-              window.history.replaceState({}, '', window.location.pathname);
+              window.history.replaceState(window.history.state ?? {}, '', window.location.pathname);
             }
           } catch {}
         }
@@ -808,7 +808,7 @@ export default function HomePage() {
     }
     setFavoriteHomeCourseIds(ParkOnStorage.getFavoriteHomeCourseIds());
     if (typeof window !== 'undefined' && window.location.search) {
-      window.history.replaceState({}, '', window.location.pathname);
+      window.history.replaceState(window.history.state ?? {}, '', window.location.pathname);
     }
   };
 

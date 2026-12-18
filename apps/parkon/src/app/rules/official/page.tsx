@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ArrowLeft, ExternalLink, FileDown, Search } from 'lucide-react';
 import { KPGA_OFFICIAL_VERBATIM, NPGA_OFFICIAL_VERBATIM } from '@/data/officialRulebookVerbatim';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
+import { PageBackButton } from '@/components/PageBackButton';
 
 export default function OfficialRulebookPage() {
   const { isJapanese } = useTranslation();
@@ -56,13 +57,13 @@ export default function OfficialRulebookPage() {
       <div className="max-w-2xl mx-auto p-4 space-y-4">
         {/* 상단 네비게이션 */}
         <div className="flex items-center justify-between pt-1">
-          <Link
-            href="/guide"
+          <PageBackButton
+            fallbackHref="/rules"
             className="flex items-center gap-1.5 text-xs font-black text-stone-700 hover:text-emerald-700 transition"
           >
             <ArrowLeft className="w-4 h-4" />
-            {isJpDoc ? 'ガイドへ戻る' : '가이드로 돌아가기'}
-          </Link>
+            {isJpDoc ? '前の画面に戻る' : '이전 화면으로 돌아가기'}
+          </PageBackButton>
 
           <div className="flex items-center gap-1 bg-white border border-stone-200 rounded-xl p-0.5 shadow-xs">
             <button

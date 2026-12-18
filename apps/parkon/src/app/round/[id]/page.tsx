@@ -309,6 +309,7 @@ export default function RoundPlayPage() {
   useBackHandler(isSaveWarningModalOpen, () => setIsSaveWarningModalOpen(false));
   useBackHandler(isHoleConfirmModalOpen, () => setIsHoleConfirmModalOpen(false));
   useBackHandler(isRoundSaveOptionModalOpen, () => setIsRoundSaveOptionModalOpen(false));
+  useBackHandler(Boolean(pendingParChange), () => setPendingParChange(null));
   const [yardageRevision, setYardageRevision] = useState<number>(0);
   const lastAutoOpenedYardageHoleRef = useRef<string>('');
   const [isParBarBlinking, setIsParBarBlinking] = useState<boolean>(false);
@@ -478,7 +479,7 @@ export default function RoundPlayPage() {
           const parsed = JSON.parse(decodeURIComponent(handoffParam));
           if (parsed && (parsed.id === roundId || !roundId)) {
             ParkOnStorage.saveCurrentRound(parsed);
-            window.history.replaceState({}, '', `/round/${parsed.id || roundId}`);
+            window.history.replaceState(window.history.state ?? {}, '', `/round/${parsed.id || roundId}`);
           }
         }
       } catch (e) {

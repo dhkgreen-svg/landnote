@@ -123,6 +123,7 @@ function ResultContent() {
   const [companionSentMap, setCompanionSentMap] = useState<Record<string, string>>({});
 
   useBackHandler(Boolean(companionTarget), () => setCompanionTarget(null));
+  useBackHandler(showPostRoundPhotoPrompt, () => setShowPostRoundPhotoPrompt(false));
 
   const handleAssignCompanionRound = async () => {
     if (!session || !companionTarget) return;

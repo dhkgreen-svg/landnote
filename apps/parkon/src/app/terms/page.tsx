@@ -1,6 +1,6 @@
 import React from 'react';
-import Link from 'next/link';
 import { ArrowLeft, FileText, CheckCircle2, AlertCircle } from 'lucide-react';
+import { PageBackButton } from '@/components/PageBackButton';
 
 export const metadata = {
   title: '서비스 이용약관 | 파키 앱 (PARKY APP) (ParkGolf All-in-One)',
@@ -13,13 +13,13 @@ export default function TermsOfServicePage() {
       <div className="max-w-xl mx-auto space-y-6">
         {/* 상단 네비게이션 */}
         <div className="flex items-center justify-between pt-2">
-          <Link
-            href="/"
+          <PageBackButton
+            fallbackHref="/"
             className="flex items-center gap-1.5 text-xs font-bold text-stone-600 hover:text-emerald-700 transition"
           >
             <ArrowLeft className="w-4 h-4" />
-            홈으로 돌아가기
-          </Link>
+            이전 화면으로 돌아가기
+          </PageBackButton>
           <span className="text-[11px] font-bold text-stone-500">최종 개정일: 2026년 9월 12일</span>
         </div>
 
@@ -122,12 +122,12 @@ export default function TermsOfServicePage() {
 
         {/* 하단 뒤로가기 버튼 */}
         <div className="text-center pt-2">
-          <Link
-            href="/"
+          <PageBackButton
+            fallbackHref="/"
             className="inline-block py-3 px-6 bg-stone-900 hover:bg-stone-800 text-white font-black text-xs rounded-xl shadow-md transition active:scale-95"
           >
-            홈으로 돌아가기
-          </Link>
+            이전 화면으로 돌아가기
+          </PageBackButton>
         </div>
       </div>
     </div>

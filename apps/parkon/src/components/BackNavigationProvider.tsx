@@ -3,8 +3,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import {
+  consumePendingFallbackReplace,
   getBackStackSize,
+  getInAppDepth,
+  getSmartFallbackPath,
+  initInAppRoute,
   popAndRunBackHandler,
+  recordInAppRouteChange,
   subscribeBackStack,
 } from '@/lib/backNavigation';
 
@@ -14,7 +19,14 @@ function getVisibleFixedOverlays(): HTMLElement[] {
   if (typeof document === 'undefined') return [];
   const candidates = Array.from(document.querySelectorAll<HTMLElement>('div.fixed.inset-0'));
   return candidates.filter((el) => {
-    if (el.getAttribute('data-testid') === 'back-exit-toast') return false;
+    const testId = el.getAttribute('data-testid');
+    if (
+      testId === 'back-exit-toast' ||
+      testId === 'glove-voice-jumbo-idle' ||
+      el.getAttribute('data-back-ignore') === 'true'
+    ) {
+      return false;
+    }
     const style = window.getComputedStyle(el);
     if (style.display === 'none' || style.visibility === 'hidden' || style.pointerEvents === 'none') {
       return false;
@@ -37,19 +49,24 @@ function tryCloseTopDomModal(): boolean {
   const topOverlay = sorted[sorted.length - 1];
   const buttons = Array.from(topOverlay.querySelectorAll<HTMLButtonElement>('button:not([disabled])'));
 
-  // Priority 1: Explicit close button (✕ / aria-label / title / lucide-x icon)
+  // Priority 1: Explicit close/back button (✕ / ← / aria-label / title / lucide-x / chevron-left)
   const explicitClose = buttons.find((btn) => {
     const txt = (btn.innerText || btn.textContent || '').trim();
     const aria = (btn.getAttribute('aria-label') || '').trim();
     const title = (btn.getAttribute('title') || '').trim();
     const hasXIcon = Boolean(btn.querySelector('svg.lucide-x'));
+    const hasBackIcon = Boolean(btn.querySelector('svg.lucide-chevron-left, svg.lucide-arrow-left'));
     return (
       txt === '✕' ||
       txt === '×' ||
       txt === 'X' ||
       aria.includes('닫기') ||
+      aria.includes('이전') ||
       title.includes('닫기') ||
-      (hasXIcon && txt.length <= 2)
+      title.includes('이전') ||
+      (hasXIcon && (txt.length <= 6 || txt.includes('닫기'))) ||
+      (hasBackIcon &&
+        (txt.length === 0 || txt.includes('이전') || txt.includes('돌아가기') || txt.includes('뒤로')))
     );
   });
   if (explicitClose) {
@@ -57,10 +74,21 @@ function tryCloseTopDomModal(): boolean {
     return true;
   }
 
-  // Priority 2: Bottom footer "닫기" / "창 닫기" / "취소" button
+  // Priority 2: Bottom footer "닫기" / "이전으로" / "돌아가기" / "취소" button
   const textClose = buttons.find((btn) => {
     const txt = (btn.innerText || btn.textContent || '').trim();
-    return txt === '닫기' || txt === '창 닫기' || txt === '취소' || txt === '확인 및 닫기';
+    return (
+      txt === '닫기' ||
+      txt === '창 닫기' ||
+      txt === '취소' ||
+      txt === '확인 및 닫기' ||
+      txt === '이전' ||
+      txt === '이전으로' ||
+      txt === '← 이전' ||
+      txt === '← 이전으로' ||
+      txt === '< 이전으로' ||
+      txt === '돌아가기'
+    );
   });
   if (textClose) {
     textClose.click();
@@ -125,16 +153,21 @@ export function BackNavigationProvider() {
     if (initialMountRef.current) {
       initialMountRef.current = false;
       lastPathRef.current = currentPath;
+      initInAppRoute(currentPath);
+      inAppDepthRef.current = getInAppDepth();
       armGuard();
       return;
     }
 
     if (currentPath !== lastPathRef.current) {
-      if (steppingPastStaleGuardRef.current) {
+      const wasReplace = consumePendingFallbackReplace();
+      if (steppingPastStaleGuardRef.current || wasReplace) {
         steppingPastStaleGuardRef.current = false;
+        recordInAppRouteChange(currentPath, 'replace');
       } else {
-        inAppDepthRef.current += 1;
+        recordInAppRouteChange(currentPath, 'push');
       }
+      inAppDepthRef.current = getInAppDepth();
       lastPathRef.current = currentPath;
       gestureArmedPathRef.current = '';
       lastOverlayCountRef.current = getVisibleFixedOverlays().length;
@@ -147,7 +180,7 @@ export function BackNavigationProvider() {
     isExitWindowOpenRef.current = false;
     setShowExitToast(false);
 
-    if (currentPath === '/' || getBackStackSize() > 0) {
+    if (currentPath === '/' || inAppDepthRef.current === 0 || getBackStackSize() > 0) {
       armGuard();
     }
   }, [pathname]);
@@ -229,12 +262,16 @@ export function BackNavigationProvider() {
       // Case 1: Real route navigation (e.g. /courses -> /)
       if (nowPath !== prevPath) {
         lastPathRef.current = nowPath;
-        inAppDepthRef.current = Math.max(0, inAppDepthRef.current - 1);
+        recordInAppRouteChange(nowPath, 'pop');
+        inAppDepthRef.current = getInAppDepth();
         steppingPastStaleGuardRef.current = false;
         lastOverlayCountRef.current = 0;
-        if (nowPath === '/') {
+        if (nowPath === '/' || inAppDepthRef.current === 0) {
           setTimeout(() => {
-            if (window.location.pathname === '/' && !isExitWindowOpenRef.current) {
+            if (
+              window.location.pathname === nowPath &&
+              (nowPath !== '/' || !isExitWindowOpenRef.current)
+            ) {
               armGuard();
             }
           }, 0);
@@ -290,10 +327,13 @@ export function BackNavigationProvider() {
 
       // 2-C: No modal open on a sub-page
       if (inAppDepthRef.current === 0) {
-        // Direct entry (share link / bookmark) -> safely go to Home instead of closing app
+        // Direct entry (share link / bookmark) -> safely go to parent fallback instead of closing app
+        const targetFallback = getSmartFallbackPath(nowPath);
         steppingPastStaleGuardRef.current = true;
+        recordInAppRouteChange(targetFallback, 'replace');
+        inAppDepthRef.current = getInAppDepth();
         setTimeout(() => {
-          router.replace('/');
+          router.replace(targetFallback);
         }, 0);
         return;
       }

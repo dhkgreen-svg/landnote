@@ -61,7 +61,7 @@ import { RestaurantStorage } from '@/lib/restaurantStorage';
 import { ParShotAnalyticsWidget } from '@/components/ParShotAnalyticsWidget';
 import { computeGolfHandicapAndBadges } from '@/lib/golfAnalytics';
 import { useSportMode } from '@/lib/sportMode';
-import { useBackHandler } from '@/lib/backNavigation';
+import { navigateBackOneStep, useBackHandler } from '@/lib/backNavigation';
 
 function ChronicleContent() {
   const router = useRouter();
@@ -426,13 +426,7 @@ function ChronicleContent() {
             {/* 대표님 요청: 상단 우측 닫기 (X) 버튼 누르면 항상 직전 화면으로 복귀 */}
             <button
               type="button"
-              onClick={() => {
-                if (typeof window !== 'undefined' && window.history.length > 1) {
-                  router.back();
-                } else {
-                  router.push('/');
-                }
-              }}
+              onClick={() => navigateBackOneStep(router, '/')}
               className="p-2 bg-white/15 hover:bg-white/25 border border-white/30 rounded-xl text-white backdrop-blur-sm transition active:scale-95 cursor-pointer flex items-center justify-center"
               title={isJapanese ? "閉じる (前画面へ)" : "닫기 (이전 화면으로)"}
             >

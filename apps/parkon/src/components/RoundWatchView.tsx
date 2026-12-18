@@ -20,6 +20,7 @@ import { RoundSession, RoundPlayer, Course, HoleMetadata } from '@/types/parkon'
 import { ParkOnStorage, requestWakeLock, releaseWakeLock } from '@/lib/storage';
 import { supabase } from '@/lib/supabase';
 import { formatPlayerDisplayName } from '@/lib/playerUtils';
+import { useBackHandler } from '@/lib/backNavigation';
 
 interface RoundWatchViewProps {
   roundId: string;
@@ -102,6 +103,7 @@ export function RoundWatchView({ roundId, initialSession, onExit }: RoundWatchVi
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [activeCardIndex, setActiveCardIndex] = useState<number>(0);
   const [isCompletedModalOpen, setIsCompletedModalOpen] = useState<boolean>(false);
+  useBackHandler(isCompletedModalOpen, () => setIsCompletedModalOpen(false));
 
   const containerRef = useRef<HTMLDivElement>(null);
   const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);

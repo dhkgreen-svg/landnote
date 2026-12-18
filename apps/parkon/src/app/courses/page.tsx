@@ -4,6 +4,7 @@ import { matchesCourseAliases } from '@/lib/courseBigData';
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { navigateBackOneStep, useBackHandler } from '@/lib/backNavigation';
 import {
   ArrowLeft,
   MapPin,
@@ -647,6 +648,21 @@ export default function CoursesPage() {
   const [newHoles, setNewHoles] = useState<number>(18);
   const [newContributor, setNewContributor] = useState<string>('');
 
+  // 3중 뒤로가기 LIFO 팝업 스택 연동 (상위 모달 -> 중첩 z-[65] 선택/옥션 모달 순)
+  useBackHandler(Boolean(activeServiceTab), () => setActiveServiceTab(null));
+  useBackHandler(showRegisterChoiceModal, () => setShowRegisterChoiceModal(false));
+  useBackHandler(showMarketModal, () => setShowMarketModal(false));
+  useBackHandler(showFindRestaurantModal, () => setShowFindRestaurantModal(false));
+  useBackHandler(showCoachModal, () => setShowCoachModal(false));
+  useBackHandler(showRangeModal, () => setShowRangeModal(false));
+  useBackHandler(showShopModal, () => setShowShopModal(false));
+  useBackHandler(Boolean(contactModalItem), () => setContactModalItem(null));
+  useBackHandler(showCourseSelectModal, () => setShowCourseSelectModal(false));
+  useBackHandler(
+    Boolean(showAuctionUpgradeModal && auctionTargetStore),
+    () => setShowAuctionUpgradeModal(false)
+  );
+
   useEffect(() => {
     refreshCourses();
     try {
@@ -678,10 +694,10 @@ export default function CoursesPage() {
     };
   }, []);
 
-  // Close active category popup modal on ESC key
+  // Close active category popup modal on ESC key (only when not handled by higher popup)
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && activeServiceTab) {
+      if (e.key === 'Escape' && !e.defaultPrevented && activeServiceTab) {
         setActiveServiceTab(null);
       }
     };
@@ -724,7 +740,7 @@ export default function CoursesPage() {
     ParkOnStorage.setHomeCourseId(validId);
     ParkOnStorage.addFavoriteHomeCourse(validId);
     setHomeCourseId(validId);
-    router.push('/');
+    navigateBackOneStep(router, '/');
   };
 
   // Perform search on magnifying glass click or Enter key
@@ -1281,13 +1297,7 @@ export default function CoursesPage() {
       <div className="flex items-center justify-between py-0.5">
         <button
           type="button"
-          onClick={() => {
-            if (typeof window !== 'undefined' && window.history.length > 1) {
-              router.back();
-            } else {
-              router.push('/');
-            }
-          }}
+          onClick={() => navigateBackOneStep(router, '/')}
           className="p-2 -ml-2 text-stone-700 hover:text-stone-950 cursor-pointer"
           title={isJapanese ? "戻る" : "이전으로"}
         >
@@ -1296,13 +1306,7 @@ export default function CoursesPage() {
 
         <button
           type="button"
-          onClick={() => {
-            if (typeof window !== 'undefined' && window.history.length > 1) {
-              router.back();
-            } else {
-              router.push('/');
-            }
-          }}
+          onClick={() => navigateBackOneStep(router, '/')}
           className="p-2 text-stone-400 hover:text-stone-700 hover:bg-stone-100 rounded-xl transition cursor-pointer"
           title={isJapanese ? "閉じる" : "닫기"}
         >

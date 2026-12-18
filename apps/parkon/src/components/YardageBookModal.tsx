@@ -1029,6 +1029,7 @@ export function YardageBookModal({
   };
 
   useBackHandler(isOpen, requestSafeClose);
+  useBackHandler(Boolean(isOpen && showCloseGuard), () => setShowCloseGuard(false));
 
   if (!isOpen) return null;
 

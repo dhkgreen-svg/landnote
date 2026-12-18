@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { ArrowLeft, Clock, Calendar, User, Share2, Sparkles, BookOpen, Tag, CheckCircle2, ChevronRight } from 'lucide-react';
 import { PARK_GOLF_GUIDES } from '@/data/parkGolfGuides';
+import { PageBackButton } from '@/components/PageBackButton';
 
 interface PageProps {
   params: {
@@ -103,13 +104,13 @@ export default function GuideDetailPage({ params }: PageProps) {
       <div className="max-w-2xl mx-auto space-y-6">
         {/* 상단 Breadcrumb & 뒤로가기 */}
         <div className="flex items-center justify-between pt-2 text-xs font-bold text-stone-500">
-          <Link
-            href="/guide"
+          <PageBackButton
+            fallbackHref="/guide"
             className="flex items-center gap-1 hover:text-emerald-700 transition"
           >
             <ArrowLeft className="w-4 h-4" />
             가이드 목록으로
-          </Link>
+          </PageBackButton>
           <div className="flex items-center gap-1.5 text-[11px]">
             <Link href="/" className="hover:text-stone-800">홈</Link>
             <span>&gt;</span>
@@ -257,12 +258,12 @@ export default function GuideDetailPage({ params }: PageProps) {
 
         {/* 하단 돌아가기 버튼 */}
         <div className="text-center pt-2">
-          <Link
-            href="/guide"
+          <PageBackButton
+            fallbackHref="/guide"
             className="inline-block py-3 px-6 bg-stone-900 hover:bg-stone-800 text-white font-black text-xs rounded-xl shadow-md transition active:scale-95"
           >
-            가이드 목록으로 돌아가기
-          </Link>
+            이전 화면으로 돌아가기
+          </PageBackButton>
         </div>
       </div>
     </div>

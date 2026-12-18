@@ -42,6 +42,7 @@ import { NPGA_RULEBOOK_CHAPTERS, CATEGORIZED_RULES_JA } from '@/lib/rulebookData
 import { RuleComparisonModal } from '@/components/RuleComparisonModal';
 import { useSportMode } from '@/lib/sportMode';
 import { GolfOfficialRulesView } from '@/components/GolfRulesModal';
+import { navigateBackOneStep, useBackHandler } from '@/lib/backNavigation';
 
 export default function RulesPage() {
   const router = useRouter();
@@ -409,17 +410,19 @@ export default function RulesPage() {
       }
     : undefined;
 
+  // 3중 뒤로가기 LIFO 팝업 스택 연동
+  useBackHandler(
+    Boolean(isCategoryModalOpen && selectedCategoryMeta),
+    () => setIsCategoryModalOpen(false)
+  );
+  useBackHandler(Boolean(selectedChapter), () => setSelectedChapter(null));
+  useBackHandler(Boolean(showModal && activeVerdict), () => setShowModal(false));
+
   if (sportMode === 'GOLF') {
     return (
       <GolfOfficialRulesView
         isJapanese={isJp}
-        onBack={() => {
-          if (typeof window !== 'undefined' && window.history.length > 1) {
-            router.back();
-          } else {
-            router.push('/');
-          }
-        }}
+        onBack={() => navigateBackOneStep(router, '/')}
       />
     );
   }
@@ -431,13 +434,7 @@ export default function RulesPage() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => {
-              if (typeof window !== 'undefined' && window.history.length > 1) {
-                router.back();
-              } else {
-                router.push('/');
-              }
-            }}
+            onClick={() => navigateBackOneStep(router, '/')}
             className="p-2 -ml-2 text-stone-700 hover:text-stone-950 cursor-pointer"
             title="이전으로"
           >
@@ -464,13 +461,7 @@ export default function RulesPage() {
         {/* 대표님 요청: 상단 우측 닫기 (X) 버튼 누르면 항상 직전 화면으로 복귀 */}
         <button
           type="button"
-          onClick={() => {
-            if (typeof window !== 'undefined' && window.history.length > 1) {
-              router.back();
-            } else {
-              router.push('/');
-            }
-          }}
+          onClick={() => navigateBackOneStep(router, '/')}
           className="p-2 text-stone-400 hover:text-stone-700 hover:bg-stone-100 rounded-xl transition cursor-pointer"
           title={isJp ? '閉じる (前の画面へ)' : '닫기 (이전 화면으로)'}
         >

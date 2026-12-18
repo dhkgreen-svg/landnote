@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { AiFleetProposal, AiTelemetryQueueItem } from '@/lib/aiFleetServer';
 import type { CourseMasterOtaState } from '@/lib/aiFleetTelemetry';
+import { PageBackButton } from '@/components/PageBackButton';
 
 interface FleetDashboardSummary {
   totalQueue: number;
@@ -141,13 +142,13 @@ export default function AdminAiFleetPage() {
         <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-emerald-950 via-slate-900 to-sky-950 border border-emerald-500/40 rounded-3xl p-4 sm:p-5 shadow-xl">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <Link
-                href="/admin"
+              <PageBackButton
+                fallbackHref="/admin"
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-black transition"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>관제 홈</span>
-              </Link>
+              </PageBackButton>
               <span className="px-2.5 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/50 text-sky-200 text-[11px] font-black">
                 Tesla-Style AI Fleet OTA
               </span>

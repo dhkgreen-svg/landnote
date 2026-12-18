@@ -37,6 +37,7 @@ import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { TournamentDetailModal } from '@/components/TournamentDetailModal';
 import { NewsDetailModal } from '@/components/NewsDetailModal';
 import { resolveNoticeDisplay, resolveNewsDisplay, formatBilingualRegion } from '@/lib/bilingualBoardHelper';
+import { navigateBackOneStep, useBackHandler } from '@/lib/backNavigation';
 
 export default function CommunityBoardPage() {
   const router = useRouter();
@@ -80,6 +81,10 @@ export default function CommunityBoardPage() {
   const [reportRegion, setReportRegion] = useState('경북');
 
   const [talkInput, setTalkInput] = useState('');
+
+  // 3중 뒤로가기 LIFO 팝업 스택 연동
+  useBackHandler(showVoiceModal, () => setShowVoiceModal(false));
+  useBackHandler(showReportNewsModal, () => setShowReportNewsModal(false));
 
   // 실시간 파크골프 / 일반골프 뉴스 & 시합 공고 자동 동기화
   const fetchLiveFeed = async (manual = false, modeOverride?: 'PARK' | 'GOLF') => {
@@ -315,13 +320,7 @@ export default function CommunityBoardPage() {
             {/* 대표님 요청: 상단 우측 닫기 (X) 버튼 누르면 항상 직전 화면으로 복귀 */}
             <button
               type="button"
-              onClick={() => {
-                if (typeof window !== 'undefined' && window.history.length > 1) {
-                  router.back();
-                } else {
-                  router.push('/');
-                }
-              }}
+              onClick={() => navigateBackOneStep(router, '/')}
               className="p-1.5 text-stone-300 hover:text-white hover:bg-white/15 rounded-xl border border-white/20 transition cursor-pointer flex items-center justify-center shrink-0"
               title={isJapanese ? '閉じる (直前の画面へ)' : '닫기 (이전 화면으로)'}
             >

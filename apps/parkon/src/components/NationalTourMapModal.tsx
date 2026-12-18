@@ -53,6 +53,7 @@ export function NationalTourMapModal({ isOpen, onClose }: NationalTourMapModalPr
   }, [selectedProvince]);
 
   useBackHandler(isOpen, onClose);
+  useBackHandler(Boolean(isOpen && showCouponModal), () => setShowCouponModal(false));
 
   if (!isOpen) return null;
 
