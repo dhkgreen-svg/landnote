@@ -7,6 +7,8 @@ import baselineMembersData from '@/data/member_sync_baseline.json';
 export const ROOMS_CACHE_FILE = path.join(os.tmpdir(), 'parkon_rooms_v2_cache.json');
 export const MEMBER_SYNC_CACHE_FILE = path.join(os.tmpdir(), 'parkon_member_sync_v2_cache.json');
 export const CLUBS_CACHE_FILE = path.join(os.tmpdir(), 'parkon_clubs_v2_cache.json');
+export const HOST_BRANDS_CACHE_FILE = path.join(os.tmpdir(), 'parkon_host_brands_v1_cache.json');
+export const HOST_TOURNAMENTS_CACHE_FILE = path.join(os.tmpdir(), 'parkon_host_tournaments_v1_cache.json');
 export const ANALYTICS_V2_CACHE_FILE = path.join(os.tmpdir(), 'parkon_analytics_v2_logs.json');
 
 const IS_HERMETIC_TEST = process.env.PARKON_HERMETIC_TEST === '1';
@@ -166,6 +168,10 @@ const PREFIX_MEMBER = 'ams0';
 const PREFIX_MEMBER_END = 'amsz';
 const PREFIX_CLUB = 'acl0';
 const PREFIX_CLUB_END = 'aclz';
+const PREFIX_HOST = 'aho0';
+const PREFIX_HOST_END = 'ahoz';
+const PREFIX_HOST_TOURNAMENT = 'aht0';
+const PREFIX_HOST_TOURNAMENT_END = 'ahtz';
 
 let cachedSupabase: SupabaseClient | null = null;
 
@@ -1372,4 +1378,381 @@ export async function fetchCloudClubById(clubId: string): Promise<any | null> {
   if (!clubId || clubId === 'club-default-1') return null;
   const all = await fetchAllCloudClubs();
   return all.find((c) => c.id === clubId) || null;
+}
+
+// =========================================================================
+// TOURNAMENT HOST BRANDS & CHRONICLE STORAGE (유튜버·기업 대회 주최관)
+// =========================================================================
+function getHostBrandsMemoryMap(): Map<string, any> {
+  const g = globalThis as any;
+  if (!g.__parkonHostBrandsV1) {
+    g.__parkonHostBrandsV1 = new Map<string, any>();
+    try {
+      if (fs.existsSync(HOST_BRANDS_CACHE_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(HOST_BRANDS_CACHE_FILE, 'utf-8'));
+        if (parsed && typeof parsed === 'object') {
+          for (const [k, v] of Object.entries(parsed)) {
+            if (v && typeof v === 'object') g.__parkonHostBrandsV1.set(k, v);
+          }
+        }
+      }
+    } catch {}
+  }
+  return g.__parkonHostBrandsV1;
+}
+
+function writeHostBrandsCache(map: Map<string, any>): void {
+  try {
+    const obj: Record<string, any> = {};
+    map.forEach((v, k) => {
+      if (v && v.slug) obj[k] = v;
+    });
+    fs.writeFileSync(HOST_BRANDS_CACHE_FILE, JSON.stringify(obj), 'utf-8');
+  } catch {}
+}
+
+function getHostTournamentsMemoryMap(): Map<string, any> {
+  const g = globalThis as any;
+  if (!g.__parkonHostTournamentsV1) {
+    g.__parkonHostTournamentsV1 = new Map<string, any>();
+    try {
+      if (fs.existsSync(HOST_TOURNAMENTS_CACHE_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(HOST_TOURNAMENTS_CACHE_FILE, 'utf-8'));
+        if (parsed && typeof parsed === 'object') {
+          for (const [k, v] of Object.entries(parsed)) {
+            if (v && typeof v === 'object') g.__parkonHostTournamentsV1.set(k, v);
+          }
+        }
+      }
+    } catch {}
+  }
+  return g.__parkonHostTournamentsV1;
+}
+
+function writeHostTournamentsCache(map: Map<string, any>): void {
+  try {
+    const obj: Record<string, any> = {};
+    map.forEach((v, k) => {
+      if (v && v.id) obj[k] = v;
+    });
+    fs.writeFileSync(HOST_TOURNAMENTS_CACHE_FILE, JSON.stringify(obj), 'utf-8');
+  } catch {}
+}
+
+export async function fetchAllCloudHostBrands(limit = 200): Promise<any[]> {
+  const brandMap = new Map<string, any>();
+  const mem = getHostBrandsMemoryMap();
+  mem.forEach((b, k) => {
+    if (b && b.slug) brandMap.set(k, b);
+  });
+
+  if (CAN_READ_CLOUD) {
+    const sb = getSharedSupabase();
+    if (sb) {
+      try {
+        const { data, error } = await sb
+          .from(LOGS_TABLE)
+          .select('id,referrer,timestamp')
+          .gte('id', PREFIX_HOST)
+          .lt('id', PREFIX_HOST_END)
+          .order('timestamp', { ascending: false })
+          .limit(limit);
+        if (!error && Array.isArray(data)) {
+          for (const row of data) {
+            if (row.referrer && String(row.referrer).startsWith('{')) {
+              try {
+                const parsed = JSON.parse(row.referrer);
+                if (parsed && parsed.slug) {
+                  brandMap.set(parsed.slug, parsed);
+                  mem.set(parsed.slug, parsed);
+                }
+              } catch {}
+            }
+          }
+        }
+      } catch {}
+    }
+  }
+
+  return Array.from(brandMap.values()).sort((a, b) =>
+    String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
+  );
+}
+
+export async function fetchCloudHostBrandBySlug(slug: string): Promise<any | null> {
+  const cleanSlug = String(slug || '').trim().toLowerCase();
+  if (!cleanSlug) return null;
+  const mem = getHostBrandsMemoryMap();
+  if (mem.has(cleanSlug)) {
+    const local = mem.get(cleanSlug);
+    if (!CAN_READ_CLOUD) return local;
+  }
+
+  if (CAN_READ_CLOUD) {
+    const sb = getSharedSupabase();
+    if (sb) {
+      try {
+        const rowId = `${PREFIX_HOST}${toSafeAlphaKey(cleanSlug, 44)}`;
+        const { data, error } = await sb
+          .from(LOGS_TABLE)
+          .select('referrer')
+          .eq('id', rowId)
+          .maybeSingle();
+        if (!error && data?.referrer && String(data.referrer).startsWith('{')) {
+          const parsed = JSON.parse(data.referrer);
+          mem.set(cleanSlug, parsed);
+          return parsed;
+        }
+      } catch {}
+    }
+  }
+  return mem.get(cleanSlug) || null;
+}
+
+export async function upsertCloudHostBrand(brand: any): Promise<any | null> {
+  if (!brand || !brand.slug || !brand.brandName) return null;
+  const cleanSlug = String(brand.slug).trim().toLowerCase();
+  const nextBrand = {
+    ...brand,
+    slug: cleanSlug,
+    updatedAt: new Date().toISOString(),
+  };
+
+  const mem = getHostBrandsMemoryMap();
+  mem.set(cleanSlug, nextBrand);
+  writeHostBrandsCache(mem);
+
+  if (CAN_WRITE_CLOUD) {
+    const sb = getSharedSupabase();
+    if (sb) {
+      const rowId = `${PREFIX_HOST}${toSafeAlphaKey(cleanSlug, 44)}`;
+      const now = Date.now();
+      const d = new Date(now + 9 * 3600 * 1000);
+      try {
+        await sb.from(LOGS_TABLE).upsert(
+          {
+            id: rowId,
+            ip: '',
+            userAgent: 'HOST_BRAND',
+            path: `host:${cleanSlug}`,
+            referrer: JSON.stringify(stripLargeDataUrisForCloud(nextBrand)),
+            timestamp: now,
+            dateStr: d.toISOString().slice(0, 10),
+            timeStr: d.toISOString().slice(11, 19),
+            userRegion: '',
+            homeCourse: '',
+            userName: nextBrand.brandName || '',
+            isAppInstall: false,
+          },
+          { onConflict: 'id' }
+        );
+      } catch {}
+    }
+  }
+
+  return nextBrand;
+}
+
+export async function fetchCloudHostTournamentById(
+  hostSlug: string,
+  tournamentId: string
+): Promise<any | null> {
+  const cleanSlug = String(hostSlug || '').trim().toLowerCase();
+  const cleanId = String(tournamentId || '').trim();
+  if (!cleanSlug || !cleanId) return null;
+
+  const memKey = `${cleanSlug}::${cleanId}`;
+  const mem = getHostTournamentsMemoryMap();
+
+  if (CAN_READ_CLOUD) {
+    const sb = getSharedSupabase();
+    if (sb) {
+      try {
+        const rowId = `${PREFIX_HOST_TOURNAMENT}${toSafeAlphaKey(`${cleanSlug}_${cleanId}`, 44)}`;
+        const { data, error } = await sb
+          .from(LOGS_TABLE)
+          .select('referrer')
+          .eq('id', rowId)
+          .maybeSingle();
+        if (!error && data?.referrer && String(data.referrer).startsWith('{')) {
+          const parsed = JSON.parse(data.referrer);
+          mem.set(memKey, parsed);
+          return parsed;
+        }
+      } catch {}
+    }
+  }
+  return mem.get(memKey) || null;
+}
+
+export async function upsertCloudHostTournament(
+  hostSlug: string,
+  record: any
+): Promise<{ tournament: any; host: any } | null> {
+  const cleanSlug = String(hostSlug || '').trim().toLowerCase();
+  if (!cleanSlug || !record?.id || !record?.title) return null;
+
+  const host = await fetchCloudHostBrandBySlug(cleanSlug);
+  if (!host) return null;
+
+  const entries = Array.isArray(record.entries) ? record.entries : [];
+  const sortedEntries = [...entries].sort(
+    (a, b) => (Number(a.rank) || 9999) - (Number(b.rank) || 9999) || (Number(a.totalScore) || 999) - (Number(b.totalScore) || 999)
+  );
+  const topWinner = sortedEntries[0];
+  const nextTournament = {
+    ...record,
+    hostSlug: cleanSlug,
+    entries: sortedEntries,
+    totalParticipants:
+      Number(record.totalParticipants) > 0 ? Number(record.totalParticipants) : sortedEntries.length,
+    winnerName: record.winnerName || topWinner?.playerName || '미정',
+    winnerScore: Number(record.winnerScore) || topWinner?.totalScore || 0,
+    hasDetailedEntries: sortedEntries.length > 0,
+    updatedAt: new Date().toISOString(),
+    createdAt: record.createdAt || new Date().toISOString(),
+  };
+
+  const mem = getHostTournamentsMemoryMap();
+  mem.set(`${cleanSlug}::${nextTournament.id}`, nextTournament);
+  writeHostTournamentsCache(mem);
+
+  if (CAN_WRITE_CLOUD) {
+    const sb = getSharedSupabase();
+    if (sb) {
+      const rowId = `${PREFIX_HOST_TOURNAMENT}${toSafeAlphaKey(`${cleanSlug}_${nextTournament.id}`, 44)}`;
+      const now = Date.now();
+      const d = new Date(now + 9 * 3600 * 1000);
+      try {
+        await sb.from(LOGS_TABLE).upsert(
+          {
+            id: rowId,
+            ip: '',
+            userAgent: 'HOST_TOURNAMENT',
+            path: `host_t:${cleanSlug}:${nextTournament.id}`,
+            referrer: JSON.stringify(stripLargeDataUrisForCloud(nextTournament)),
+            timestamp: now,
+            dateStr: d.toISOString().slice(0, 10),
+            timeStr: d.toISOString().slice(11, 19),
+            userRegion: '',
+            homeCourse: nextTournament.courseName || '',
+            userName: nextTournament.title || '',
+            isAppInstall: false,
+          },
+          { onConflict: 'id' }
+        );
+      } catch {}
+    }
+  }
+
+  const summaryItem = {
+    id: nextTournament.id,
+    editionLabel: nextTournament.editionLabel || '공식 대회',
+    title: nextTournament.title,
+    heldAt: nextTournament.heldAt || new Date().toISOString().slice(0, 10),
+    courseName: nextTournament.courseName || '파크골프장',
+    totalParticipants: nextTournament.totalParticipants,
+    winnerName: nextTournament.winnerName,
+    winnerScore: nextTournament.winnerScore,
+    sourceType: nextTournament.sourceType || 'EXCEL',
+    ...(nextTournament.youtubeUrl ? { youtubeUrl: nextTournament.youtubeUrl } : {}),
+    ...(nextTournament.notes ? { notes: nextTournament.notes } : {}),
+    hasDetailedEntries: sortedEntries.length > 0,
+  };
+
+  const prevSummaries = Array.isArray(host.tournamentSummaries) ? host.tournamentSummaries : [];
+  const nextSummaries = [
+    summaryItem,
+    ...prevSummaries.filter((s: any) => s && s.id !== summaryItem.id),
+  ].sort((a: any, b: any) => String(b.heldAt || '').localeCompare(String(a.heldAt || '')));
+
+  const updatedHost = await upsertCloudHostBrand({
+    ...host,
+    tournamentSummaries: nextSummaries,
+  });
+
+  return { tournament: nextTournament, host: updatedHost || host };
+}
+
+export async function mergeCloudHostTournamentEntries(
+  hostSlug: string,
+  tournamentId: string,
+  incomingEntries: any[],
+  staffName?: string
+): Promise<{ tournament: any; host: any } | null> {
+  const cleanSlug = String(hostSlug || '').trim().toLowerCase();
+  const existing = await fetchCloudHostTournamentById(cleanSlug, tournamentId);
+  if (!existing) return null;
+
+  const entryMap = new Map<string, any>();
+  const makeKey = (e: any) =>
+    `${String(e?.groupNumber || '').trim().toUpperCase()}::${String(e?.playerName || '').trim()}`;
+
+  (Array.isArray(existing.entries) ? existing.entries : []).forEach((e: any) => {
+    if (e?.playerName) entryMap.set(makeKey(e), e);
+  });
+
+  (Array.isArray(incomingEntries) ? incomingEntries : []).forEach((e: any, idx: number) => {
+    const cleanName = String(e?.playerName || '').trim();
+    if (!cleanName || !(Number(e?.totalScore) > 0)) return;
+    const key = makeKey(e);
+    entryMap.set(key, {
+      ...e,
+      id: e.id || `he_staff_${Date.now()}_${idx}`,
+      playerName: cleanName,
+      totalScore: Number(e.totalScore),
+      staffName: e.staffName || staffName || '스태프',
+    });
+  });
+
+  const mergedList = Array.from(entryMap.values()).sort(
+    (a, b) => Number(a.totalScore) - Number(b.totalScore) || String(a.playerName).localeCompare(String(b.playerName), 'ko')
+  );
+  let curRank = 1;
+  mergedList.forEach((entry, idx) => {
+    if (idx > 0 && entry.totalScore > mergedList[idx - 1].totalScore) {
+      curRank = idx + 1;
+    }
+    entry.rank = curRank;
+  });
+
+  return upsertCloudHostTournament(cleanSlug, {
+    ...existing,
+    entries: mergedList,
+    totalParticipants: mergedList.length,
+    winnerName: mergedList[0]?.playerName || existing.winnerName,
+    winnerScore: mergedList[0]?.totalScore || existing.winnerScore,
+  });
+}
+
+export async function deleteCloudHostTournament(
+  hostSlug: string,
+  tournamentId: string
+): Promise<any | null> {
+  const cleanSlug = String(hostSlug || '').trim().toLowerCase();
+  const cleanId = String(tournamentId || '').trim();
+  const host = await fetchCloudHostBrandBySlug(cleanSlug);
+  if (!host) return null;
+
+  const mem = getHostTournamentsMemoryMap();
+  mem.delete(`${cleanSlug}::${cleanId}`);
+  writeHostTournamentsCache(mem);
+
+  if (CAN_WRITE_CLOUD) {
+    const sb = getSharedSupabase();
+    if (sb) {
+      const rowId = `${PREFIX_HOST_TOURNAMENT}${toSafeAlphaKey(`${cleanSlug}_${cleanId}`, 44)}`;
+      try {
+        await sb.from(LOGS_TABLE).delete().eq('id', rowId);
+      } catch {}
+    }
+  }
+
+  const nextSummaries = (Array.isArray(host.tournamentSummaries) ? host.tournamentSummaries : []).filter(
+    (s: any) => s && s.id !== cleanId
+  );
+  return upsertCloudHostBrand({
+    ...host,
+    tournamentSummaries: nextSummaries,
+  });
 }

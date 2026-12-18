@@ -2412,20 +2412,29 @@ ${shareUrl}`;
             {isJapanese ? 'PARKY (パキ) クラブ・大会・交流センター' : '파키 앱 클럽 · 정기전 · 번개 모임 센터'}
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            if (typeof window !== 'undefined' && window.history.length > 1) {
-              router.back();
-            } else {
-              router.push('/');
-            }
-          }}
-          className="p-1.5 text-stone-400 hover:text-white hover:bg-white/10 rounded-xl transition cursor-pointer shrink-0"
-          title={isJapanese ? "閉じる" : "닫기"}
-        >
-          <X className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <Link
+            href="/host"
+            data-testid="link-club-to-host-hub"
+            className="px-2.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 font-black text-[11px] transition shrink-0 shadow-xs"
+          >
+            🎙️ 유튜버·기업 대회 주최관 ▸
+          </Link>
+          <button
+            type="button"
+            onClick={() => {
+              if (typeof window !== 'undefined' && window.history.length > 1) {
+                router.back();
+              } else {
+                router.push('/');
+              }
+            }}
+            className="p-1.5 text-stone-400 hover:text-white hover:bg-white/10 rounded-xl transition cursor-pointer shrink-0"
+            title={isJapanese ? "閉じる" : "닫기"}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       {/* 2. 클럽 & 대회 & 번개 3대 핵심 탭 */}

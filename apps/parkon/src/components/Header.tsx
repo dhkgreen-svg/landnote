@@ -31,6 +31,7 @@ export function Header() {
   const router = useRouter();
 
   if (pathname?.includes('/watch')) return null;
+  if (pathname && pathname.startsWith('/host/') && pathname !== '/host') return null;
   const { language, setLanguage, t, isJapanese, isEnglish } = useTranslation();
 
   const [mounted, setMounted] = useState(false);

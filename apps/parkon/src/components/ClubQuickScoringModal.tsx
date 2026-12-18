@@ -28,6 +28,8 @@ import { ParkGolfClub, ClubChronicleTournament } from '@/types/club';
 import { Course, HoleMetadata, RoundSession } from '@/types/parkon';
 import { CourseSpecVerifyModal } from '@/components/CourseSpecVerifyModal';
 import { CourseSearchModal } from '@/components/CourseSearchModal';
+import { listHostBrands, upsertHostTournament } from '@/lib/hostStorage';
+import { TournamentHostBrand } from '@/types/host';
 import { ClubGameFeeModal } from '@/components/ClubGameFeeModal';
 import { resolveCourseSpecStatus } from '@/lib/courseSpecShared';
 import { matchesCourseAliases } from '@/lib/courseBigData';
@@ -1121,6 +1123,13 @@ export function ClubQuickScoringModal({
   const [copiedSummary, setCopiedSummary] = useState<boolean>(false);
   const [savedArchiveMsg, setSavedArchiveMsg] = useState<string>('');
   const [showGameFeeModal, setShowGameFeeModal] = useState<boolean>(false);
+  const [showHostPublishPopup, setShowHostPublishPopup] = useState<boolean>(false);
+  const [hostBrandOptions, setHostBrandOptions] = useState<TournamentHostBrand[]>([]);
+  const [targetHostSlug, setTargetHostSlug] = useState<string>('');
+  const [hostPublishEdition, setHostPublishEdition] = useState<string>('제1회');
+  const [hostPublishPin, setHostPublishPin] = useState<string>('');
+  const [hostPublishMsg, setHostPublishMsg] = useState<string>('');
+  const [hostPublishBusy, setHostPublishBusy] = useState<boolean>(false);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1504,6 +1513,7 @@ export function ClubQuickScoringModal({
   useBackHandler(Boolean(isOpen && generatedCardUrl), () => setGeneratedCardUrl(null));
   useBackHandler(Boolean(isOpen && showBatchCheckpointPopup), () => setShowBatchCheckpointPopup(false));
   useBackHandler(Boolean(isOpen && zoomedPhotoUrl), () => setZoomedPhotoUrl(null));
+  useBackHandler(Boolean(isOpen && showHostPublishPopup), () => setShowHostPublishPopup(false));
 
   const matchedCourseObj = useMemo(
     () => findBestMatchedCourse(courseName, allCoursesList, selectedCourseId),
@@ -5358,6 +5368,26 @@ export function ClubQuickScoringModal({
                     )}
                     <button
                       type="button"
+                      data-testid="btn-open-host-publish-from-scoring"
+                      onClick={async () => {
+                        setHostPublishMsg('');
+                        setShowHostPublishPopup(true);
+                        const list = await listHostBrands();
+                        setHostBrandOptions(list);
+                        if (list[0]?.slug && !targetHostSlug) {
+                          setTargetHostSlug(list[0].slug);
+                        }
+                      }}
+                      className="w-full py-2.5 px-3 bg-amber-50 hover:bg-amber-100 text-amber-950 font-black text-xs rounded-xl border-2 border-amber-300 flex items-center justify-between gap-2 cursor-pointer shadow-2xs transition"
+                    >
+                      <span>🎙️ 유튜버 · 기업 주최자 연대기에 발행 (/host)</span>
+                      <span className="px-2 py-0.5 rounded-lg bg-amber-500 text-stone-950 text-[10.5px] font-black shrink-0">
+                        연대기 발행 ▶
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
                       data-testid="btn-finish-open-tournament"
                       onClick={() => {
                         setIsResultConfirmed(true);
@@ -8003,6 +8033,142 @@ export function ClubQuickScoringModal({
           setSpecVerifyCtx(null);
         }}
       />
+
+      {/* SUB-POPUP: 🎙️ 오픈 시합 ➔ 주최자(/host/[slug]) 연대기 발행 팝업 */}
+      {showHostPublishPopup && (
+        <div
+          data-testid="modal-host-publish-from-scoring"
+          onClick={() => setShowHostPublishPopup(false)}
+          className="fixed inset-0 z-[130] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl w-full max-w-sm shadow-2xl border-2 border-amber-400 overflow-hidden"
+          >
+            <div className="px-4 py-3 bg-emerald-900 text-white flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setShowHostPublishPopup(false)}
+                className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-black cursor-pointer"
+              >
+                ← 이전
+              </button>
+              <span className="font-black text-sm">🎙️ 주최자 연대기에 발행</span>
+              <button
+                type="button"
+                onClick={() => setShowHostPublishPopup(false)}
+                className="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-xs cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-4 space-y-3 text-xs">
+              <div>
+                <label className="font-black text-stone-700 block mb-1">대상 주최자 브랜드관</label>
+                {hostBrandOptions.length > 0 ? (
+                  <select
+                    value={targetHostSlug}
+                    onChange={(e) => setTargetHostSlug(e.target.value)}
+                    className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl font-black"
+                  >
+                    {hostBrandOptions.map((hb) => (
+                      <option key={hb.slug} value={hb.slug}>
+                        {hb.brandName} (/host/{hb.slug})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    value={targetHostSlug}
+                    onChange={(e) => setTargetHostSlug(e.target.value)}
+                    placeholder="예: junior-tv"
+                    className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl font-black"
+                  />
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="font-black text-stone-700 block mb-1">회차 라벨</label>
+                  <input
+                    type="text"
+                    value={hostPublishEdition}
+                    onChange={(e) => setHostPublishEdition(e.target.value)}
+                    placeholder="제1회"
+                    className="w-full px-2.5 py-2 bg-stone-50 border border-stone-300 rounded-xl font-black"
+                  />
+                </div>
+                <div>
+                  <label className="font-black text-stone-700 block mb-1">주최자/스태프 PIN *</label>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    value={hostPublishPin}
+                    onChange={(e) => setHostPublishPin(e.target.value)}
+                    placeholder="PIN 입력"
+                    className="w-full px-2.5 py-2 bg-stone-50 border border-stone-300 rounded-xl font-mono font-black"
+                  />
+                </div>
+              </div>
+
+              {hostPublishMsg && (
+                <p className="p-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 font-bold text-center">
+                  {hostPublishMsg}
+                </p>
+              )}
+
+              <button
+                type="button"
+                disabled={hostPublishBusy}
+                onClick={async () => {
+                  const cleanSlug = targetHostSlug.trim().toLowerCase();
+                  if (!cleanSlug || !hostPublishPin.trim()) {
+                    setHostPublishMsg('대상 주최자와 PIN 번호를 입력해 주세요.');
+                    return;
+                  }
+                  setHostPublishBusy(true);
+                  const entries = allRankings.map((r, idx) => ({
+                    id: `sb_${Date.now()}_${idx}`,
+                    rank: r.officialRank ?? idx + 1,
+                    playerName: r.player.name,
+                    groupNumber: r.groupNumber,
+                    gender: r.player.gender,
+                    totalScore: r.totalStrokes,
+                  }));
+                  const now = new Date().toISOString();
+                  const res = await upsertHostTournament(cleanSlug, hostPublishPin.trim(), {
+                    id: activeChronicleId || `ht_sb_${Date.now()}`,
+                    hostSlug: cleanSlug,
+                    editionLabel: hostPublishEdition.trim() || '공식 대회',
+                    title: eventTitle || `${courseName || '파크골프장'} 오픈 대회`,
+                    heldAt: heldDate || now.slice(0, 10),
+                    courseName: courseName || '파크골프장',
+                    totalParticipants: entries.length,
+                    winnerName: entries[0]?.playerName || '미정',
+                    winnerScore: entries[0]?.totalScore || 0,
+                    sourceType: 'SCOREBOARD',
+                    hasDetailedEntries: entries.length > 0,
+                    entries,
+                    createdAt: now,
+                    updatedAt: now,
+                  });
+                  setHostPublishBusy(false);
+                  if (!res.ok) {
+                    setHostPublishMsg(res.message || '발행에 실패했습니다.');
+                    return;
+                  }
+                  onShowToast?.(`✅ '${cleanSlug}' 주최자 연대기에 ${entries.length}명 성적이 발행되었습니다!`);
+                  setShowHostPublishPopup(false);
+                }}
+                className="w-full py-3 rounded-2xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-black text-xs cursor-pointer"
+              >
+                {hostPublishBusy ? '발행 중...' : `✓ ${allRankings.length}명 연대기에 즉시 발행`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
