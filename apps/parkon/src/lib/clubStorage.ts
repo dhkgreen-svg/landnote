@@ -175,6 +175,59 @@ export function getClubMemberRoleSortOrder(m: Pick<ClubMember, 'role' | 'customR
   return 4;
 }
 
+/**
+ * 참가자·점수·사진·행사 후기·회계 내역이 전혀 없는 빈 클럽 연대기 레코드인지 판별합니다.
+ * 빈 껍데기 기록이 연대기/실록에 등록·잔존하지 않도록 저장 차단 및 자동 삭제 기준에 사용됩니다.
+ */
+export function isEmptyClubChronicle(
+  chr: ClubChronicleTournament | null | undefined
+): boolean {
+  if (!chr || typeof chr !== 'object') return true;
+
+  const hasRankedPlayers =
+    Array.isArray(chr.rankings) &&
+    chr.rankings.some((r) => Boolean(r?.playerName && r.playerName.trim()));
+  if (hasRankedPlayers) return false;
+
+  const hasGroupContent =
+    Array.isArray(chr.quickScoreGroups) &&
+    chr.quickScoreGroups.some(
+      (g: any) =>
+        (Array.isArray(g?.players) &&
+          g.players.some(
+            (p: any) => Boolean(p?.name && String(p.name).trim()) || Number(p?.reportedTotal) > 0
+          )) ||
+        Boolean(g?.imageUrl) ||
+        (Array.isArray(g?.imageUrls) && g.imageUrls.length > 0)
+    );
+  if (hasGroupContent) return false;
+
+  const hasGroupResults =
+    Array.isArray(chr.groupResults) &&
+    chr.groupResults.some((gr) => Number(gr?.playersCount) > 0);
+  if (hasGroupResults) return false;
+
+  const hasMedia =
+    Boolean(chr.groupPhotoUrl) ||
+    Boolean(chr.awardCardUrl) ||
+    (Array.isArray(chr.scorecardPhotos) && chr.scorecardPhotos.length > 0) ||
+    (Array.isArray(chr.eventPhotos) && chr.eventPhotos.length > 0);
+  if (hasMedia) return false;
+
+  const hasStoryOrAccounting =
+    Boolean(chr.magazineStory && chr.magazineStory.trim()) ||
+    (Array.isArray(chr.accountingItems) && chr.accountingItems.length > 0);
+  if (hasStoryOrAccounting) return false;
+
+  const wName = (chr.winnerName || '').trim();
+  const hasRealWinner =
+    Number(chr.winnerScore) > 0 ||
+    (Boolean(wName) && !/^(대회 진행중|수정·입력 중|미정|참가자 없음)$/.test(wName));
+  if (hasRealWinner) return false;
+
+  return true;
+}
+
 function normalizeClubRosterAndRoles(rawClub: ParkGolfClub): { club: ParkGolfClub; changed: boolean } {
   let changed = false;
   const today = new Date().toISOString().slice(0, 10);
@@ -3984,6 +4037,15 @@ ${shareUrl}`;
       const specialAwards = this.calculateSpecialAwards(room);
       const totalParticipants = (room.groups || []).reduce((sum, g) => sum + g.players.length, 0);
 
+      if (
+        individuals.length === 0 &&
+        totalParticipants === 0 &&
+        !options?.groupPhotoUrl &&
+        !options?.awardCardUrl
+      ) {
+        return null;
+      }
+
       const winner = individuals[0];
       const runnerUp = individuals[1];
       const thirdPlace = individuals[2];
@@ -4126,7 +4188,9 @@ ${shareUrl}`;
           if (!str) return false;
           return /160억|준신축|빌딩|수지분석|대로변|메디컬|vercel\.app|https?:\/\//i.test(str) || str.length > 80 || str.includes('\n');
         };
-        const cleaned = list.filter((c) => !isCorrupted(c.title) && !isCorrupted(c.clubName));
+        const cleaned = list.filter(
+          (c) => !isCorrupted(c.title) && !isCorrupted(c.clubName) && !isEmptyClubChronicle(c)
+        );
         if (cleaned.length !== list.length) {
           localStorage.setItem(STORAGE_KEYS.CLUB_CHRONICLES, JSON.stringify(cleaned));
         }
@@ -4143,9 +4207,35 @@ ${shareUrl}`;
     const club = this.getClubById(clubId);
     const clubSpecific = club?.chronicles || [];
 
+    const emptyIds: string[] = [];
+    const nonEmptyClubSpecific = clubSpecific.filter((c) => {
+      if (isEmptyClubChronicle(c)) {
+        emptyIds.push(c.id);
+        return false;
+      }
+      return true;
+    });
+
+    if (emptyIds.length > 0 && club) {
+      try {
+        const clubs = this.getAllClubs();
+        const cIdx = clubs.findIndex((c) => c.id === clubId);
+        if (cIdx !== -1) {
+          clubs[cIdx] = {
+            ...clubs[cIdx],
+            chronicles: nonEmptyClubSpecific,
+          };
+          localStorage.setItem(STORAGE_KEYS.CLUBS, JSON.stringify(clubs));
+        }
+      } catch {}
+      emptyIds.forEach((eid) => deleteClubChronicleFromIDBAsync(eid));
+    }
+
     const map = new Map<string, ClubChronicleTournament>();
-    clubSpecific.forEach((c) => map.set(c.id, c));
-    globalList.filter((c) => c.clubId === clubId).forEach((c) => map.set(c.id, c));
+    nonEmptyClubSpecific.forEach((c) => map.set(c.id, c));
+    globalList
+      .filter((c) => c.clubId === clubId && !isEmptyClubChronicle(c))
+      .forEach((c) => map.set(c.id, c));
 
     // Also include any active rooms that belong to this club as live chronicle entries
     const allRooms = this.getAllRooms();
@@ -4159,7 +4249,7 @@ ${shareUrl}`;
         const chrId = `chronicle_${r.id}`;
         if (!map.has(chrId)) {
           const generated = this.archiveEventRoomToClubChronicle(r);
-          if (generated) map.set(generated.id, generated);
+          if (generated && !isEmptyClubChronicle(generated)) map.set(generated.id, generated);
         }
       });
 
@@ -6089,6 +6179,9 @@ ${shareUrl}`;
     chronicle: ClubChronicleTournament
   ): ParkGolfClub | null {
     if (typeof window === 'undefined') return null;
+    if (isEmptyClubChronicle(chronicle)) {
+      return this.deleteClubChronicle(clubId, chronicle.id);
+    }
     try {
       // 원본 사진 포함 전체 레코드를 IndexedDB에 먼저 비동기 영구 백업 (250개 조/1,000명도 100% 보존)
       saveClubChronicleToIDBAsync(chronicle);

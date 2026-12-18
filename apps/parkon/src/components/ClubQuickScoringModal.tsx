@@ -30,7 +30,7 @@ import { CourseSpecVerifyModal } from '@/components/CourseSpecVerifyModal';
 import { CourseSearchModal } from '@/components/CourseSearchModal';
 import { resolveCourseSpecStatus } from '@/lib/courseSpecShared';
 import { matchesCourseAliases } from '@/lib/courseBigData';
-import { ClubStorage } from '@/lib/clubStorage';
+import { ClubStorage, isEmptyClubChronicle } from '@/lib/clubStorage';
 import { ParkOnStorage } from '@/lib/storage';
 import { Search } from 'lucide-react';
 import { useBackHandler } from '@/lib/backNavigation';
@@ -2080,7 +2080,35 @@ export function ClubQuickScoringModal({
   // - Step 2(수정·검수 중)에도 실시간으로 'DRAFT(수정·계산 중)' 상태로 자동 보관되어 실수로 창이 닫혀도 사진·수정내역 100% 유지!
   // - Step 3(결과 보기) 진입 시 'CONFIRMED(집계 완료)' 상태로 자동 승격!
   useEffect(() => {
-    if (!isOpen || (step !== 'REVIEW' && step !== 'RANKING') || groups.length === 0 || isDeletedRef.current) return;
+    if (!isOpen || (step !== 'REVIEW' && step !== 'RANKING') || isDeletedRef.current) return;
+
+    if (!isIndividual && (club || isOpenTournament)) {
+      const hasAnyGroupContent = groups.some(
+        (g) =>
+          g.players.some((p) => Boolean(p.name.trim()) || Number(p.reportedTotal) > 0) ||
+          Boolean(g.imageUrl) ||
+          Boolean(g.imageUrls?.length)
+      );
+      const hasAnyExternalMeta = Boolean(
+        generatedCardUrl ||
+          initialChronicle?.awardCardUrl ||
+          initialChronicle?.groupPhotoUrl ||
+          initialChronicle?.eventPhotos?.length ||
+          initialChronicle?.accountingItems?.length ||
+          initialChronicle?.magazineStory?.trim()
+      );
+      if (!hasAnyGroupContent && !hasAnyExternalMeta) {
+        if (club && activeChronicleId) {
+          const cleaned = ClubStorage.deleteClubChronicle(club.id, activeChronicleId);
+          if (cleaned && onClubUpdated) onClubUpdated(cleaned);
+          setAutoSavedAt('');
+          lastAutoSavedHashRef.current = '';
+        }
+        return;
+      }
+    }
+
+    if (groups.length === 0) return;
 
     // STEP 2(점수 검수·수정 중)에 머물러 있으면 무조건 'DRAFT(집계 중)', STEP 3(결과 보기) 진입 시에만 'CONFIRMED(집계 완료)'
     const currentRecordStatus: 'DRAFT' | 'CONFIRMED' =
@@ -2262,6 +2290,8 @@ export function ClubQuickScoringModal({
             } · ${excludeGuestsFromAwards ? '게스트 시상 제외' : '게스트 포함'})`,
       archivedAt: new Date().toISOString(),
     };
+
+    if (isEmptyClubChronicle(chronicle)) return;
 
     const now = new Date();
     const savedStamp = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(
