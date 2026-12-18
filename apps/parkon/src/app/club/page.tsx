@@ -662,6 +662,15 @@ export default function ClubGatheringHomePage() {
   // 6070 시니어 임원진을 위한 3단계 위저드 상태
   const [tournamentWizardStep, setTournamentWizardStep] = useState<1 | 2 | 3>(1);
   const [selectedGroupingMethod, setSelectedGroupingMethod] = useState<'RANDOM' | 'BALANCED_GENDER' | 'BALANCED_TIER'>('RANDOM');
+  type MultiGroupingRule = 'RANDOM' | 'BALANCED_GENDER' | 'BALANCED_TIER' | 'FIRST_COME';
+  const [selectedGroupingRules, setSelectedGroupingRules] = useState<MultiGroupingRule[]>(['RANDOM']);
+  const [customGroupingConditions, setCustomGroupingConditions] = useState<string[]>([]);
+  const [showAddGroupingCondition, setShowAddGroupingCondition] = useState(false);
+  const [newGroupingConditionInput, setNewGroupingConditionInput] = useState('');
+  const [customSpecialAwards, setCustomSpecialAwards] = useState<string[]>([]);
+  const [newSpecialAwardInput, setNewSpecialAwardInput] = useState('');
+  const [customEventConditions, setCustomEventConditions] = useState<string[]>([]);
+  const [newEventConditionInput, setNewEventConditionInput] = useState('');
   const [showAdvancedRules, setShowAdvancedRules] = useState<boolean>(false);
   const [tieRule, setTieRule] = useState<TournamentTieRule>({ ...DEFAULT_TIE_RULE });
   const [editTieRule, setEditTieRule] = useState<TournamentTieRule>({ ...DEFAULT_TIE_RULE });
@@ -677,6 +686,15 @@ export default function ClubGatheringHomePage() {
   const [tempQuotaInput, setTempQuotaInput] = useState<number>(30);
   const [preApplicants, setPreApplicants] = useState<Array<{ id: string; name: string; gender: 'M' | 'F' }>>([]);
   const [showApplicantManageModal, setShowApplicantManageModal] = useState(false);
+  const [showGroupingPreviewModal, setShowGroupingPreviewModal] = useState(false);
+  const [showFinalConfirmModal, setShowFinalConfirmModal] = useState(false);
+  const [draftGroups, setDraftGroups] = useState<ClubGroup[]>([]);
+  const [draftWaitingPool, setDraftWaitingPool] = useState<ClubPlayer[]>([]);
+  const [draftSwapTarget, setDraftSwapTarget] = useState<{ groupIndex: number; playerId: string } | null>(null);
+  const [quickAddGroupIdx, setQuickAddGroupIdx] = useState<number | null>(null);
+  const [quickAddPlayerName, setQuickAddPlayerName] = useState('');
+  const [quickAddPlayerGender, setQuickAddPlayerGender] = useState<'M' | 'F'>('M');
+  const prevShowApplicantModalRef = useRef(false);
   const [applicantManageTab, setApplicantManageTab] = useState<'LIST' | 'CLUB_MEMBERS' | 'BULK_PASTE'>('LIST');
   const [newApplicantName, setNewApplicantName] = useState('');
   const [newApplicantGender, setNewApplicantGender] = useState<'M' | 'F'>('M');
@@ -904,6 +922,10 @@ export default function ClubGatheringHomePage() {
 
   const handleCloseCreateModal = () => {
     setShowApplicantManageModal(false);
+    setShowGroupingPreviewModal(false);
+    setShowFinalConfirmModal(false);
+    setDraftSwapTarget(null);
+    setQuickAddGroupIdx(null);
     setRecruitPolicyPopup(null);
     setShowCreateModal(false);
     if (createModalSource === 'MANAGING_CLUB' && tournamentClubId) {
@@ -924,6 +946,12 @@ export default function ClubGatheringHomePage() {
     Boolean(showCreateModal && tournamentWizardStep > 1),
     () => setTournamentWizardStep((prev) => (prev === 3 ? 2 : 1))
   );
+  useBackHandler(showGroupingPreviewModal, () => {
+    setShowGroupingPreviewModal(false);
+    setDraftSwapTarget(null);
+    setQuickAddGroupIdx(null);
+  });
+  useBackHandler(showFinalConfirmModal, () => setShowFinalConfirmModal(false));
   useBackHandler(Boolean(recruitPolicyPopup), () => setRecruitPolicyPopup(null));
   useBackHandler(showApplicantManageModal, () => setShowApplicantManageModal(false));
   useBackHandler(showOpponentClubPicker, () => setShowOpponentClubPicker(false));
@@ -1368,10 +1396,376 @@ export default function ClubGatheringHomePage() {
   };
 
   // ========================================================
-  // [대회 개설 핸들러]
+  // [조 편성 미리보기 · 관리 & 대회 최종 개설 핸들러]
   // ========================================================
-  const handleCreateRoom = (e: React.FormEvent) => {
-    e.preventDefault();
+  const shuffleItems = <T,>(items: T[]): T[] => {
+    const arr = [...items];
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  };
+
+  const syncDraftGroupLeaders = (groupsList: ClubGroup[]): ClubGroup[] =>
+    groupsList.map((g, idx) => ({
+      ...g,
+      groupNumber: idx + 1,
+      name: g.prelimSlot ? `예선${g.prelimSlot.replace(/[^0-9]/g, '') || 1}-${idx + 1}조` : `${idx + 1}조`,
+      leaderName: g.players[0]?.name || '',
+      players: g.players.map((p, pIdx) => ({ ...p, isLeader: pIdx === 0 })),
+    }));
+
+  const buildDraftGroupsFromCurrentState = (sourceApplicants = preApplicants) => {
+    const effectivePolicy: 'OPEN_ALL' | 'FIXED_QUOTA' =
+      tournamentType === 'CLUB_MATCH' ? 'FIXED_QUOTA' : recruitPolicy;
+    const calculatedTotal =
+      tournamentType === 'CLUB_MATCH'
+        ? matchTeamCount * playersPerTeam
+        : effectivePolicy === 'FIXED_QUOTA'
+        ? targetPlayers
+        : undefined;
+    const plannedGroupCount =
+      tournamentType === 'CLUB_MATCH'
+        ? Math.ceil((calculatedTotal || 8) / 4)
+        : effectivePolicy === 'FIXED_QUOTA'
+        ? Number(groupCount) || Math.ceil(targetPlayers / 4)
+        : 4;
+
+    const letters = selectedLetters.length > 0 ? selectedLetters : ['A', 'B'];
+    const isPrelimFinal = tournamentFormat === 'PRELIM_FINAL';
+    const prelimCount = Math.max(2, prelimSlotCount || 2);
+
+    const confirmedApps =
+      effectivePolicy === 'FIXED_QUOTA' && calculatedTotal
+        ? sourceApplicants.slice(0, calculatedTotal)
+        : sourceApplicants;
+    const overflowApps =
+      effectivePolicy === 'FIXED_QUOTA' && calculatedTotal && sourceApplicants.length > calculatedTotal
+        ? sourceApplicants.slice(calculatedTotal)
+        : [];
+
+    const toClubPlayer = (item: { id: string; name: string; gender: 'M' | 'F' }, waitNum?: number): ClubPlayer => ({
+      id: item.id,
+      name: item.name,
+      isLeader: false,
+      scores: {},
+      totalStrokes: 0,
+      parDiff: 0,
+      holesCompleted: 0,
+      gender: item.gender,
+      handicapTier: 'INTERMEDIATE',
+      ...(waitNum ? { waitNumber: waitNum } : {}),
+    });
+
+    const confirmedPlayers = confirmedApps.map((item) => toClubPlayer(item));
+    const overflowPlayers = overflowApps.map((item, idx) => toClubPlayer(item, idx + 1));
+
+    const assignGroupCount =
+      confirmedPlayers.length > 0
+        ? Math.max(1, ClubStorage.calculateOptimalGroups(confirmedPlayers.length).groupCount)
+        : 0;
+    const totalGroups = Math.max(plannedGroupCount, assignGroupCount);
+    const buckets: ClubPlayer[][] = Array.from({ length: totalGroups }, () => []);
+
+    if (confirmedPlayers.length > 0 && assignGroupCount > 0) {
+      const useRandom = selectedGroupingRules.includes('RANDOM');
+      const useFirstCome = selectedGroupingRules.includes('FIRST_COME');
+      const useGender = selectedGroupingRules.includes('BALANCED_GENDER');
+      const useTier = selectedGroupingRules.includes('BALANCED_TIER');
+      const shouldShuffle = useRandom && !useFirstCome;
+
+      if (useGender) {
+        const males = shouldShuffle
+          ? shuffleItems(confirmedPlayers.filter((p) => p.gender !== 'F'))
+          : confirmedPlayers.filter((p) => p.gender !== 'F');
+        const females = shouldShuffle
+          ? shuffleItems(confirmedPlayers.filter((p) => p.gender === 'F'))
+          : confirmedPlayers.filter((p) => p.gender === 'F');
+        males.forEach((p, idx) => {
+          const round = Math.floor(idx / assignGroupCount);
+          const pos = idx % assignGroupCount;
+          const targetIdx = useTier && round % 2 === 1 ? assignGroupCount - 1 - pos : pos;
+          buckets[targetIdx].push(p);
+        });
+        females.forEach((p, idx) => {
+          const round = Math.floor(idx / assignGroupCount);
+          const pos = idx % assignGroupCount;
+          const targetIdx =
+            useTier && round % 2 === 1 ? pos : assignGroupCount - 1 - pos;
+          buckets[targetIdx].push(p);
+        });
+      } else if (useTier) {
+        const ordered = shouldShuffle ? shuffleItems(confirmedPlayers) : [...confirmedPlayers];
+        ordered.forEach((p, idx) => {
+          const round = Math.floor(idx / assignGroupCount);
+          const pos = idx % assignGroupCount;
+          const targetIdx = round % 2 === 0 ? pos : assignGroupCount - 1 - pos;
+          buckets[targetIdx].push(p);
+        });
+      } else {
+        const ordered = shouldShuffle ? shuffleItems(confirmedPlayers) : [...confirmedPlayers];
+        ordered.forEach((p, idx) => {
+          buckets[idx % assignGroupCount].push(p);
+        });
+      }
+    }
+
+    const groupsPerPrelim = Math.max(1, Math.ceil(totalGroups / prelimCount));
+    const nextGroups: ClubGroup[] = buckets.map((bucket, idx) => {
+      const i = idx + 1;
+      const courseLetter = letters[idx % letters.length];
+      const slotNum = Math.min(prelimCount, Math.floor(idx / groupsPerPrelim) + 1);
+      const syncedPlayers = bucket.map((p, pIdx) => ({ ...p, isLeader: pIdx === 0 }));
+      return {
+        groupNumber: i,
+        name: isPrelimFinal ? `예선${slotNum}-${i}조` : `${i}조`,
+        startCourseLetter: courseLetter,
+        leaderName: syncedPlayers[0]?.name || '',
+        players: syncedPlayers,
+        status: 'WAITING',
+        ...(isPrelimFinal ? { stage: 'PRELIM' as const, prelimSlot: `예선 ${slotNum}조` } : {}),
+      };
+    });
+
+    setDraftGroups(nextGroups);
+    setDraftWaitingPool(overflowPlayers);
+  };
+
+  useEffect(() => {
+    if (prevShowApplicantModalRef.current && !showApplicantManageModal && showGroupingPreviewModal) {
+      buildDraftGroupsFromCurrentState(preApplicants);
+    }
+    prevShowApplicantModalRef.current = showApplicantManageModal;
+  }, [showApplicantManageModal, showGroupingPreviewModal, preApplicants]);
+
+  const toggleGroupingRule = (rule: MultiGroupingRule) => {
+    setSelectedGroupingRules((prev) => {
+      const exists = prev.includes(rule);
+      let next = exists ? prev.filter((r) => r !== rule) : [...prev, rule];
+      if (!exists && rule === 'FIRST_COME') {
+        next = next.filter((r) => r !== 'RANDOM');
+      } else if (!exists && rule === 'RANDOM') {
+        next = next.filter((r) => r !== 'FIRST_COME');
+      }
+      if (next.length === 0) {
+        next = ['RANDOM'];
+      }
+      if (next.includes('BALANCED_GENDER')) {
+        setSelectedGroupingMethod('BALANCED_GENDER');
+      } else if (next.includes('BALANCED_TIER')) {
+        setSelectedGroupingMethod('BALANCED_TIER');
+      } else {
+        setSelectedGroupingMethod('RANDOM');
+      }
+      return next;
+    });
+  };
+
+  const handleAddCustomGroupingCondition = () => {
+    const clean = newGroupingConditionInput.trim();
+    if (!clean) return;
+    if (customGroupingConditions.includes(clean)) {
+      showToast(`'${clean}' 조건은 이미 추가되어 있습니다.`);
+      return;
+    }
+    setCustomGroupingConditions((prev) => [...prev, clean]);
+    setNewGroupingConditionInput('');
+  };
+
+  const formatSelectedGroupingRulesLabel = (): string => {
+    const labels: Record<MultiGroupingRule, string> = {
+      RANDOM: '랜덤 편성',
+      BALANCED_GENDER: '남녀 성비 균등',
+      BALANCED_TIER: '실력 평준화',
+      FIRST_COME: '선착순 배정',
+    };
+    const parts = selectedGroupingRules.map((r) => labels[r]);
+    if (customGroupingConditions.length > 0) {
+      parts.push(...customGroupingConditions);
+    }
+    return parts.join(' + ') || '랜덤 편성';
+  };
+
+  const syncRuleSegmentInNotes = (text: string, add: boolean) => {
+    setGameRuleNotes((prev) => {
+      const segments = prev
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (add) {
+        return segments.includes(text) ? prev : [...segments, text].join(', ');
+      }
+      return segments.filter((s) => s !== text).join(', ');
+    });
+  };
+
+  const toggleRuleTagInList = (
+    label: string,
+    list: string[],
+    setter: React.Dispatch<React.SetStateAction<string[]>>
+  ) => {
+    const exists = list.includes(label);
+    setter(exists ? list.filter((x) => x !== label) : [...list, label]);
+    syncRuleSegmentInNotes(label, !exists);
+  };
+
+  const addCustomRuleTag = (
+    raw: string,
+    list: string[],
+    setter: React.Dispatch<React.SetStateAction<string[]>>,
+    clearInput: () => void
+  ) => {
+    const clean = raw.trim();
+    if (!clean) return;
+    if (!list.includes(clean)) {
+      setter((prev) => [...prev, clean]);
+    }
+    syncRuleSegmentInNotes(clean, true);
+    clearInput();
+  };
+
+  const handleOpenGroupingPreview = () => {
+    if (!hostName.trim()) {
+      showToast(isJapanese ? '幹事 / 主催者名を入力してください。' : '총무 / 주최자 이름을 입력해 주세요.');
+      return;
+    }
+    buildDraftGroupsFromCurrentState(preApplicants);
+    setDraftSwapTarget(null);
+    setQuickAddGroupIdx(null);
+    setShowGroupingPreviewModal(true);
+  };
+
+  const handleSwapOrSelectDraftPlayer = (gIdx: number, playerId: string) => {
+    if (!draftSwapTarget) {
+      setDraftSwapTarget({ groupIndex: gIdx, playerId });
+      return;
+    }
+    if (draftSwapTarget.groupIndex === gIdx && draftSwapTarget.playerId === playerId) {
+      setDraftSwapTarget(null);
+      return;
+    }
+    const next = draftGroups.map((g) => ({ ...g, players: [...g.players] }));
+    const srcGroup = next[draftSwapTarget.groupIndex];
+    const dstGroup = next[gIdx];
+    if (!srcGroup || !dstGroup) {
+      setDraftSwapTarget(null);
+      return;
+    }
+    const srcPos = srcGroup.players.findIndex((p) => p.id === draftSwapTarget.playerId);
+    const dstPos = dstGroup.players.findIndex((p) => p.id === playerId);
+    if (srcPos < 0 || dstPos < 0) {
+      setDraftSwapTarget(null);
+      return;
+    }
+    const srcName = srcGroup.players[srcPos].name;
+    const dstName = dstGroup.players[dstPos].name;
+    const temp = srcGroup.players[srcPos];
+    srcGroup.players[srcPos] = dstGroup.players[dstPos];
+    dstGroup.players[dstPos] = temp;
+    setDraftGroups(syncDraftGroupLeaders(next));
+    setDraftSwapTarget(null);
+    showToast(`🔄 '${srcName}' 님과 '${dstName}' 님의 조 위치를 맞바꾸었습니다.`);
+  };
+
+  const handleMoveSelectedPlayerToGroup = (targetGroupIndex: number) => {
+    if (!draftSwapTarget) return;
+    if (draftSwapTarget.groupIndex === targetGroupIndex) {
+      setDraftSwapTarget(null);
+      return;
+    }
+    const next = draftGroups.map((g) => ({ ...g, players: [...g.players] }));
+    const srcGroup = next[draftSwapTarget.groupIndex];
+    const dstGroup = next[targetGroupIndex];
+    if (!srcGroup || !dstGroup) {
+      setDraftSwapTarget(null);
+      return;
+    }
+    const srcPos = srcGroup.players.findIndex((p) => p.id === draftSwapTarget.playerId);
+    if (srcPos < 0) {
+      setDraftSwapTarget(null);
+      return;
+    }
+    const [moved] = srcGroup.players.splice(srcPos, 1);
+    dstGroup.players.push(moved);
+    setDraftGroups(syncDraftGroupLeaders(next));
+    setDraftSwapTarget(null);
+    showToast(`➡️ '${moved.name}' 님을 ${dstGroup.name}으로 이동했습니다.`);
+  };
+
+  const handleRemoveDraftPlayer = (gIdx: number, playerId: string) => {
+    const next = draftGroups.map((g) => ({ ...g, players: [...g.players] }));
+    const target = next[gIdx];
+    if (!target) return;
+    const removed = target.players.find((p) => p.id === playerId);
+    target.players = target.players.filter((p) => p.id !== playerId);
+    setDraftGroups(syncDraftGroupLeaders(next));
+    setPreApplicants((prev) => prev.filter((p) => p.id !== playerId));
+    if (draftSwapTarget?.playerId === playerId) {
+      setDraftSwapTarget(null);
+    }
+    if (removed) {
+      showToast(`🗑️ '${removed.name}' 님을 조 편성에서 제외했습니다.`);
+    }
+  };
+
+  const handleQuickAddPlayerToGroup = (gIdx: number) => {
+    const clean = quickAddPlayerName.trim();
+    if (!clean) return;
+    const existsInDraft = draftGroups.some((g) => g.players.some((p) => p.name.trim() === clean));
+    if (existsInDraft) {
+      showToast(`'${clean}' 님은 이미 조 편성에 포함되어 있습니다.`);
+      return;
+    }
+    const newId = `pre_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const newPlayer: ClubPlayer = {
+      id: newId,
+      name: clean,
+      isLeader: false,
+      scores: {},
+      totalStrokes: 0,
+      parDiff: 0,
+      holesCompleted: 0,
+      gender: quickAddPlayerGender,
+      handicapTier: 'INTERMEDIATE',
+    };
+    const next = draftGroups.map((g) => ({ ...g, players: [...g.players] }));
+    if (!next[gIdx]) return;
+    next[gIdx].players.push(newPlayer);
+    setDraftGroups(syncDraftGroupLeaders(next));
+    setPreApplicants((prev) =>
+      prev.some((p) => p.name.trim() === clean)
+        ? prev
+        : [...prev, { id: newId, name: clean, gender: quickAddPlayerGender }]
+    );
+    setQuickAddPlayerName('');
+    showToast(`➕ '${clean}' 님을 ${next[gIdx].name}에 추가했습니다.`);
+  };
+
+  const handleAddEmptyDraftGroup = () => {
+    const letters = selectedLetters.length > 0 ? selectedLetters : ['A', 'B'];
+    const idx = draftGroups.length;
+    const newGroup: ClubGroup = {
+      groupNumber: idx + 1,
+      name: `${idx + 1}조`,
+      startCourseLetter: letters[idx % letters.length],
+      leaderName: '',
+      players: [],
+      status: 'WAITING',
+    };
+    setDraftGroups(syncDraftGroupLeaders([...draftGroups, newGroup]));
+  };
+
+  const handleRemoveEmptyDraftGroup = (gIdx: number) => {
+    if (draftGroups.length <= 1) return;
+    const target = draftGroups[gIdx];
+    if (!target || target.players.length > 0) return;
+    const next = draftGroups.filter((_, i) => i !== gIdx);
+    setDraftGroups(syncDraftGroupLeaders(next));
+    if (quickAddGroupIdx === gIdx) setQuickAddGroupIdx(null);
+  };
+
+  const finalizeCreateTournament = (mode: 'REGISTER' | 'START_NOW') => {
     const course =
       safeCoursePool.find((c) => c.id === selectedCourseId) || safeCoursePool[0] || DEFAULT_COURSES[0];
     const linkedClub = clubs.find((c) => c.id === tournamentClubId);
@@ -1401,7 +1795,7 @@ export default function ClubGatheringHomePage() {
       ? Math.ceil((calculatedTotal || 8) / 4)
       : (effectivePolicy === 'FIXED_QUOTA' ? (Number(groupCount) || Math.ceil(targetPlayers / 4)) : 4);
 
-    const initialWaitingPool: ClubPlayer[] = preApplicants.map((item, idx) => ({
+    const fallbackWaitingPool: ClubPlayer[] = preApplicants.map((item, idx) => ({
       id: item.id,
       name: item.name,
       isLeader: false,
@@ -1416,16 +1810,23 @@ export default function ClubGatheringHomePage() {
         : {}),
     }));
 
+    const useDraftGroups = draftGroups.length > 0;
+    const effectiveWaitingPool = useDraftGroups ? draftWaitingPool : fallbackWaitingPool;
+    const hasAssignedPlayers = useDraftGroups && draftGroups.some((g) => g.players.length > 0);
+
     const newRoom = ClubStorage.createRoom({
       title: title || `${course.name} 정기 모임`,
       courseId: course.id,
       courseName: course.name,
       hostName: hostName || '총무',
       selectedCourseLetters: selectedLetters,
-      groupCount: calculatedGroups,
+      groupCount: useDraftGroups ? draftGroups.length : calculatedGroups,
       targetTotalPlayers: calculatedTotal,
       recruitPolicy: effectivePolicy,
-      initialWaitingPool: initialWaitingPool.length > 0 ? initialWaitingPool : undefined,
+      initialGroups: useDraftGroups ? draftGroups : undefined,
+      initialWaitingPool: effectiveWaitingPool.length > 0 ? effectiveWaitingPool : undefined,
+      initialStatus: mode === 'START_NOW' ? 'PLAYING' : undefined,
+      groupingConfirmed: hasAssignedPlayers,
       clubId: linkedClub?.id,
       clubName: linkedClub?.name,
       tournamentType,
@@ -1437,7 +1838,12 @@ export default function ClubGatheringHomePage() {
       entryFee: Number(entryFee) || 0,
       bankAccount: bankAccount.trim(),
       gameMode,
-      gameRuleNotes: gameRuleNotes.trim(),
+      gameRuleNotes: (() => {
+        const baseNotes = gameRuleNotes.trim();
+        if (customGroupingConditions.length === 0) return baseNotes;
+        const condNote = `[조편성 조건: ${customGroupingConditions.join(', ')}]`;
+        return baseNotes ? `${baseNotes}, ${condNote}` : condNote;
+      })(),
       tieRule,
       groupingMethod: selectedGroupingMethod,
       eventDate: eventDate || undefined,
@@ -1455,12 +1861,31 @@ export default function ClubGatheringHomePage() {
 
     setRooms(ClubStorage.getAllRooms());
     setShowApplicantManageModal(false);
+    setShowGroupingPreviewModal(false);
+    setShowFinalConfirmModal(false);
+    setDraftSwapTarget(null);
+    setQuickAddGroupIdx(null);
     setPreApplicants([]);
+    setDraftGroups([]);
+    setDraftWaitingPool([]);
+    setSelectedGroupingRules(['RANDOM']);
+    setSelectedGroupingMethod('RANDOM');
+    setCustomGroupingConditions([]);
+    setShowAddGroupingCondition(false);
+    setNewGroupingConditionInput('');
+    setCustomSpecialAwards([]);
+    setCustomEventConditions([]);
     setShowCreateModal(false);
     setJustCreatedId(newRoom.id);
-    setCreatedSuccessRoom(newRoom);
-    setCopiedSuccessInvite(false);
-    showToast(`🏆 '${newRoom.title}' 대회가 개설되었습니다! 전광판에 등록되었습니다.`);
+
+    if (mode === 'START_NOW') {
+      showToast(`▶ '${newRoom.title}' 대회가 시작되었습니다! 전광판으로 이동합니다.`);
+      router.push(`/club/${newRoom.id}`);
+    } else {
+      setCreatedSuccessRoom(newRoom);
+      setCopiedSuccessInvite(false);
+      showToast(`🏆 '${newRoom.title}' 대회가 개설되었습니다! 전광판에 등록되었습니다.`);
+    }
   };
 
   // 클럽 홈에서 '이 클럽 자체 월례회 열기' 클릭 시
@@ -12481,7 +12906,15 @@ ${shareUrl}`;
               </button>
             </div>
 
-            <form onSubmit={handleCreateRoom} className="p-4 space-y-3.5 text-stone-800 max-h-[76vh] overflow-y-auto">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (tournamentWizardStep === 1) setTournamentWizardStep(2);
+                else if (tournamentWizardStep === 2) setTournamentWizardStep(3);
+                else handleOpenGroupingPreview();
+              }}
+              className="p-4 space-y-3.5 text-stone-800 max-h-[76vh] overflow-y-auto"
+            >
               {/* STEP 1: 어디서·언제 */}
               {tournamentWizardStep === 1 && (
                 <div className="space-y-3 animate-fadeIn">
@@ -12985,20 +13418,6 @@ ${shareUrl}`;
                     );
                   })}
                 </div>
-
-                <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 space-y-1">
-                  <div className="text-xs font-black text-emerald-950 flex items-center justify-between">
-                    <span>{isJapanese ? '⛳ 公式試合集計コース:' : '⛳ 공식 시합 집계 코스:'}</span>
-                    <span className="text-emerald-800 font-black text-sm">
-                      {selectedLetters.join('·')} 코스 (총 {selectedLetters.length * 9}홀 · 기준 Par {selectedLetters.length * 33})
-                    </span>
-                  </div>
-                  <p className="text-[11px] font-bold text-stone-600 leading-snug">
-                    {isJapanese
-                      ? '💡 3〜4コースを回っても、上で指定した試合コース(例: C·Dコース18Hや単一9H)の記録のみ公式順位に集計されます。'
-                      : '💡 구장 3~4개 코스를 돌더라도 위에서 지정한 시합 코스(예: C·D코스 18홀, A·C코스 18홀, 단일 9홀 등) 기록만 공식 순위에 집계됩니다.'}
-                  </p>
-                </div>
               </div>
 
               {/* 경기 방식 선택: 기본값 무조건 '정통 스트로크(정상 타수 최저타순 · 90% 표준)', 신페리오/기타 방식은 총무 선택 옵션 */}
@@ -13323,145 +13742,169 @@ ${shareUrl}`;
                 </div>
               )}
 
-              {/* 3대 쉬운 말 조 편성 선택 카드 */}
-              <div className="space-y-2">
-                <label className="text-xs font-extrabold text-stone-800 flex items-center gap-1">
-                  <span>🎯 조 편성 방식 선택 (쉬운 말 3대 룰)</span>
-                </label>
-
-                {/* 1. 골고루 랜덤 편성 (기본 추천) */}
-                <div
-                  onClick={() => setSelectedGroupingMethod('RANDOM')}
-                  className={`p-3 rounded-2xl border-2 transition cursor-pointer flex items-start gap-2.5 ${
-                    selectedGroupingMethod === 'RANDOM'
-                      ? 'bg-purple-50 border-purple-600 shadow-xs ring-2 ring-purple-200'
-                      : 'bg-white border-stone-200 hover:border-stone-300'
-                  }`}
-                >
-                  <span className="text-xl">🎲</span>
-                  <div className="flex-1">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-black text-purple-950">[ 🎲 골고루 랜덤 편성 ]</span>
-                      <span className="text-[10px] bg-purple-700 text-white font-bold px-1.5 py-0.5 rounded">기본 추천</span>
-                    </div>
-                    <p className="text-[11px] text-stone-600 font-medium mt-0.5">
-                      실력에 관계없이 모든 참가자를 골고루 섞어 공평하고 재미있게 편성합니다.
-                    </p>
-                  </div>
+              {/* 1. 조 편성 방식 선택 (멀티 선택 + 개설자 조건 + 추가) */}
+              <div className="space-y-2 bg-purple-50/70 p-3 rounded-2xl border border-purple-200">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-black text-purple-950 flex items-center gap-1">
+                    <span>🎯 조 편성 방식 선택</span>
+                  </label>
+                  <span className="text-[10px] font-black text-purple-700 bg-white px-2 py-0.5 rounded-full border border-purple-200">
+                    복수(멀티) 적용 가능
+                  </span>
                 </div>
 
-                {/* 2. 남녀 성비 균등 맞춤 */}
-                <div
-                  onClick={() => setSelectedGroupingMethod('BALANCED_GENDER')}
-                  className={`p-3 rounded-2xl border-2 transition cursor-pointer flex items-start gap-2.5 ${
-                    selectedGroupingMethod === 'BALANCED_GENDER'
-                      ? 'bg-purple-50 border-purple-600 shadow-xs ring-2 ring-purple-200'
-                      : 'bg-white border-stone-200 hover:border-stone-300'
-                  }`}
-                >
-                  <span className="text-xl">⚖️</span>
-                  <div className="flex-1">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-black text-purple-950">[ ⚖️ 남녀 성비 균등 맞춤 ]</span>
-                    </div>
-                    <p className="text-[11px] text-stone-600 font-medium mt-0.5">
-                      남녀 회원이 각 조에 2:2 또는 균등한 비율로 고르게 배치되도록 자동 안배합니다.
-                    </p>
-                  </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { rule: 'RANDOM' as const, label: '🎲 랜덤 편성' },
+                      { rule: 'BALANCED_GENDER' as const, label: '⚖️ 남녀 성비 균등' },
+                      { rule: 'BALANCED_TIER' as const, label: '🏆 실력 평준화' },
+                      { rule: 'FIRST_COME' as const, label: '⏱️ 선착순 배정' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = selectedGroupingRules.includes(opt.rule);
+                    return (
+                      <button
+                        key={opt.rule}
+                        type="button"
+                        data-testid={`btn-grouping-rule-${opt.rule}`}
+                        onClick={() => toggleGroupingRule(opt.rule)}
+                        className={`px-2.5 py-1.5 rounded-xl text-xs font-black border transition cursor-pointer flex items-center gap-1 active:scale-95 ${
+                          active
+                            ? 'bg-purple-700 text-white border-purple-800 shadow-2xs'
+                            : 'bg-white text-stone-700 border-stone-300 hover:bg-purple-50'
+                        }`}
+                      >
+                        <span>{active ? '✓' : '+'}</span>
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+
+                  <button
+                    type="button"
+                    data-testid="btn-toggle-add-grouping-cond"
+                    onClick={() => setShowAddGroupingCondition((prev) => !prev)}
+                    className={`px-2.5 py-1.5 rounded-xl text-xs font-black border transition cursor-pointer flex items-center gap-1 active:scale-95 ${
+                      showAddGroupingCondition
+                        ? 'bg-amber-500 text-stone-950 border-amber-600'
+                        : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                    }`}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>조건 추가</span>
+                  </button>
                 </div>
 
-                {/* 3. 실력(타수) 평준화 */}
-                <div
-                  onClick={() => setSelectedGroupingMethod('BALANCED_TIER')}
-                  className={`p-3 rounded-2xl border-2 transition cursor-pointer flex items-start gap-2.5 ${
-                    selectedGroupingMethod === 'BALANCED_TIER'
-                      ? 'bg-purple-50 border-purple-600 shadow-xs ring-2 ring-purple-200'
-                      : 'bg-white border-stone-200 hover:border-stone-300'
-                  }`}
-                >
-                  <span className="text-xl">🏆</span>
-                  <div className="flex-1">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-black text-purple-950">[ 🏆 실력(타수) 평준화 ]</span>
-                    </div>
-                    <p className="text-[11px] text-stone-600 font-medium mt-0.5">
-                      고수(에이스)와 입문자가 한 조가 되도록 조별 실력 편차를 줄여 팽팽하게 편성합니다.
-                    </p>
+                {showAddGroupingCondition && (
+                  <div className="flex items-center gap-1.5 pt-1">
+                    <input
+                      type="text"
+                      value={newGroupingConditionInput}
+                      onChange={(e) => setNewGroupingConditionInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddCustomGroupingCondition();
+                        }
+                      }}
+                      placeholder="예: 부부 동일조, 시니어 A코스 우선 배치"
+                      className="flex-1 px-2.5 py-1.5 bg-white border border-purple-300 rounded-xl text-xs font-bold focus:outline-none focus:border-purple-600"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddCustomGroupingCondition}
+                      className="px-3 py-1.5 bg-purple-700 hover:bg-purple-800 text-white text-xs font-black rounded-xl cursor-pointer shrink-0"
+                    >
+                      + 추가
+                    </button>
                   </div>
+                )}
+
+                {customGroupingConditions.length > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {customGroupingConditions.map((cond) => (
+                      <span
+                        key={cond}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-100 text-amber-950 border border-amber-300 text-[11px] font-black"
+                      >
+                        <span>📌 {cond}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCustomGroupingConditions((prev) => prev.filter((c) => c !== cond))
+                          }
+                          className="text-amber-700 hover:text-rose-700 cursor-pointer"
+                          title="조건 삭제"
+                        >
+                          ✕
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 2. 공식 경기 방식 (1줄 컴팩트 바 + 관리) & 참가비 (1줄 바) */}
+              <div className="space-y-1.5">
+                <div
+                  data-testid="step3-game-mode-row"
+                  onClick={() => setShowCreateGameModeModal(true)}
+                  className="px-3 py-2.5 bg-indigo-50/70 hover:bg-indigo-100/70 rounded-2xl border border-indigo-200 flex items-center justify-between gap-2 cursor-pointer transition"
+                >
+                  <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+                    <span className="text-xs font-black text-stone-900 shrink-0">🏆 공식 경기 방식</span>
+                    <span className="text-xs font-extrabold text-indigo-800 truncate">
+                      {gameMode === 'STROKE'
+                        ? '(기본: 정통 스트로크)'
+                        : `(${ClubStorage.getGameModeInfo(gameMode).title})`}
+                    </span>
+                  </div>
+                  <span className="shrink-0 px-2.5 py-1 bg-white text-indigo-800 border border-indigo-300 rounded-xl text-[11px] font-black">
+                    관리 ▸
+                  </span>
+                </div>
+
+                <div
+                  onClick={() => setShowCreateFeeModal(true)}
+                  className="px-3 py-2 bg-stone-50 hover:bg-stone-100 rounded-2xl border border-stone-200 flex items-center justify-between gap-2 cursor-pointer transition"
+                >
+                  <div className="min-w-0 flex items-center gap-1.5">
+                    <Coins className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                    <span className="text-xs font-black text-stone-800">참가비</span>
+                    <span className="text-[11px] font-bold text-amber-800 truncate">
+                      {entryFee > 0 ? `1인 ${entryFee.toLocaleString()}원` : '무료'}
+                    </span>
+                  </div>
+                  <span className="shrink-0 px-2.5 py-1 bg-white text-stone-700 border border-stone-300 rounded-xl text-[11px] font-black">
+                    설정 ▸
+                  </span>
                 </div>
               </div>
 
-              {/* 대회 고급 규정 설정 토글 (신페리오 · 백카운트 · 참가비 · 로컬룰) */}
-              <div className="bg-stone-50 rounded-2xl border border-stone-300 overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setShowAdvancedRules(!showAdvancedRules)}
-                  className="w-full p-3 flex items-center justify-between text-xs font-black text-stone-800 hover:bg-stone-100 transition cursor-pointer"
-                >
-                  <span className="flex items-center gap-1.5">
-                    <Settings className="w-3.5 h-3.5 text-stone-600" />
-                    <span>⚙️ 대회 고급 규정 설정 (신페리오 · 백카운트 · 참가비)</span>
-                  </span>
-                  <span className="text-stone-500 font-bold">{showAdvancedRules ? '접기 ▲' : '펼치기 ▼'}</span>
-                </button>
-
-                {/* 기본 활성화 안내 */}
-                <div className="px-3 pb-2.5 text-[11px] text-emerald-800 font-bold flex items-center gap-1">
-                  <span>✓</span>
-                  <span>신페리오 공식 핸디캡(SHA-256 암호봉인) 및 백카운트 룰 기본 활성화됨</span>
-                </div>
-
-                {/* 펼쳤을 때 세부 설정 */}
-                {showAdvancedRules && (
-                  <div className="p-3 pt-0 space-y-2 border-t border-stone-200">
-                    {/* 참가비 설정 */}
-                    <div
-                      onClick={() => setShowCreateFeeModal(true)}
-                      className="p-2.5 bg-white rounded-xl border border-stone-200 flex items-center justify-between cursor-pointer hover:bg-stone-50"
-                    >
-                      <div className="flex items-center gap-2">
-                        <Coins className="w-4 h-4 text-amber-700 shrink-0" />
-                        <div>
-                          <div className="text-[11px] font-bold text-stone-800">참가비 & 입금 계좌 안내</div>
-                          <div className="text-[10px] text-amber-800 font-bold">
-                            {entryFee > 0 ? `1인 ${entryFee.toLocaleString()}원 · ${bankAccount || '계좌 등록됨'}` : '무료'}
-                          </div>
-                        </div>
-                      </div>
-                      <span className="text-[10px] text-purple-700 font-black">설정 ⚙️</span>
-                    </div>
-
-                    {/* 공식 경기 방식 */}
-                    <div
-                      onClick={() => setShowCreateGameModeModal(true)}
-                      className="p-2.5 bg-white rounded-xl border border-stone-200 flex items-center justify-between cursor-pointer hover:bg-stone-50"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="text-base">{ClubStorage.getGameModeInfo(gameMode).badge}</span>
-                        <div>
-                          <div className="text-[11px] font-bold text-stone-800">공식 경기 방식</div>
-                          <div className="text-[10px] text-indigo-800 font-bold">{ClubStorage.getGameModeInfo(gameMode).title}</div>
-                        </div>
-                      </div>
-                      <span className="text-[10px] text-purple-700 font-black">변경 ▾</span>
-                    </div>
-
-                    {/* 로컬 룰 & 특별시상 */}
-                    <div
-                      onClick={() => setShowCreateRulesModal(true)}
-                      className="p-2.5 bg-white rounded-xl border border-stone-200 flex items-center justify-between cursor-pointer hover:bg-stone-50"
-                    >
-                      <div className="flex items-center gap-2">
-                        <Award className="w-4 h-4 text-emerald-700 shrink-0" />
-                        <div>
-                          <div className="text-[11px] font-bold text-stone-800">로컬 룰 & 특별시상 공시</div>
-                          <div className="text-[10px] text-stone-600 truncate max-w-[180px]">{gameRuleNotes || '기본 규정 적용'}</div>
-                        </div>
-                      </div>
-                      <span className="text-[10px] text-purple-700 font-black">공시 ▾</span>
-                    </div>
+              {/* 3. 로컬 룰 & 특별시상 공시 (행운상·행사 조건 추가 관리) */}
+              <div
+                data-testid="btn-open-rules-awards-modal"
+                onClick={() => setShowCreateRulesModal(true)}
+                className="px-3 py-2.5 bg-emerald-50/70 hover:bg-emerald-100/70 rounded-2xl border border-emerald-200 flex items-center justify-between gap-2 cursor-pointer transition"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <Award className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                    <span className="text-xs font-black text-emerald-950">로컬 룰 &amp; 특별시상 공시</span>
+                    {(customSpecialAwards.length > 0 || customEventConditions.length > 0) && (
+                      <span className="text-[10px] font-black bg-emerald-700 text-white px-2 py-0.5 rounded-full">
+                        시상 {customSpecialAwards.length} · 조건 {customEventConditions.length}
+                      </span>
+                    )}
                   </div>
-                )}
+                  <div className="text-[11px] text-stone-600 font-bold truncate mt-0.5">
+                    {gameRuleNotes.trim() || '행운상 · 특별시상 · 행사 조건을 + 추가 관리하세요'}
+                  </div>
+                </div>
+                <span className="shrink-0 px-2.5 py-1 bg-white text-emerald-800 border border-emerald-300 rounded-xl text-[11px] font-black">
+                  관리 ▸
+                </span>
               </div>
 
               {/* 총무 이름 */}
@@ -13477,7 +13920,7 @@ ${shareUrl}`;
                 />
               </div>
 
-              {/* Step 3 최종 제출 버튼 (터치 영역 min-height 56px 및 여백 14px) */}
+              {/* Step 3 확인 버튼 (조 편성 결과 확인·관리 팝업으로 이동) */}
               <div className="pt-3 flex gap-3.5">
                 <button
                   type="button"
@@ -13487,10 +13930,12 @@ ${shareUrl}`;
                   ◀ 이전 단계
                 </button>
                 <button
-                  type="submit"
+                  type="button"
+                  data-testid="btn-wizard-step3-confirm"
+                  onClick={handleOpenGroupingPreview}
                   className="w-2/3 min-h-[56px] py-3.5 bg-gradient-to-r from-purple-700 to-indigo-800 hover:from-purple-800 hover:to-indigo-900 text-white font-black text-sm sm:text-base rounded-xl shadow-lg active:scale-98 transition flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <span>🏆 대회 개설 완료 (전광판 등록)</span>
+                  <span>{isJapanese ? '確認' : '확인'}</span>
                 </button>
               </div>
             </div>
@@ -13989,6 +14434,509 @@ ${shareUrl}`;
                   className="w-2/3 min-h-[50px] py-2.5 bg-purple-700 hover:bg-purple-800 text-white font-black text-sm rounded-xl shadow-md cursor-pointer transition"
                 >
                   {isJapanese ? `確認 (${preApplicants.length}名 ➔ ③ 組編成)` : `확인 (${preApplicants.length}명 ➔ ③ 조 편성)`}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ------------------------------------------------------------------------- */}
+      {/* POPUP 1: 조 편성 결과 확인 · 관리 모달 (③ 조 편성에서 [확인] 클릭 시 진입) */}
+      {/* ------------------------------------------------------------------------- */}
+      {showGroupingPreviewModal && (() => {
+        const assignedPlayersCount = draftGroups.reduce((sum, g) => sum + g.players.length, 0);
+        const groupingMethodLabel = formatSelectedGroupingRulesLabel();
+        const draftSwapPlayerObj = draftSwapTarget
+          ? draftGroups[draftSwapTarget.groupIndex]?.players.find((p) => p.id === draftSwapTarget.playerId)
+          : null;
+
+        return (
+          <div
+            data-testid="modal-grouping-preview"
+            className="fixed inset-0 bg-black/85 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-fadeIn"
+            style={{ zIndex: 99990 }}
+          >
+            <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl border border-purple-200 overflow-hidden flex flex-col max-h-[92vh]">
+              {/* 헤더 */}
+              <div className="bg-gradient-to-r from-purple-800 via-indigo-800 to-indigo-900 text-white p-4 flex items-center justify-between gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowGroupingPreviewModal(false);
+                    setDraftSwapTarget(null);
+                    setQuickAddGroupIdx(null);
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-black cursor-pointer shrink-0"
+                >
+                  ← {isJapanese ? '戻る' : '이전으로'}
+                </button>
+                <h3 className="font-extrabold text-sm sm:text-base truncate">
+                  {isJapanese ? '📋 組編成結果の確認・管理' : '📋 조 편성 결과 확인 · 관리'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowGroupingPreviewModal(false);
+                    setDraftSwapTarget(null);
+                    setQuickAddGroupIdx(null);
+                  }}
+                  className="text-purple-200 hover:text-white p-1 rounded-lg cursor-pointer shrink-0"
+                  aria-label="닫기"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* 상단 요약 + 관리 툴바 */}
+              <div className="px-4 py-3 bg-purple-50/80 border-b border-purple-100 space-y-2 shrink-0">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="text-xs font-black text-purple-950">
+                    총 {draftGroups.length}개 조 · 배정 인원 {assignedPlayersCount}명
+                    {draftWaitingPool.length > 0 && (
+                      <span className="ml-1.5 text-amber-700">(대기자 {draftWaitingPool.length}명)</span>
+                    )}
+                  </div>
+                  <span className="text-[10.5px] font-black bg-purple-700 text-white px-2.5 py-0.5 rounded-full">
+                    {groupingMethodLabel}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    data-testid="btn-reshuffle-draft-groups"
+                    onClick={() => {
+                      buildDraftGroupsFromCurrentState(preApplicants);
+                      setDraftSwapTarget(null);
+                      showToast('🎲 선택된 기준으로 조 편성을 다시 섞었습니다.');
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-purple-100 text-purple-900 border border-purple-300 text-[11px] font-black cursor-pointer transition active:scale-95"
+                  >
+                    🎲 다시 섞기
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="btn-open-applicant-from-preview"
+                    onClick={() => setShowApplicantManageModal(true)}
+                    className="px-2.5 py-1.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-black cursor-pointer transition active:scale-95"
+                  >
+                    👥 명단 추가·관리 ({preApplicants.length}명)
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="btn-add-empty-draft-group"
+                    onClick={handleAddEmptyDraftGroup}
+                    className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-stone-100 text-stone-800 border border-stone-300 text-[11px] font-black cursor-pointer transition active:scale-95"
+                  >
+                    + 조 추가
+                  </button>
+                </div>
+
+                {draftSwapTarget && draftSwapPlayerObj && (
+                  <div className="flex items-center justify-between gap-2 bg-amber-100 border border-amber-300 text-amber-950 px-3 py-2 rounded-xl text-[11px] font-black">
+                    <span>
+                      ✋ '{draftSwapPlayerObj.name}' 선택됨 — 맞바꿀 선수를 누르거나 다른 조의 [여기로 이동]을 누르세요.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setDraftSwapTarget(null)}
+                      className="px-2 py-0.5 rounded-lg bg-white border border-amber-400 text-amber-900 cursor-pointer shrink-0"
+                    >
+                      선택 취소
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* 본문: 조 편성 리스트 */}
+              <div className="p-4 space-y-2.5 overflow-y-auto flex-1 text-stone-800">
+                {assignedPlayersCount === 0 && (
+                  <div className="p-3 rounded-2xl bg-indigo-50/70 border border-indigo-200 text-[11px] font-bold text-indigo-900 leading-relaxed">
+                    💡 현재 사전 명단이 0명입니다. 각 조의 <strong>[+ 추가]</strong> 또는 위 <strong>[명단 추가·관리]</strong>로 선수를 바로 배정하거나, 빈 조 그대로 대회를 개설해 참가자 모집을 시작할 수 있습니다.
+                  </div>
+                )}
+
+                {draftGroups.map((group, gIdx) => {
+                  const isSourceGroup = draftSwapTarget?.groupIndex === gIdx;
+                  const canMoveHere = Boolean(draftSwapTarget && !isSourceGroup);
+                  const isQuickAddOpen = quickAddGroupIdx === gIdx;
+
+                  return (
+                    <div
+                      key={`${group.groupNumber}-${gIdx}`}
+                      data-testid={`draft-group-card-${group.groupNumber}`}
+                      className={`p-3 rounded-2xl border-2 space-y-2 transition ${
+                        canMoveHere
+                          ? 'bg-amber-50/60 border-amber-300'
+                          : group.players.length > 0
+                          ? 'bg-white border-purple-200 shadow-2xs'
+                          : 'bg-stone-50 border-stone-200'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-xs font-black text-purple-950">{group.name}</span>
+                          <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-900 border border-emerald-200">
+                            {group.startCourseLetter}코스
+                          </span>
+                          <span className="text-[10.5px] font-bold text-stone-600">
+                            ({group.players.length}명)
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          {canMoveHere && (
+                            <button
+                              type="button"
+                              onClick={() => handleMoveSelectedPlayerToGroup(gIdx)}
+                              className="px-2 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-stone-950 text-[10.5px] font-black cursor-pointer shadow-2xs"
+                            >
+                              여기로 이동 ⤵
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQuickAddGroupIdx(isQuickAddOpen ? null : gIdx);
+                              setQuickAddPlayerName('');
+                            }}
+                            className="px-2 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 text-[10.5px] font-black cursor-pointer"
+                          >
+                            {isQuickAddOpen ? '닫기' : '+ 추가'}
+                          </button>
+                          {group.players.length === 0 && draftGroups.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveEmptyDraftGroup(gIdx)}
+                              className="p-1 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                              title="빈 조 삭제"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {isQuickAddOpen && (
+                        <div className="flex items-center gap-1.5 bg-purple-50 p-2 rounded-xl border border-purple-200">
+                          <input
+                            type="text"
+                            value={quickAddPlayerName}
+                            onChange={(e) => setQuickAddPlayerName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleQuickAddPlayerToGroup(gIdx);
+                              }
+                            }}
+                            placeholder="선수 이름 입력"
+                            className="flex-1 px-2.5 py-1.5 bg-white border border-stone-300 rounded-lg text-xs font-bold focus:outline-none focus:border-purple-600"
+                          />
+                          <select
+                            value={quickAddPlayerGender}
+                            onChange={(e) => setQuickAddPlayerGender(e.target.value as 'M' | 'F')}
+                            className="px-2 py-1.5 bg-white border border-stone-300 rounded-lg text-xs font-bold"
+                          >
+                            <option value="M">남</option>
+                            <option value="F">여</option>
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => handleQuickAddPlayerToGroup(gIdx)}
+                            className="px-3 py-1.5 bg-purple-700 hover:bg-purple-800 text-white text-xs font-black rounded-lg cursor-pointer shrink-0"
+                          >
+                            등록
+                          </button>
+                        </div>
+                      )}
+
+                      {group.players.length === 0 ? (
+                        <div className="text-[11px] font-bold text-stone-400 py-1 px-1">
+                          배정된 선수가 없습니다 (접수 대기 조)
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5">
+                          {group.players.map((p, pIdx) => {
+                            const isPicked =
+                              draftSwapTarget?.groupIndex === gIdx && draftSwapTarget?.playerId === p.id;
+                            return (
+                              <div
+                                key={p.id}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-black transition ${
+                                  isPicked
+                                    ? 'bg-amber-400 text-stone-950 border-amber-600 ring-2 ring-amber-300 shadow-xs'
+                                    : 'bg-purple-50 text-purple-950 border-purple-200 hover:bg-purple-100'
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => handleSwapOrSelectDraftPlayer(gIdx, p.id)}
+                                  className="inline-flex items-center gap-1 cursor-pointer"
+                                  title="눌러서 다른 선수와 자리 바꾸기 또는 조 이동"
+                                >
+                                  {pIdx === 0 && <span title="조장">👑</span>}
+                                  <span>{p.name}</span>
+                                  <span
+                                    className={`text-[9.5px] px-1 py-0.5 rounded font-black ${
+                                      p.gender === 'F'
+                                        ? 'bg-rose-100 text-rose-800'
+                                        : 'bg-sky-100 text-sky-800'
+                                    }`}
+                                  >
+                                    {p.gender === 'F' ? '여' : '남'}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveDraftPlayer(gIdx, p.id)}
+                                  className="ml-0.5 text-stone-400 hover:text-rose-600 cursor-pointer"
+                                  title="명단에서 제외"
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* 하단 버튼 */}
+              <div className="p-4 pt-2.5 border-t border-stone-200 flex gap-3 shrink-0 bg-white">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowGroupingPreviewModal(false);
+                    setDraftSwapTarget(null);
+                    setQuickAddGroupIdx(null);
+                  }}
+                  className="w-1/3 min-h-[52px] py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-sm rounded-xl cursor-pointer transition border border-stone-300"
+                >
+                  ← 이전으로
+                </button>
+                <button
+                  type="button"
+                  data-testid="btn-grouping-preview-confirm"
+                  onClick={() => {
+                    setDraftSwapTarget(null);
+                    setQuickAddGroupIdx(null);
+                    setShowFinalConfirmModal(true);
+                  }}
+                  className="w-2/3 min-h-[52px] py-2.5 bg-gradient-to-r from-purple-700 to-indigo-800 hover:from-purple-800 hover:to-indigo-900 text-white font-black text-sm sm:text-base rounded-xl shadow-md cursor-pointer transition active:scale-98"
+                >
+                  확인 (최종 점검) ➔
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ------------------------------------------------------------------------- */}
+      {/* POPUP 2: 대회 개설 최종 확인 · 등록/시작 모달 (조 편성 점검 후 최종 확정) */}
+      {/* ------------------------------------------------------------------------- */}
+      {showFinalConfirmModal && (() => {
+        const course =
+          safeCoursePool.find((c) => c.id === selectedCourseId) || safeCoursePool[0] || DEFAULT_COURSES[0];
+        const linkedClub = clubs.find((c) => c.id === tournamentClubId);
+        const assignedPlayersCount = draftGroups.reduce((sum, g) => sum + g.players.length, 0);
+        const assignedGroups = draftGroups.filter((g) => g.players.length > 0);
+        const emptyGroups = draftGroups.filter((g) => g.players.length === 0);
+        const typeLabel =
+          tournamentType === 'CLUB_MATCH'
+            ? '클럽 대항전'
+            : tournamentType === 'REGIONAL_OPEN'
+            ? '오픈(공식) 대회'
+            : '클럽 정기 월례회';
+        const formatLabel =
+          tournamentFormat === 'PRELIM_FINAL'
+            ? prelimRoundCount === 2
+              ? '예선 1·2차 ➔ 결선'
+              : '예선 1차 ➔ 결선'
+            : '단판 결선';
+
+        return (
+          <div
+            data-testid="modal-final-confirm"
+            className="fixed inset-0 bg-black/85 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-fadeIn"
+            style={{ zIndex: 99995 }}
+          >
+            <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl border border-indigo-200 overflow-hidden flex flex-col max-h-[92vh]">
+              {/* 헤더 */}
+              <div className="bg-gradient-to-r from-indigo-800 via-purple-800 to-indigo-900 text-white p-4 flex items-center justify-between gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowFinalConfirmModal(false)}
+                  className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-black cursor-pointer shrink-0"
+                >
+                  ← 조 편성 수정
+                </button>
+                <h3 className="font-extrabold text-sm sm:text-base truncate">
+                  {isJapanese ? '🏆 大会開設 最終確認' : '🏆 대회 개설 최종 확인'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowFinalConfirmModal(false)}
+                  className="text-indigo-200 hover:text-white p-1 rounded-lg cursor-pointer shrink-0"
+                  aria-label="닫기"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* 본문: 최종 개설 요약 + 조 편성 결과표 */}
+              <div className="p-4 space-y-3 overflow-y-auto flex-1 text-stone-800">
+                <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-black px-2 py-0.5 rounded-md bg-purple-700 text-white">
+                      {typeLabel}
+                    </span>
+                    <span className="text-[11px] font-bold text-indigo-800">{formatLabel}</span>
+                  </div>
+                  <div className="text-sm sm:text-base font-black text-stone-950">
+                    {title || `${course.name} 정기 모임`}
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 pt-1 text-[11px] border-t border-indigo-200/70">
+                    <div>
+                      <span className="text-stone-500 font-bold">구장: </span>
+                      <span className="font-black text-stone-900">{course.name}</span>
+                    </div>
+                    <div>
+                      <span className="text-stone-500 font-bold">코스·홀수: </span>
+                      <span className="font-black text-stone-900">
+                        {selectedLetters.join('·')} ({selectedLetters.length * 9}홀)
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-stone-500 font-bold">시합일: </span>
+                      <span className="font-black text-stone-900">{eventDate || '미지정'}</span>
+                    </div>
+                    <div>
+                      <span className="text-stone-500 font-bold">게임 방식: </span>
+                      <span className="font-black text-indigo-900">{ClubStorage.getGameModeInfo(gameMode).title}</span>
+                    </div>
+                    {tournamentType === 'REGIONAL_OPEN' && (
+                      <div>
+                        <span className="text-stone-500 font-bold">관할 지역: </span>
+                        <span className="font-black text-stone-900">{regionalScope.trim() || '전국'}</span>
+                      </div>
+                    )}
+                    <div>
+                      <span className="text-stone-500 font-bold">주최·총무: </span>
+                      <span className="font-black text-stone-900">
+                        {linkedClub ? `${linkedClub.name} · ` : ''}
+                        {hostName || '총무'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-stone-500 font-bold">참가비: </span>
+                      <span className="font-black text-stone-900">
+                        {entryFee > 0 ? `${Number(entryFee).toLocaleString()}원` : '무료'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-stone-500 font-bold">총 규모: </span>
+                      <span className="font-black text-purple-900">
+                        {draftGroups.length}개 조 · 배정 {assignedPlayersCount}명
+                      </span>
+                    </div>
+                    <div className="col-span-2">
+                      <span className="text-stone-500 font-bold">조 편성 조건: </span>
+                      <span className="font-black text-purple-900">{formatSelectedGroupingRulesLabel()}</span>
+                    </div>
+                    {(customSpecialAwards.length > 0 || customEventConditions.length > 0) && (
+                      <div className="col-span-2 flex flex-wrap gap-1 pt-0.5">
+                        {customSpecialAwards.map((aw) => (
+                          <span
+                            key={`fin-aw-${aw}`}
+                            className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-950 border border-amber-300 text-[10px] font-black"
+                          >
+                            🎁 {aw}
+                          </span>
+                        ))}
+                        {customEventConditions.map((ev) => (
+                          <span
+                            key={`fin-ev-${ev}`}
+                            className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-950 border border-emerald-300 text-[10px] font-black"
+                          >
+                            📌 {ev}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* 최종 조 편성 점검표 */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-black text-stone-900 px-0.5">
+                    <span>📋 최종 조 편성 점검 결과</span>
+                    <span className="text-[11px] font-bold text-stone-500">
+                      배정 완료 {assignedGroups.length}개 조
+                      {emptyGroups.length > 0 ? ` · 대기 ${emptyGroups.length}개 조` : ''}
+                    </span>
+                  </div>
+
+                  {assignedGroups.length === 0 ? (
+                    <div className="p-3 rounded-2xl bg-stone-50 border border-stone-200 text-xs font-bold text-stone-600 text-center">
+                      사전 배정 인원 0명 · 총 {draftGroups.length}개 조가 접수 대기 상태로 개설됩니다.
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                      {assignedGroups.map((g) => (
+                        <div
+                          key={g.groupNumber}
+                          className="p-2.5 rounded-xl bg-white border border-stone-200 flex items-start justify-between gap-2 text-xs"
+                        >
+                          <span className="font-black text-purple-900 shrink-0">
+                            {g.name} ({g.startCourseLetter})
+                          </span>
+                          <span className="font-bold text-stone-800 text-right">
+                            {g.players.map((p, idx) => (idx === 0 ? `👑${p.name}` : p.name)).join(', ')}
+                          </span>
+                        </div>
+                      ))}
+                      {emptyGroups.length > 0 && (
+                        <div className="p-2 rounded-xl bg-stone-50 border border-dashed border-stone-300 text-[11px] font-bold text-stone-500 text-center">
+                          나머지 {emptyGroups[0].name}
+                          {emptyGroups.length > 1 ? ` ~ ${emptyGroups[emptyGroups.length - 1].name}` : ''}: 추가 접수 대기 중
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* 하단 최종 완료 / 바로 시작 액션 */}
+              <div className="p-4 pt-2.5 border-t border-stone-200 space-y-2 shrink-0 bg-white">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-testid="btn-final-create-register"
+                    onClick={() => finalizeCreateTournament('REGISTER')}
+                    className="min-h-[52px] py-3 px-3 bg-gradient-to-r from-purple-700 to-indigo-800 hover:from-purple-800 hover:to-indigo-900 text-white font-black text-sm rounded-xl shadow-md active:scale-98 transition cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <span>🏆 대회 개설 완료 (등록)</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="btn-final-create-start"
+                    onClick={() => finalizeCreateTournament('START_NOW')}
+                    className="min-h-[52px] py-3 px-3 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white font-black text-sm rounded-xl shadow-md active:scale-98 transition cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <span>▶ 대회 바로 시작 (전광판 입장)</span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowFinalConfirmModal(false)}
+                  className="w-full py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-xs rounded-xl cursor-pointer transition border border-stone-200"
+                >
+                  ← 조 편성 다시 점검
                 </button>
               </div>
             </div>
@@ -14517,6 +15465,184 @@ ${shareUrl}`;
 
             {/* 팝업 본문 (스크롤) */}
             <div className="p-4 sm:p-5 space-y-4 overflow-y-auto text-stone-800 flex-1">
+              {/* 🎁 특별시상 · 행운상 (+ 추가 관리) */}
+              <div className="bg-amber-50/80 border border-amber-200 rounded-2xl p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-black text-amber-950 flex items-center gap-1.5">
+                    <span>🎁 특별시상 · 행운상 지정</span>
+                  </h4>
+                  <span className="text-[10px] font-bold text-amber-800">선택 · + 직접 추가</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    '행운상(현장 추첨)',
+                    '오리상(22위)',
+                    '행운의 7위상',
+                    '니어핀상',
+                    '롱기스트상',
+                    '홀인원상',
+                    '다파상',
+                  ].map((label) => {
+                    const active = customSpecialAwards.includes(label) || gameRuleNotes.includes(label);
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        onClick={() => toggleRuleTagInList(label, customSpecialAwards, setCustomSpecialAwards)}
+                        className={`px-2.5 py-1 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          active
+                            ? 'bg-amber-600 text-white border-amber-700 shadow-2xs'
+                            : 'bg-white text-stone-700 border-amber-200 hover:bg-amber-100/60'
+                        }`}
+                      >
+                        {active ? '✓' : '+'} {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={newSpecialAwardInput}
+                    onChange={(e) => setNewSpecialAwardInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addCustomRuleTag(
+                          newSpecialAwardInput,
+                          customSpecialAwards,
+                          setCustomSpecialAwards,
+                          () => setNewSpecialAwardInput('')
+                        );
+                      }
+                    }}
+                    placeholder="직접 입력 (예: 부부상, 최고령상, 전원 행운상)"
+                    className="flex-1 px-2.5 py-1.5 bg-white border border-amber-300 rounded-xl text-xs font-bold focus:outline-none focus:border-amber-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      addCustomRuleTag(
+                        newSpecialAwardInput,
+                        customSpecialAwards,
+                        setCustomSpecialAwards,
+                        () => setNewSpecialAwardInput('')
+                      )
+                    }
+                    className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-black rounded-xl cursor-pointer shrink-0"
+                  >
+                    + 추가
+                  </button>
+                </div>
+                {customSpecialAwards.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {customSpecialAwards.map((aw) => (
+                      <span
+                        key={aw}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-100 text-amber-950 border border-amber-300 text-[11px] font-black"
+                      >
+                        <span>🎁 {aw}</span>
+                        <button
+                          type="button"
+                          onClick={() => toggleRuleTagInList(aw, customSpecialAwards, setCustomSpecialAwards)}
+                          className="text-amber-700 hover:text-rose-700 cursor-pointer"
+                        >
+                          ✕
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 📌 행사 · 대회 조건 (+ 추가 관리) */}
+              <div className="bg-sky-50/80 border border-sky-200 rounded-2xl p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-black text-sky-950 flex items-center gap-1.5">
+                    <span>📌 행사 · 대회 조건 관리</span>
+                  </h4>
+                  <span className="text-[10px] font-bold text-sky-800">선택 · + 직접 추가</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    '중식·간식 제공',
+                    '우천 시 정상 진행',
+                    '단체 기념촬영',
+                    '티오프 30분 전 집결',
+                    '참가자 전원 기념품',
+                  ].map((label) => {
+                    const active = customEventConditions.includes(label) || gameRuleNotes.includes(label);
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        onClick={() => toggleRuleTagInList(label, customEventConditions, setCustomEventConditions)}
+                        className={`px-2.5 py-1 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          active
+                            ? 'bg-sky-600 text-white border-sky-700 shadow-2xs'
+                            : 'bg-white text-stone-700 border-sky-200 hover:bg-sky-100/60'
+                        }`}
+                      >
+                        {active ? '✓' : '+'} {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={newEventConditionInput}
+                    onChange={(e) => setNewEventConditionInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addCustomRuleTag(
+                          newEventConditionInput,
+                          customEventConditions,
+                          setCustomEventConditions,
+                          () => setNewEventConditionInput('')
+                        );
+                      }
+                    }}
+                    placeholder="직접 입력 (예: 시상식 오후 4시, 클럽하우스 집결)"
+                    className="flex-1 px-2.5 py-1.5 bg-white border border-sky-300 rounded-xl text-xs font-bold focus:outline-none focus:border-sky-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      addCustomRuleTag(
+                        newEventConditionInput,
+                        customEventConditions,
+                        setCustomEventConditions,
+                        () => setNewEventConditionInput('')
+                      )
+                    }
+                    className="px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-black rounded-xl cursor-pointer shrink-0"
+                  >
+                    + 추가
+                  </button>
+                </div>
+                {customEventConditions.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {customEventConditions.map((ev) => (
+                      <span
+                        key={ev}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-sky-100 text-sky-950 border border-sky-300 text-[11px] font-black"
+                      >
+                        <span>📌 {ev}</span>
+                        <button
+                          type="button"
+                          onClick={() => toggleRuleTagInList(ev, customEventConditions, setCustomEventConditions)}
+                          className="text-sky-700 hover:text-rose-700 cursor-pointer"
+                        >
+                          ✕
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {/* ⚡ 원클릭 완성형 룰 팩 프리셋 */}
               <div className="bg-emerald-50/80 border border-emerald-200/90 rounded-2xl p-3 sm:p-3.5 space-y-2">
                 <div className="flex items-center justify-between">

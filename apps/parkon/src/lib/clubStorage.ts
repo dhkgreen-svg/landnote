@@ -1595,9 +1595,11 @@ export const ClubStorage = {
     prelimSlotCount?: number;
     advanceTopN?: number;
     prelim2AdvanceTopN?: number;
+    initialGroups?: ClubGroup[];
+    initialStatus?: 'RECRUITING' | 'GROUPED' | 'PLAYING';
+    groupingConfirmed?: boolean;
   }): ClubEventRoom {
     const id = `club-${Date.now().toString(36)}`;
-    const groups: ClubGroup[] = [];
     // 시합 90% 표준은 18홀(['A', 'B'], 기준 66타)을 기본으로 하되,
     // 9홀 단일(['A'] 또는 ['C']) 및 3~4개 코스 중 특정 2~3개 시합 코스 핀셋 지정(['C','D'], ['A','C'], ['A','B','C'] 등)도 100% 수용
     const letters = params.selectedCourseLetters && params.selectedCourseLetters.length > 0 ? params.selectedCourseLetters : ['A', 'B'];
@@ -1605,24 +1607,36 @@ export const ClubStorage = {
     // 대표님 지침: 시합의 90% 이상은 정상 타수를 체크하는 '정통 스트로크(STROKE)'가 무조건 기본값! (신페리오 등은 총무 선택 옵션)
     const effectiveGameMode = params.gameMode || 'STROKE';
     const sealedPerio = effectiveGameMode === 'NEW_PERIO' ? generateSealedNewPerioHolesSync(totalHolesCount, letters) : null;
-    const cnt = params.groupCount || (params.targetTotalPlayers ? Math.ceil(params.targetTotalPlayers / 4) : 4);
     const isPrelimFinal = params.tournamentFormat === 'PRELIM_FINAL';
     const prelimCount = Math.max(2, params.prelimSlotCount || 2);
-    const groupsPerPrelim = Math.max(1, Math.ceil(cnt / prelimCount));
 
-    for (let i = 1; i <= cnt; i++) {
-      const courseLetter = letters[(i - 1) % letters.length];
-      const slotNum = Math.min(prelimCount, Math.floor((i - 1) / groupsPerPrelim) + 1);
-      groups.push({
-        groupNumber: i,
-        name: isPrelimFinal ? `예선${slotNum}-${i}조` : `${i}조`,
-        startCourseLetter: courseLetter,
-        leaderName: '',
-        players: [],
-        status: 'WAITING',
-        ...(isPrelimFinal ? { stage: 'PRELIM' as const, prelimSlot: `예선 ${slotNum}조` } : {}),
-      });
-    }
+    const groups: ClubGroup[] =
+      params.initialGroups && params.initialGroups.length > 0
+        ? params.initialGroups.map((g) => ({
+            ...g,
+            players: g.players.map((p) => ({ ...p, scores: { ...(p.scores || {}) } })),
+          }))
+        : (() => {
+            const built: ClubGroup[] = [];
+            const cnt = params.groupCount || (params.targetTotalPlayers ? Math.ceil(params.targetTotalPlayers / 4) : 4);
+            const groupsPerPrelim = Math.max(1, Math.ceil(cnt / prelimCount));
+            for (let i = 1; i <= cnt; i++) {
+              const courseLetter = letters[(i - 1) % letters.length];
+              const slotNum = Math.min(prelimCount, Math.floor((i - 1) / groupsPerPrelim) + 1);
+              built.push({
+                groupNumber: i,
+                name: isPrelimFinal ? `예선${slotNum}-${i}조` : `${i}조`,
+                startCourseLetter: courseLetter,
+                leaderName: '',
+                players: [],
+                status: 'WAITING',
+                ...(isPrelimFinal ? { stage: 'PRELIM' as const, prelimSlot: `예선 ${slotNum}조` } : {}),
+              });
+            }
+            return built;
+          })();
+    const cnt = groups.length;
+    const hasAssignedPlayers = groups.some((g) => g.players.length > 0);
 
     const defaultRuleNotes = effectiveGameMode === 'NEW_PERIO'
       ? `신페리오 방식(${totalHolesCount}홀 중 ${(totalHolesCount / 9) * 6}개 숨은 홀 핸디캡 산출 / 기준 Par ${(totalHolesCount / 9) * 33}), 컨시드 1클럽 샤프트 길이 이내 인정, OB 시 2벌타 후 특설티 진행`
@@ -1645,7 +1659,14 @@ export const ClubStorage = {
         params.tournamentFormat === 'PRELIM_FINAL' && params.prelimRoundCount === 2
           ? (params.prelim2AdvanceTopN || 8)
           : undefined,
-      timelineStage: 'CREATED',
+      timelineStage:
+        params.initialStatus === 'PLAYING'
+          ? params.tournamentFormat === 'PRELIM_FINAL'
+            ? 'PRELIM_1'
+            : 'GROUPED'
+          : hasAssignedPlayers
+          ? 'GROUPED'
+          : 'CREATED',
       participatingClubs: params.participatingClubs,
       matchTeamCount: params.matchTeamCount,
       playersPerTeam: params.playersPerTeam,
@@ -1675,11 +1696,15 @@ export const ClubStorage = {
       isUnsealed: false,
       unsealedHoles: [],
       groupingMethod: params.groupingMethod || 'RANDOM',
+      groupingStatus: params.groupingConfirmed ? 'CONFIRMED' : 'WAITING',
+      groupingConfirmed: Boolean(params.groupingConfirmed),
       groups,
       waitingPool: params.initialWaitingPool ? [...params.initialWaitingPool] : [],
       eventDate: params.eventDate || undefined,
       recruitDeadline: params.recruitDeadline || undefined,
-      status: 'RECRUITING',
+      status:
+        params.initialStatus ||
+        (params.groupingConfirmed && hasAssignedPlayers ? 'GROUPED' : 'RECRUITING'),
       createdAt: new Date().toISOString().split('T')[0],
     };
 
