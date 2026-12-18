@@ -109,7 +109,7 @@ async function fetchSingleGeminiAttempt(params: {
   try {
     const generationConfig: Record<string, any> = {
       responseMimeType: 'application/json',
-      temperature: 0.1,
+      temperature: 0,
     };
     if (typeof params.thinkingBudget === 'number') {
       generationConfig.thinkingConfig = { thinkingBudget: params.thinkingBudget };
@@ -259,7 +259,7 @@ export async function POST(req: NextRequest) {
 
     const memberHintText =
       Array.isArray(clubMemberNames) && clubMemberNames.length > 0
-        ? `\n[참고 - 클럽 회원 명단 (유사 손글씨 판독 시 참고하되, 명단에 없는 이름은 적힌 그대로 판독)]: ${clubMemberNames.slice(0, 80).join(', ')}`
+        ? `\n[참고 - 클럽 회원 명단 (유사 손글씨 판독 시 참고하되, 명단에 없는 이름은 적힌 그대로 판독)]: ${clubMemberNames.slice(0, 200).join(', ')}`
         : '';
 
     const courseHintText =

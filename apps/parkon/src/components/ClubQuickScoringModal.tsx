@@ -79,6 +79,10 @@ import {
   validateNewPerioCourseHoles,
 } from '@/lib/newPerioSealer';
 import {
+  ScorecardScanCameraModal,
+  enhanceDarkScorecardCanvas,
+} from '@/components/ScorecardScanCameraModal';
+import {
   ScorecardSignature,
   StagedPhotoDuplicateMatch,
   StagedPhotoEntry,
@@ -853,8 +857,8 @@ function compressImageToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const renderToJpeg = (img: HTMLImageElement, cleanup?: () => void) => {
       try {
-        // 1280px @ JPEG 0.80: 13열 스코어카드 기준 칸당 ~90px 고선명도(정확도 100% 유지) + 전송용량 58% 경량화 & Gemini 멀티타일 오버헤드 최소화
-        const maxDim = 1280;
+        // 1600px @ JPEG 0.82: 여백이 포함된 촬영본에서도 13열 스코어카드 칸별 고선명도 확보
+        const maxDim = 1600;
         let w = img.width;
         let h = img.height;
         if (w > maxDim || h > maxDim) {
@@ -879,58 +883,7 @@ function compressImageToDataUrl(file: File): Promise<string> {
           return;
         }
         ctx.drawImage(img, 0, 0, w, h);
-        // 어두운 조명·저대비 사진 자동 밝기/명암비 보정 (손글씨·정자 가독성 향상)
-        try {
-          const imgData = ctx.getImageData(0, 0, w, h);
-          const data = imgData.data;
-          let sumLuma = 0;
-          let sampleCount = 0;
-          const hist = new Uint32Array(256);
-          const stride = 4 * 8; // 고속 샘플링
-          for (let i = 0; i < data.length; i += stride) {
-            const luma = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
-            sumLuma += luma;
-            hist[luma] += 1;
-            sampleCount += 1;
-          }
-          const avgLuma = sampleCount > 0 ? sumLuma / sampleCount : 160;
-          let p5 = 0;
-          let p95 = 255;
-          let acc = 0;
-          for (let b = 0; b < 256; b += 1) {
-            acc += hist[b];
-            if (acc >= sampleCount * 0.05) {
-              p5 = b;
-              break;
-            }
-          }
-          acc = 0;
-          for (let b = 255; b >= 0; b -= 1) {
-            acc += hist[b];
-            if (acc >= sampleCount * 0.05) {
-              p95 = b;
-              break;
-            }
-          }
-          const spread = Math.max(20, p95 - p5);
-          if (avgLuma < 145 || spread < 115) {
-            const lut = new Uint8ClampedArray(256);
-            const gamma = avgLuma < 95 ? 0.65 : avgLuma < 130 ? 0.78 : 0.92;
-            const low = Math.max(0, p5 - 5);
-            const high = Math.min(255, p95 + 8);
-            const range = Math.max(24, high - low);
-            for (let v = 0; v < 256; v += 1) {
-              const norm = Math.min(1, Math.max(0, (v - low) / range));
-              lut[v] = Math.round(Math.pow(norm, gamma) * 255);
-            }
-            for (let i = 0; i < data.length; i += 4) {
-              data[i] = lut[data[i]];
-              data[i + 1] = lut[data[i + 1]];
-              data[i + 2] = lut[data[i + 2]];
-            }
-            ctx.putImageData(imgData, 0, 0);
-          }
-        } catch {}
+        enhanceDarkScorecardCanvas(ctx, w, h);
         const out = canvas.toDataURL('image/jpeg', 0.82);
         cleanup?.();
         resolve(out);
@@ -1135,6 +1088,7 @@ export function ClubQuickScoringModal({
   const [isResultConfirmed, setIsResultConfirmed] = useState<boolean>(false);
   const [enteredFromHistory, setEnteredFromHistory] = useState<boolean>(false);
   const [retryingGroupId, setRetryingGroupId] = useState<string | null>(null);
+  const [showScanCamera, setShowScanCamera] = useState<boolean>(false);
   // 🏛️ 바탕화면 사진 분석 시 [그냥 일반 분석] vs [내 클럽 모임 분석 (회원명단 우선 자동교정)] 심플 모드
   const [ocrRosterMode, setOcrRosterMode] = useState<'GENERAL' | 'CLUB'>(club ? 'CLUB' : 'GENERAL');
   // ⚡ 촬영·선택 즉시 백그라운드 선발 판독(Pre-OCR) 캐시 & 4병렬 워커 풀 상태
@@ -2793,6 +2747,19 @@ export function ClubQuickScoringModal({
       onShowToast?.(msg);
     }
   };
+
+  const handleScanCapture = useCallback(
+    (croppedDataUrl: string) => {
+      const entry: StagedPhotoEntry = {
+        id: `sp_scan_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        src: croppedDataUrl,
+        key: getPhotoOcrKey(croppedDataUrl),
+      };
+      setStagedPhotos((prev) => [...prev, entry]);
+      void getOrStartSinglePhotoOcr(entry.src, false);
+    },
+    [getOrStartSinglePhotoOcr]
+  );
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -6541,6 +6508,16 @@ export function ClubQuickScoringModal({
                           </p>
                         </div>
 
+                        <button
+                          type="button"
+                          data-testid="btn-quick-scoring-scan-guide"
+                          onClick={() => setShowScanCamera(true)}
+                          className="w-full py-3.5 px-3 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-stone-950 font-black text-xs sm:text-sm rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition"
+                        >
+                          <Camera className="w-4 h-4 shrink-0" />
+                          <span>📐 네모 가이드 스캔 촬영 (A4 4등분·3:4 자동 크롭)</span>
+                        </button>
+
                         <div className="grid grid-cols-2 gap-2.5">
                           <button
                             type="button"
@@ -6823,8 +6800,20 @@ export function ClubQuickScoringModal({
                             </span>
                           </button>
 
-                          {/* 하단 카메라/앨범 즉시 전환 미니 바 */}
-                          <div className="grid grid-cols-2 border-t border-emerald-300/80 bg-white/90 text-[9.5px] font-black">
+                          {/* 하단 스캔/카메라/앨범 즉시 전환 미니 바 */}
+                          <div className="grid grid-cols-3 border-t border-emerald-300/80 bg-white/90 text-[9px] font-black">
+                            <button
+                              type="button"
+                              data-testid="btn-plus-scan-guide"
+                              disabled={isParsingOcr}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setShowScanCamera(true);
+                              }}
+                              className="py-1.5 px-0.5 text-amber-800 bg-amber-50/90 hover:bg-amber-100 border-r border-emerald-200 cursor-pointer truncate"
+                            >
+                              📐 스캔
+                            </button>
                             <button
                               type="button"
                               data-testid="btn-plus-camera"
@@ -8256,6 +8245,13 @@ export function ClubQuickScoringModal({
           </div>
         </div>
       )}
+      <ScorecardScanCameraModal
+        isOpen={showScanCamera}
+        onClose={() => setShowScanCamera(false)}
+        onCapture={handleScanCapture}
+        onFallbackCamera={() => cameraInputRef.current?.click()}
+        existingCount={savedCount + stagedPhotos.length}
+      />
     </div>
   );
 }
