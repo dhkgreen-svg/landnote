@@ -684,8 +684,20 @@ export default function ClubGatheringHomePage() {
   const [recruitPolicy, setRecruitPolicy] = useState<'OPEN_ALL' | 'FIXED_QUOTA'>('OPEN_ALL');
   const [recruitPolicyPopup, setRecruitPolicyPopup] = useState<'OPEN_ALL' | 'FIXED_QUOTA' | null>(null);
   const [tempQuotaInput, setTempQuotaInput] = useState<number>(30);
-  const [preApplicants, setPreApplicants] = useState<Array<{ id: string; name: string; gender: 'M' | 'F' }>>([]);
+  const [preApplicants, setPreApplicants] = useState<
+    Array<{ id: string; name: string; gender: 'M' | 'F'; clubId?: string; clubName?: string; teamKey?: string }>
+  >([]);
   const [showApplicantManageModal, setShowApplicantManageModal] = useState(false);
+  const [showMatchRosterModal, setShowMatchRosterModal] = useState(false);
+  const [matchTeamRosters, setMatchTeamRosters] = useState<
+    Record<string, Array<{ id: string; name: string; gender: 'M' | 'F' }>>
+  >({});
+  const [matchTeamChecked, setMatchTeamChecked] = useState<Record<string, boolean>>({});
+  const [activeMatchTeamKey, setActiveMatchTeamKey] = useState<string>('TEAM_A');
+  const [matchRosterInputTab, setMatchRosterInputTab] = useState<'DIRECT' | 'CLUB_MEMBERS' | 'BULK'>('CLUB_MEMBERS');
+  const [matchNewPlayerName, setMatchNewPlayerName] = useState('');
+  const [matchNewPlayerGender, setMatchNewPlayerGender] = useState<'M' | 'F'>('M');
+  const [matchBulkText, setMatchBulkText] = useState('');
   const [showGroupingPreviewModal, setShowGroupingPreviewModal] = useState(false);
   const [showFinalConfirmModal, setShowFinalConfirmModal] = useState(false);
   const [draftGroups, setDraftGroups] = useState<ClubGroup[]>([]);
@@ -785,7 +797,20 @@ export default function ClubGatheringHomePage() {
   const [groupCount, setGroupCount] = useState<number>(8);
   const [selectedLetters, setSelectedLetters] = useState<string[]>(['A', 'B']);
   const [entryFee, setEntryFee] = useState<number>(10000); // 1인 참가비 (기본 10,000원)
-  const [bankAccount, setBankAccount] = useState('농협 352-1234-5678 김대희(총무)'); // 입금 계좌 안내
+  const [bankAccount, setBankAccount] = useState(''); // 입금 계좌 안내
+  const [bankName, setBankName] = useState('');
+  const [customBankName, setCustomBankName] = useState('');
+  const [bankAccountNumber, setBankAccountNumber] = useState('');
+  const [bankAccountHolder, setBankAccountHolder] = useState('');
+  const syncBankAccountFields = (
+    nextBank: string,
+    nextCustomBank: string,
+    nextNum: string,
+    nextHolder: string
+  ) => {
+    const resolvedBank = nextBank === '__CUSTOM__' ? nextCustomBank.trim() : nextBank.trim();
+    setBankAccount([resolvedBank, nextNum.trim(), nextHolder.trim()].filter(Boolean).join(' '));
+  };
   const [gameMode, setGameMode] = useState<'STROKE' | 'NEW_PERIO' | 'FOURSOME' | 'SCRAMBLE' | 'STABLEFORD' | 'CASUAL'>('STROKE');
   const [gameRuleNotes, setGameRuleNotes] = useState('정통 스트로크(18홀 최저타순), 동타 시 백카운트(후반 9홀 합산) 우선, 컨시드 1클럽 샤프트 이내, OB 2벌타');
 
@@ -922,6 +947,7 @@ export default function ClubGatheringHomePage() {
 
   const handleCloseCreateModal = () => {
     setShowApplicantManageModal(false);
+    setShowMatchRosterModal(false);
     setShowGroupingPreviewModal(false);
     setShowFinalConfirmModal(false);
     setDraftSwapTarget(null);
@@ -946,6 +972,7 @@ export default function ClubGatheringHomePage() {
     Boolean(showCreateModal && tournamentWizardStep > 1),
     () => setTournamentWizardStep((prev) => (prev === 3 ? 2 : 1))
   );
+  useBackHandler(showMatchRosterModal, () => setShowMatchRosterModal(false));
   useBackHandler(showGroupingPreviewModal, () => {
     setShowGroupingPreviewModal(false);
     setDraftSwapTarget(null);
@@ -1445,7 +1472,10 @@ export default function ClubGatheringHomePage() {
         ? sourceApplicants.slice(calculatedTotal)
         : [];
 
-    const toClubPlayer = (item: { id: string; name: string; gender: 'M' | 'F' }, waitNum?: number): ClubPlayer => ({
+    const toClubPlayer = (
+      item: { id: string; name: string; gender: 'M' | 'F'; clubId?: string; clubName?: string },
+      waitNum?: number
+    ): ClubPlayer => ({
       id: item.id,
       name: item.name,
       isLeader: false,
@@ -1455,6 +1485,8 @@ export default function ClubGatheringHomePage() {
       holesCompleted: 0,
       gender: item.gender,
       handicapTier: 'INTERMEDIATE',
+      ...(item.clubId ? { clubId: item.clubId } : {}),
+      ...(item.clubName ? { clubName: item.clubName } : {}),
       ...(waitNum ? { waitNumber: waitNum } : {}),
     });
 
@@ -1475,7 +1507,43 @@ export default function ClubGatheringHomePage() {
       const useTier = selectedGroupingRules.includes('BALANCED_TIER');
       const shouldShuffle = useRandom && !useFirstCome;
 
-      if (useGender) {
+      const uniqueTeamKeys = Array.from(
+        new Set(confirmedApps.map((a) => a.teamKey).filter((k): k is string => Boolean(k)))
+      );
+      if (tournamentType === 'CLUB_MATCH' && uniqueTeamKeys.length >= 2) {
+        // 클럽 대항전: 팀별 선수를 각 조에 균등 라이벌 크로스 맞대결 배치 (A팀 2명 + B팀 2명 등)
+        uniqueTeamKeys.forEach((tKey, teamIdx) => {
+          const teamIndices = confirmedApps
+            .map((a, idx) => (a.teamKey === tKey ? idx : -1))
+            .filter((idx) => idx >= 0);
+          let teamPlayers = teamIndices.map((idx) => confirmedPlayers[idx]);
+          if (useGender) {
+            const males = shouldShuffle
+              ? shuffleItems(teamPlayers.filter((p) => p.gender !== 'F'))
+              : teamPlayers.filter((p) => p.gender !== 'F');
+            const females = shouldShuffle
+              ? shuffleItems(teamPlayers.filter((p) => p.gender === 'F'))
+              : teamPlayers.filter((p) => p.gender === 'F');
+            const interleaved: ClubPlayer[] = [];
+            const maxLen = Math.max(males.length, females.length);
+            for (let m = 0; m < maxLen; m++) {
+              if (males[m]) interleaved.push(males[m]);
+              if (females[m]) interleaved.push(females[m]);
+            }
+            teamPlayers = interleaved;
+          } else if (shouldShuffle) {
+            teamPlayers = shuffleItems(teamPlayers);
+          }
+
+          teamPlayers.forEach((p, idx) => {
+            const round = Math.floor(idx / assignGroupCount);
+            const pos = idx % assignGroupCount;
+            const snakePos =
+              (useTier || teamIdx % 2 === 1) && round % 2 === 1 ? assignGroupCount - 1 - pos : pos;
+            buckets[snakePos].push(p);
+          });
+        });
+      } else if (useGender) {
         const males = shouldShuffle
           ? shuffleItems(confirmedPlayers.filter((p) => p.gender !== 'F'))
           : confirmedPlayers.filter((p) => p.gender !== 'F');
@@ -1623,6 +1691,199 @@ export default function ClubGatheringHomePage() {
     }
     syncRuleSegmentInNotes(clean, true);
     clearInput();
+  };
+
+  const getMatchTeamsMeta = () => {
+    const hostClub = clubs.find((c) => c.id === tournamentClubId) || myClubs[0];
+    const oppClubs = clubs.filter((c) => participatingClubIds.includes(c.id) && c.id !== hostClub?.id);
+    const teamLetters = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
+    const teams: Array<{
+      teamKey: string;
+      badge: string;
+      clubId: string;
+      clubName: string;
+      clubMembers: ClubMember[];
+    }> = [
+      {
+        teamKey: 'TEAM_A',
+        badge: 'A팀',
+        clubId: hostClub?.id || 'team-a',
+        clubName: hostClub?.name || (isJapanese ? '自クラブ' : '우리 클럽'),
+        clubMembers: hostClub?.members || [],
+      },
+    ];
+
+    if (oppClubs.length > 0) {
+      oppClubs.forEach((c, idx) => {
+        const letter = teamLetters[idx + 1] || `${idx + 2}`;
+        teams.push({
+          teamKey: `TEAM_${letter}`,
+          badge: `${letter}팀`,
+          clubId: c.id,
+          clubName: c.name,
+          clubMembers: c.members || [],
+        });
+      });
+    } else {
+      teams.push({
+        teamKey: 'TEAM_B',
+        badge: 'B팀',
+        clubId: 'team-b',
+        clubName:
+          matchInviteType === 'OPEN_CHALLENGE'
+            ? isJapanese
+              ? '全国オープン挑戦クラブ'
+              : '전국 오픈 도전자 클럽'
+            : isJapanese
+            ? '相手クラブ'
+            : '상대 클럽',
+        clubMembers: [],
+      });
+    }
+    return teams;
+  };
+
+  const handleOpenMatchRosterModal = () => {
+    const teams = getMatchTeamsMeta();
+    const first = teams[0];
+    setActiveMatchTeamKey(first.teamKey);
+    setMatchRosterInputTab(first.clubMembers.length > 0 ? 'CLUB_MEMBERS' : 'DIRECT');
+    setShowMatchRosterModal(true);
+  };
+
+  const appendUniqueMatchTeamPlayers = (
+    teamKey: string,
+    entries: Array<{ name: string; gender?: 'M' | 'F' }>
+  ) => {
+    setMatchTeamRosters((prev) => {
+      const current = prev[teamKey] || [];
+      const seen = new Set(current.map((p) => p.name.trim()));
+      const additions: Array<{ id: string; name: string; gender: 'M' | 'F' }> = [];
+      entries.forEach((entry) => {
+        const cleanName = entry.name.trim();
+        if (!cleanName || seen.has(cleanName)) return;
+        seen.add(cleanName);
+        additions.push({
+          id: `mr_${teamKey}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          name: cleanName,
+          gender: entry.gender === 'F' ? 'F' : 'M',
+        });
+      });
+      if (additions.length === 0) return prev;
+      return { ...prev, [teamKey]: [...current, ...additions] };
+    });
+  };
+
+  const toggleClubMemberInMatchTeam = (
+    teamKey: string,
+    member: { name: string; gender?: 'M' | 'F' }
+  ) => {
+    const clean = member.name.trim();
+    if (!clean) return;
+    setMatchTeamRosters((prev) => {
+      const current = prev[teamKey] || [];
+      if (current.some((p) => p.name.trim() === clean)) {
+        return { ...prev, [teamKey]: current.filter((p) => p.name.trim() !== clean) };
+      }
+      return {
+        ...prev,
+        [teamKey]: [
+          ...current,
+          {
+            id: `mr_${teamKey}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+            name: clean,
+            gender: member.gender === 'F' ? 'F' : 'M',
+          },
+        ],
+      };
+    });
+  };
+
+  const fillMatchTeamFromClubMembers = (
+    teamKey: string,
+    members: Array<{ name: string; gender?: 'M' | 'F' }>,
+    limit: number
+  ) => {
+    const current = matchTeamRosters[teamKey] || [];
+    const seen = new Set(current.map((p) => p.name.trim()));
+    const needed = Math.max(0, limit - current.length);
+    const candidates = members
+      .filter((m) => m.name.trim() && !seen.has(m.name.trim()))
+      .slice(0, needed > 0 ? needed : members.length);
+    if (candidates.length === 0) {
+      showToast('추가할 클럽 회원이 없거나 이미 모두 등록되어 있습니다.');
+      return;
+    }
+    appendUniqueMatchTeamPlayers(teamKey, candidates);
+    showToast(`👥 ${candidates.length}명이 팀 명단에 추가되었습니다.`);
+  };
+
+  const handleAddSingleMatchPlayer = (teamKey: string) => {
+    const clean = matchNewPlayerName.trim();
+    if (!clean) return;
+    const current = matchTeamRosters[teamKey] || [];
+    if (current.some((p) => p.name.trim() === clean)) {
+      showToast(`'${clean}' 님은 이미 해당 팀 명단에 있습니다.`);
+      return;
+    }
+    appendUniqueMatchTeamPlayers(teamKey, [{ name: clean, gender: matchNewPlayerGender }]);
+    setMatchNewPlayerName('');
+  };
+
+  const handleBulkAddMatchPlayers = (teamKey: string) => {
+    const rawNames = matchBulkText
+      .split(/[\n,\t\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (rawNames.length === 0) return;
+    const existingSet = new Set((matchTeamRosters[teamKey] || []).map((p) => p.name.trim()));
+    const uniqueFresh = Array.from(new Set(rawNames.filter((n) => !existingSet.has(n))));
+    if (uniqueFresh.length === 0) {
+      showToast('새로 추가할 이름(중복 제외)이 없습니다.');
+      return;
+    }
+    appendUniqueMatchTeamPlayers(
+      teamKey,
+      uniqueFresh.map((name) => ({ name, gender: 'M' as const }))
+    );
+    setMatchBulkText('');
+    showToast(`📋 ${uniqueFresh.length}명이 팀 명단에 일괄 등록되었습니다.`);
+  };
+
+  const handleRemoveMatchPlayer = (teamKey: string, playerId: string) => {
+    setMatchTeamRosters((prev) => ({
+      ...prev,
+      [teamKey]: (prev[teamKey] || []).filter((p) => p.id !== playerId),
+    }));
+  };
+
+  const handleConfirmMatchRostersToStep3 = () => {
+    const teams = getMatchTeamsMeta();
+    const combined: Array<{
+      id: string;
+      name: string;
+      gender: 'M' | 'F';
+      clubId?: string;
+      clubName?: string;
+      teamKey?: string;
+    }> = [];
+    teams.forEach((team) => {
+      const list = matchTeamRosters[team.teamKey] || [];
+      list.forEach((p) => {
+        combined.push({
+          id: p.id,
+          name: p.name,
+          gender: p.gender,
+          clubId: team.clubId,
+          clubName: team.clubName,
+          teamKey: team.teamKey,
+        });
+      });
+    });
+    setPreApplicants(combined);
+    setShowMatchRosterModal(false);
+    setTournamentWizardStep(3);
+    showToast(`✓ 팀별 출전 명단(${combined.length}명) 확인 완료! 조 편성 방식을 선택하세요.`);
   };
 
   const handleOpenGroupingPreview = () => {
@@ -1861,11 +2122,16 @@ export default function ClubGatheringHomePage() {
 
     setRooms(ClubStorage.getAllRooms());
     setShowApplicantManageModal(false);
+    setShowMatchRosterModal(false);
     setShowGroupingPreviewModal(false);
     setShowFinalConfirmModal(false);
     setDraftSwapTarget(null);
     setQuickAddGroupIdx(null);
     setPreApplicants([]);
+    setMatchTeamRosters({});
+    setMatchTeamChecked({});
+    setMatchNewPlayerName('');
+    setMatchBulkText('');
     setDraftGroups([]);
     setDraftWaitingPool([]);
     setSelectedGroupingRules(['RANDOM']);
@@ -1875,6 +2141,11 @@ export default function ClubGatheringHomePage() {
     setNewGroupingConditionInput('');
     setCustomSpecialAwards([]);
     setCustomEventConditions([]);
+    setBankAccount('');
+    setBankName('');
+    setCustomBankName('');
+    setBankAccountNumber('');
+    setBankAccountHolder('');
     setShowCreateModal(false);
     setJustCreatedId(newRoom.id);
 
@@ -12910,8 +13181,10 @@ ${shareUrl}`;
               onSubmit={(e) => {
                 e.preventDefault();
                 if (tournamentWizardStep === 1) setTournamentWizardStep(2);
-                else if (tournamentWizardStep === 2) setTournamentWizardStep(3);
-                else handleOpenGroupingPreview();
+                else if (tournamentWizardStep === 2) {
+                  if (tournamentType === 'CLUB_MATCH') handleOpenMatchRosterModal();
+                  else setTournamentWizardStep(3);
+                } else handleOpenGroupingPreview();
               }}
               className="p-4 space-y-3.5 text-stone-800 max-h-[76vh] overflow-y-auto"
             >
@@ -13703,10 +13976,17 @@ ${shareUrl}`;
                 </button>
                 <button
                   type="button"
-                  onClick={() => setTournamentWizardStep(3)}
+                  data-testid="btn-wizard-step2-confirm"
+                  onClick={() => {
+                    if (tournamentType === 'CLUB_MATCH') {
+                      handleOpenMatchRosterModal();
+                    } else {
+                      setTournamentWizardStep(3);
+                    }
+                  }}
                   className="w-2/3 min-h-[54px] py-3 bg-purple-700 hover:bg-purple-800 text-white font-black text-sm sm:text-base rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer active:scale-98 transition"
                 >
-                  <span>다음: 조 편성 방식 선택 ➔</span>
+                  <span>{isJapanese ? '確認' : '확인'}</span>
                 </button>
               </div>
             </div>
@@ -13717,6 +13997,34 @@ ${shareUrl}`;
           {/* ========================================================================= */}
           {tournamentWizardStep === 3 && (
             <div className="space-y-3 animate-fadeIn">
+              {/* 대항전 팀별 출전 명단 요약 바 (명단 확정/재관리 바로가기) */}
+              {tournamentType === 'CLUB_MATCH' && (() => {
+                const matchTeams = getMatchTeamsMeta();
+                return (
+                  <div
+                    data-testid="step3-match-roster-status"
+                    className="bg-purple-50/90 border border-purple-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <span className="font-black text-purple-950 truncate">
+                      ⚔️{' '}
+                      {matchTeams
+                        .map(
+                          (t) =>
+                            `${t.badge}(${t.clubName}) ${(matchTeamRosters[t.teamKey] || []).length}/${playersPerTeam}명`
+                        )
+                        .join(' · ')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleOpenMatchRosterModal}
+                      className="px-2.5 py-1 rounded-lg bg-purple-700 hover:bg-purple-800 text-white font-black text-[11px] cursor-pointer shrink-0 transition"
+                    >
+                      명단 관리 ➔
+                    </button>
+                  </div>
+                );
+              })()}
+
               {/* 현재 접수 현황 1줄 바 (모집 인원 관리 바로 재진입) */}
               {tournamentType !== 'CLUB_MATCH' && (
                 <div
@@ -14442,7 +14750,376 @@ ${shareUrl}`;
       })()}
 
       {/* ------------------------------------------------------------------------- */}
-      {/* POPUP 1: 조 편성 결과 확인 · 관리 모달 (③ 조 편성에서 [확인] 클릭 시 진입) */}
+      {/* SUB-MODAL: 클럽 대항전 팀별 출전 명단 확인 · 관리 팝업 (A팀 vs B팀 체크 후 ③ 조 편성 진입) */}
+      {/* ------------------------------------------------------------------------- */}
+      {showMatchRosterModal && (() => {
+        const teams = getMatchTeamsMeta();
+        const activeTeam = teams.find((t) => t.teamKey === activeMatchTeamKey) || teams[0];
+        const activeRoster = matchTeamRosters[activeTeam.teamKey] || [];
+        const totalMatchPlayers = teams.reduce(
+          (sum, t) => sum + (matchTeamRosters[t.teamKey] || []).length,
+          0
+        );
+        const checkedTeamsCount = teams.filter((t) => matchTeamChecked[t.teamKey]).length;
+
+        return (
+          <div
+            data-testid="modal-match-roster-confirm"
+            className="fixed inset-0 bg-black/85 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-fadeIn"
+            style={{ zIndex: 99990 }}
+          >
+            <div className="bg-white rounded-3xl w-full max-w-2xl shadow-2xl border border-purple-200 overflow-hidden flex flex-col max-h-[92vh]">
+              {/* 헤더 */}
+              <div className="bg-gradient-to-r from-purple-800 via-indigo-800 to-indigo-900 text-white p-4 flex items-center justify-between gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowMatchRosterModal(false)}
+                  className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-black cursor-pointer shrink-0"
+                >
+                  ← {isJapanese ? '戻る' : '이전'}
+                </button>
+                <div className="text-center min-w-0">
+                  <h3 className="font-extrabold text-sm sm:text-base truncate">
+                    ⚔️ {isJapanese ? '対抗戦 チーム別出場名簿 確認・管理' : '대항전 팀별 출전 명단 확인 · 관리'}
+                  </h3>
+                  <p className="text-[10.5px] text-purple-200 font-bold truncate">
+                    팀당 기준 {playersPerTeam}명 · 현재 총 {totalMatchPlayers}명 등록 ({checkedTeamsCount}/{teams.length}팀 확인됨)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowMatchRosterModal(false)}
+                  className="text-purple-200 hover:text-white p-1 rounded-lg cursor-pointer shrink-0"
+                  aria-label="닫기"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* 본문 */}
+              <div className="p-4 space-y-3 overflow-y-auto flex-1 text-stone-800">
+                {/* 팀별 명단 카드 (A팀 · B팀 좌우 나란히 표출) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {teams.map((team) => {
+                    const list = matchTeamRosters[team.teamKey] || [];
+                    const isChecked = Boolean(matchTeamChecked[team.teamKey]);
+                    const isActive = activeTeam.teamKey === team.teamKey;
+                    return (
+                      <div
+                        key={team.teamKey}
+                        data-testid={`match-team-card-${team.teamKey}`}
+                        onClick={() => {
+                          setActiveMatchTeamKey(team.teamKey);
+                          if (team.clubMembers.length === 0 && matchRosterInputTab === 'CLUB_MEMBERS') {
+                            setMatchRosterInputTab('DIRECT');
+                          }
+                        }}
+                        className={`p-3 rounded-2xl border-2 space-y-2 cursor-pointer transition ${
+                          isActive
+                            ? 'bg-purple-50/70 border-purple-600 shadow-xs'
+                            : 'bg-white border-stone-200 hover:border-purple-300'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className={`text-[10.5px] font-black px-2 py-0.5 rounded-md shrink-0 ${
+                                team.teamKey === 'TEAM_A'
+                                  ? 'bg-purple-700 text-white'
+                                  : 'bg-indigo-700 text-white'
+                              }`}
+                            >
+                              {team.badge}
+                            </span>
+                            <span className="text-xs font-black text-stone-900 truncate">{team.clubName}</span>
+                          </div>
+                          <span
+                            className={`text-[11px] font-black shrink-0 ${
+                              list.length >= playersPerTeam ? 'text-emerald-700' : 'text-purple-800'
+                            }`}
+                          >
+                            {list.length} / {playersPerTeam}명
+                          </span>
+                        </div>
+
+                        {/* 팀 명단 목록 */}
+                        <div className="bg-white rounded-xl border border-stone-200 p-2 max-h-36 overflow-y-auto space-y-1">
+                          {list.length === 0 ? (
+                            <div className="text-[11px] text-stone-400 font-bold text-center py-4">
+                              아직 등록된 선수가 없습니다. 아래에서 추가해 주세요.
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap gap-1">
+                              {list.map((p, idx) => (
+                                <span
+                                  key={p.id}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-stone-50 border border-stone-200 text-[11px] font-bold text-stone-800"
+                                >
+                                  <span className="text-stone-400 font-black">{idx + 1}.</span>
+                                  <span>{p.name}</span>
+                                  <span
+                                    className={`text-[9.5px] px-1 rounded font-black ${
+                                      p.gender === 'F' ? 'bg-rose-100 text-rose-700' : 'bg-sky-100 text-sky-700'
+                                    }`}
+                                  >
+                                    {p.gender === 'F' ? '여' : '남'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleRemoveMatchPlayer(team.teamKey, p.id);
+                                    }}
+                                    className="text-stone-400 hover:text-rose-600 cursor-pointer ml-0.5"
+                                    title="제외"
+                                  >
+                                    ✕
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* 팀별 명단 확인 체크 버튼 */}
+                        <div className="flex items-center justify-between gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            data-testid={`btn-check-team-${team.teamKey}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setMatchTeamChecked((prev) => ({
+                                ...prev,
+                                [team.teamKey]: !prev[team.teamKey],
+                              }));
+                            }}
+                            className={`flex-1 py-1.5 px-2.5 rounded-xl text-[11px] font-black border transition cursor-pointer flex items-center justify-center gap-1 ${
+                              isChecked
+                                ? 'bg-emerald-600 text-white border-emerald-700 shadow-2xs'
+                                : 'bg-stone-50 text-stone-700 border-stone-300 hover:bg-stone-100'
+                            }`}
+                          >
+                            <span>{isChecked ? '☑️' : '☐'}</span>
+                            <span>{isChecked ? `${team.badge} 명단 확인 완료` : `${team.badge} 명단 체크하기`}</span>
+                          </button>
+                          {list.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setMatchTeamRosters((prev) => ({ ...prev, [team.teamKey]: [] }));
+                              }}
+                              className="text-[10.5px] font-bold text-rose-600 hover:text-rose-800 px-1.5 cursor-pointer"
+                            >
+                              비우기
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* 선택된 팀 명단 관리 패널 */}
+                <div className="bg-stone-50 rounded-2xl border border-stone-200 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {teams.map((t) => (
+                        <button
+                          key={`tab-${t.teamKey}`}
+                          type="button"
+                          onClick={() => {
+                            setActiveMatchTeamKey(t.teamKey);
+                            if (t.clubMembers.length === 0 && matchRosterInputTab === 'CLUB_MEMBERS') {
+                              setMatchRosterInputTab('DIRECT');
+                            }
+                          }}
+                          className={`px-2.5 py-1 rounded-xl text-[11px] font-black border transition cursor-pointer ${
+                            activeTeam.teamKey === t.teamKey
+                              ? 'bg-purple-700 text-white border-purple-800'
+                              : 'bg-white text-stone-700 border-stone-300'
+                          }`}
+                        >
+                          {t.badge} · {t.clubName} ({(matchTeamRosters[t.teamKey] || []).length})
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* 입력 방식 탭 */}
+                  <div className="grid grid-cols-3 gap-1 bg-white p-1 rounded-xl border border-stone-200">
+                    <button
+                      type="button"
+                      onClick={() => setMatchRosterInputTab('CLUB_MEMBERS')}
+                      className={`py-1.5 rounded-lg text-[11px] font-black cursor-pointer transition ${
+                        matchRosterInputTab === 'CLUB_MEMBERS'
+                          ? 'bg-indigo-700 text-white'
+                          : 'text-stone-600 hover:bg-stone-100'
+                      }`}
+                    >
+                      👥 회원 체크 ({activeTeam.clubMembers.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMatchRosterInputTab('DIRECT')}
+                      className={`py-1.5 rounded-lg text-[11px] font-black cursor-pointer transition ${
+                        matchRosterInputTab === 'DIRECT'
+                          ? 'bg-indigo-700 text-white'
+                          : 'text-stone-600 hover:bg-stone-100'
+                      }`}
+                    >
+                      ✏️ 1명씩 추가
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMatchRosterInputTab('BULK')}
+                      className={`py-1.5 rounded-lg text-[11px] font-black cursor-pointer transition ${
+                        matchRosterInputTab === 'BULK'
+                          ? 'bg-indigo-700 text-white'
+                          : 'text-stone-600 hover:bg-stone-100'
+                      }`}
+                    >
+                      📋 명단 붙여넣기
+                    </button>
+                  </div>
+
+                  {matchRosterInputTab === 'CLUB_MEMBERS' && (
+                    <div className="space-y-2">
+                      {activeTeam.clubMembers.length === 0 ? (
+                        <div className="p-3 bg-white rounded-xl border border-dashed border-stone-300 text-[11px] font-bold text-stone-500 text-center">
+                          '{activeTeam.clubName}' 등록 회원 정보가 없습니다. [1명씩 추가] 또는 [명단 붙여넣기]로 등록해 주세요.
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                fillMatchTeamFromClubMembers(
+                                  activeTeam.teamKey,
+                                  activeTeam.clubMembers,
+                                  playersPerTeam
+                                )
+                              }
+                              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black cursor-pointer"
+                            >
+                              ⚡ 회원에서 {playersPerTeam}명 채우기
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setMatchTeamRosters((prev) => ({ ...prev, [activeTeam.teamKey]: [] }))
+                              }
+                              className="text-[11px] font-bold text-stone-500 hover:text-rose-600 cursor-pointer"
+                            >
+                              선택 초기화
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-36 overflow-y-auto">
+                            {activeTeam.clubMembers.map((m) => {
+                              const picked = activeRoster.some((p) => p.name.trim() === m.name.trim());
+                              return (
+                                <button
+                                  key={m.id || m.name}
+                                  type="button"
+                                  onClick={() => toggleClubMemberInMatchTeam(activeTeam.teamKey, m)}
+                                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border text-left flex items-center justify-between cursor-pointer transition ${
+                                    picked
+                                      ? 'bg-purple-700 text-white border-purple-800'
+                                      : 'bg-white text-stone-700 border-stone-200 hover:bg-purple-50'
+                                  }`}
+                                >
+                                  <span className="truncate">{m.name}</span>
+                                  <span className="text-[10px] shrink-0">{picked ? '✓' : '+'}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  {matchRosterInputTab === 'DIRECT' && (
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        data-testid="input-match-single-player"
+                        value={matchNewPlayerName}
+                        onChange={(e) => setMatchNewPlayerName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddSingleMatchPlayer(activeTeam.teamKey);
+                          }
+                        }}
+                        placeholder={`${activeTeam.badge} 선수 이름 입력`}
+                        className="flex-1 px-3 py-2 bg-white border border-stone-300 rounded-xl text-xs font-bold focus:outline-none focus:border-purple-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setMatchNewPlayerGender((g) => (g === 'M' ? 'F' : 'M'))}
+                        className={`px-2.5 py-2 rounded-xl text-xs font-black border cursor-pointer shrink-0 ${
+                          matchNewPlayerGender === 'F'
+                            ? 'bg-rose-50 text-rose-700 border-rose-300'
+                            : 'bg-sky-50 text-sky-800 border-sky-300'
+                        }`}
+                      >
+                        {matchNewPlayerGender === 'F' ? '여' : '남'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAddSingleMatchPlayer(activeTeam.teamKey)}
+                        className="px-3 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-black cursor-pointer shrink-0"
+                      >
+                        + {activeTeam.badge} 추가
+                      </button>
+                    </div>
+                  )}
+
+                  {matchRosterInputTab === 'BULK' && (
+                    <div className="space-y-2">
+                      <textarea
+                        value={matchBulkText}
+                        onChange={(e) => setMatchBulkText(e.target.value)}
+                        rows={3}
+                        placeholder={`${activeTeam.badge}(${activeTeam.clubName}) 명단을 줄바꿈·쉼표·공백으로 붙여넣기`}
+                        className="w-full px-3 py-2 bg-white border border-stone-300 rounded-xl text-xs font-bold focus:outline-none focus:border-purple-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleBulkAddMatchPlayers(activeTeam.teamKey)}
+                        className="w-full py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-black cursor-pointer"
+                      >
+                        📋 {activeTeam.badge}에 명단 일괄 등록
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* 푸터 */}
+              <div className="p-4 pt-2.5 border-t border-stone-200 flex gap-3 shrink-0 bg-white">
+                <button
+                  type="button"
+                  onClick={() => setShowMatchRosterModal(false)}
+                  className="w-1/3 min-h-[52px] py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-sm rounded-xl cursor-pointer transition border border-stone-300"
+                >
+                  ← 이전으로
+                </button>
+                <button
+                  type="button"
+                  data-testid="btn-confirm-match-rosters"
+                  onClick={handleConfirmMatchRostersToStep3}
+                  className="w-2/3 min-h-[52px] py-2.5 bg-gradient-to-r from-purple-700 to-indigo-800 hover:from-purple-800 hover:to-indigo-900 text-white font-black text-sm sm:text-base rounded-xl shadow-md cursor-pointer transition active:scale-98"
+                >
+                  ✓ 명단 확정 ({totalMatchPlayers}명) ➔ ③ 조 편성
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
       {/* ------------------------------------------------------------------------- */}
       {showGroupingPreviewModal && (() => {
         const assignedPlayersCount = draftGroups.reduce((sum, g) => sum + g.players.length, 0);
@@ -14677,6 +15354,11 @@ ${shareUrl}`;
                                 >
                                   {pIdx === 0 && <span title="조장">👑</span>}
                                   <span>{p.name}</span>
+                                  {p.clubName && (
+                                    <span className="text-[9.5px] px-1 py-0.5 rounded bg-purple-100 text-purple-800 font-black">
+                                      {p.clubName}
+                                    </span>
+                                  )}
                                   <span
                                     className={`text-[9.5px] px-1 py-0.5 rounded font-black ${
                                       p.gender === 'F'
@@ -14896,7 +15578,11 @@ ${shareUrl}`;
                             {g.name} ({g.startCourseLetter})
                           </span>
                           <span className="font-bold text-stone-800 text-right">
-                            {g.players.map((p, idx) => (idx === 0 ? `👑${p.name}` : p.name)).join(', ')}
+                            {g.players
+                              .map((p, idx) =>
+                                `${idx === 0 ? '👑' : ''}${p.name}${p.clubName ? `(${p.clubName})` : ''}`
+                              )
+                              .join(', ')}
                           </span>
                         </div>
                       ))}
@@ -15245,16 +15931,24 @@ ${shareUrl}`;
 
             <div className="p-4 space-y-4">
               {/* 1인 참가비 금액 */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-black text-stone-800 flex justify-between">
+              <div className="space-y-2">
+                <label className="text-xs font-black text-stone-800 flex justify-between items-center">
                   <span>{isJapanese ? '1人参加費 (円)' : '1인 참가비 (원)'}</span>
-                  <span className="text-amber-700 font-extrabold">{entryFee === 0 ? (isJapanese ? '無料' : '무료') : `${entryFee.toLocaleString()}${isJapanese ? '円' : '원'}`}</span>
+                  <span className="text-amber-700 font-extrabold text-sm">
+                    {entryFee === 0
+                      ? isJapanese
+                        ? '無料 (0円)'
+                        : '무료 (0원)'
+                      : `${entryFee.toLocaleString()}${isJapanese ? '円' : '원'}`}
+                  </span>
                 </label>
-                <div className="grid grid-cols-4 gap-1.5 mb-2">
+
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
+                    data-testid="btn-fee-zero"
                     onClick={() => setEntryFee(0)}
-                    className={`py-2 rounded-xl text-xs font-black border transition cursor-pointer active:scale-95 ${
+                    className={`px-3 py-2.5 rounded-xl text-xs font-black border transition cursor-pointer active:scale-95 shrink-0 ${
                       entryFee === 0
                         ? 'bg-stone-800 text-white border-stone-800 shadow-xs'
                         : 'bg-stone-100 text-stone-700 border-stone-300 hover:bg-stone-200'
@@ -15262,57 +15956,162 @@ ${shareUrl}`;
                   >
                     {isJapanese ? '無料 (0円)' : '무료 (0원)'}
                   </button>
+                  <div className="relative flex-1">
+                    <input
+                      type="number"
+                      step="1000"
+                      min="0"
+                      value={entryFee}
+                      onChange={(e) => setEntryFee(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-sm font-black pr-8"
+                      placeholder={isJapanese ? '直接入力' : '직접 입력'}
+                    />
+                    <span className="absolute right-3 top-2.5 text-xs font-bold text-stone-500">
+                      {isJapanese ? '円' : '원'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* 증액(+) / 감액(-) 버튼 */}
+                <div className="grid grid-cols-3 gap-1.5">
                   <button
                     type="button"
+                    data-testid="btn-fee-plus-1000"
                     onClick={() => setEntryFee((prev) => prev + 1000)}
-                    className="py-2 rounded-xl text-xs font-black border border-stone-300 bg-white text-stone-800 hover:bg-stone-100 active:scale-95 transition cursor-pointer shadow-2xs"
-                  >
-                    {isJapanese ? '+1,000円' : '+1,000원'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEntryFee((prev) => prev + 5000)}
                     className="py-2 rounded-xl text-xs font-black border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 active:scale-95 transition cursor-pointer shadow-2xs"
                   >
-                    {isJapanese ? '+5,000円' : '+5,000원'}
+                    +1,000원
                   </button>
                   <button
                     type="button"
+                    data-testid="btn-fee-plus-5000"
+                    onClick={() => setEntryFee((prev) => prev + 5000)}
+                    className="py-2 rounded-xl text-xs font-black border border-amber-300 bg-amber-100 text-amber-950 hover:bg-amber-200 active:scale-95 transition cursor-pointer shadow-2xs"
+                  >
+                    +5,000원
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="btn-fee-plus-10000"
                     onClick={() => setEntryFee((prev) => prev + 10000)}
                     className="py-2 rounded-xl text-xs font-black border border-amber-400 bg-amber-500 text-amber-950 hover:bg-amber-600 active:scale-95 transition cursor-pointer shadow-xs"
                   >
-                    {isJapanese ? '+10,000円' : '+10,000원'}
+                    +10,000원
                   </button>
                 </div>
-                <p className="text-[10px] text-stone-500 mb-1.5">
-                  {isJapanese ? '💡 押すごとに金額が加算されます (例: 1万円2回 + 5千円クリックで25,000円、無料クリックで0円リセット)' : '💡 누를 때마다 금액이 합산됩니다 (예: 1만원 2번 + 5천원 클릭 시 25,000원, 무료 클릭 시 0원 초기화)'}
-                </p>
-                <div className="relative">
-                  <input
-                    type="number"
-                    step="1000"
-                    min="0"
-                    value={entryFee}
-                    onChange={(e) => setEntryFee(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold pr-8"
-                    placeholder={isJapanese ? '直接入力 (例: 15000)' : '직접 입력 (예: 15000)'}
-                  />
-                  <span className="absolute right-3 top-2 text-xs font-bold text-stone-500">{isJapanese ? '円' : '원'}</span>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="btn-fee-minus-1000"
+                    onClick={() => setEntryFee((prev) => Math.max(0, prev - 1000))}
+                    className="py-2 rounded-xl text-xs font-black border border-stone-300 bg-stone-50 text-stone-700 hover:bg-stone-100 active:scale-95 transition cursor-pointer shadow-2xs"
+                  >
+                    -1,000원
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="btn-fee-minus-5000"
+                    onClick={() => setEntryFee((prev) => Math.max(0, prev - 5000))}
+                    className="py-2 rounded-xl text-xs font-black border border-stone-300 bg-stone-100 text-stone-800 hover:bg-stone-200 active:scale-95 transition cursor-pointer shadow-2xs"
+                  >
+                    -5,000원
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="btn-fee-minus-10000"
+                    onClick={() => setEntryFee((prev) => Math.max(0, prev - 10000))}
+                    className="py-2 rounded-xl text-xs font-black border border-stone-400 bg-stone-200 text-stone-900 hover:bg-stone-300 active:scale-95 transition cursor-pointer shadow-2xs"
+                  >
+                    -10,000원
+                  </button>
                 </div>
               </div>
 
-              {/* 입금 계좌 안내 */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-black text-stone-800">{isJapanese ? '振込案内口座番号' : '입금 안내 계좌번호'}</label>
+              {/* 입금 안내 계좌번호 (은행 선택 · 계좌번호 · 예금주 이름 분리 입력) */}
+              <div className="space-y-2">
+                <label className="text-xs font-black text-stone-800 block">
+                  {isJapanese ? '振込案内口座番号' : '입금 안내 계좌번호'}
+                </label>
+
+                <select
+                  data-testid="select-bank-name"
+                  value={bankName}
+                  onChange={(e) => {
+                    const nextBank = e.target.value;
+                    setBankName(nextBank);
+                    syncBankAccountFields(nextBank, customBankName, bankAccountNumber, bankAccountHolder);
+                  }}
+                  className={`w-full px-3 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold focus:outline-none focus:border-amber-500 ${
+                    bankName ? 'text-stone-900' : 'text-stone-400'
+                  }`}
+                >
+                  <option value="">은행 선택</option>
+                  <option value="농협은행">농협은행</option>
+                  <option value="국민은행">국민은행</option>
+                  <option value="신한은행">신한은행</option>
+                  <option value="우리은행">우리은행</option>
+                  <option value="하나은행">하나은행</option>
+                  <option value="기업은행">기업은행</option>
+                  <option value="카카오뱅크">카카오뱅크</option>
+                  <option value="토스뱅크">토스뱅크</option>
+                  <option value="새마을금고">새마을금고</option>
+                  <option value="신협">신협</option>
+                  <option value="우체국">우체국</option>
+                  <option value="대구은행(iM뱅크)">대구은행(iM뱅크)</option>
+                  <option value="부산은행">부산은행</option>
+                  <option value="경남은행">경남은행</option>
+                  <option value="광주은행">광주은행</option>
+                  <option value="전북은행">전북은행</option>
+                  <option value="수협은행">수협은행</option>
+                  <option value="__CUSTOM__">직접 입력</option>
+                </select>
+
+                {bankName === '__CUSTOM__' && (
+                  <input
+                    type="text"
+                    value={customBankName}
+                    onChange={(e) => {
+                      const nextCustom = e.target.value;
+                      setCustomBankName(nextCustom);
+                      syncBankAccountFields(bankName, nextCustom, bankAccountNumber, bankAccountHolder);
+                    }}
+                    placeholder="은행명 직접 입력"
+                    className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:border-amber-500"
+                  />
+                )}
+
                 <input
                   type="text"
-                  value={bankAccount}
-                  onChange={(e) => setBankAccount(e.target.value)}
-                  placeholder={isJapanese ? '例: 三菱UFJ銀行 123-4567890 田中幹事' : '예: 농협 352-1234-5678 홍길동'}
-                  className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold"
+                  data-testid="input-bank-account-number"
+                  inputMode="numeric"
+                  value={bankAccountNumber}
+                  onChange={(e) => {
+                    const nextNum = e.target.value;
+                    setBankAccountNumber(nextNum);
+                    syncBankAccountFields(bankName, customBankName, nextNum, bankAccountHolder);
+                  }}
+                  placeholder="계좌번호 입력 (예: 000-0000-0000)"
+                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:border-amber-500"
                 />
+
+                <input
+                  type="text"
+                  data-testid="input-bank-account-holder"
+                  value={bankAccountHolder}
+                  onChange={(e) => {
+                    const nextHolder = e.target.value;
+                    setBankAccountHolder(nextHolder);
+                    syncBankAccountFields(bankName, customBankName, bankAccountNumber, nextHolder);
+                  }}
+                  placeholder="예금주 이름 입력"
+                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:border-amber-500"
+                />
+
                 <p className="text-[10px] text-stone-500 leading-tight">
-                  {isJapanese ? '💡 参加者に口座番号が即時案内され、幹事はリアルタイムで入金確認(チェック)を行えます。' : '💡 참가자들에게 계좌번호가 즉시 안내되며, 총무님은 실시간으로 입금 확인(체크)을 진행할 수 있습니다.'}
+                  {isJapanese
+                    ? '💡 参加者に振込先口座が即時案内され、主催者はリアルタイムで入金確認を行えます。'
+                    : '💡 참가자들에게 입금 계좌가 즉시 안내되며, 개설자는 실시간으로 입금 확인(체크)을 진행할 수 있습니다.'}
                 </p>
               </div>
 
@@ -16230,8 +17029,8 @@ ${shareUrl}`;
                   type="text"
                   value={editBankAccount}
                   onChange={(e) => setEditBankAccount(e.target.value)}
-                  placeholder={isJapanese ? '例: 三菱UFJ銀行 123-4567890 田中幹事' : '예: 농협 352-1234-5678-93 김총무'}
-                  className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl font-bold"
+                  placeholder={isJapanese ? '例: 銀行名・口座番号・口座名義' : '은행명 · 계좌번호 · 예금주 이름 입력'}
+                  className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl font-bold placeholder:text-stone-400 placeholder:font-normal"
                 />
               </div>
 

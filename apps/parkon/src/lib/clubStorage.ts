@@ -1682,7 +1682,7 @@ export const ClubStorage = {
       targetTotalPlayers:
         effectivePolicy === 'OPEN_ALL' ? undefined : (params.targetTotalPlayers || cnt * 4),
       entryFee: params.entryFee ?? 10000,
-      bankAccount: params.bankAccount?.trim() || '농협 352-1234-5678 김대희(총무)',
+      bankAccount: params.bankAccount?.trim() || '',
       gameMode: effectiveGameMode,
       gameModeTitle: params.gameModeTitle || (effectiveGameMode === 'NEW_PERIO' ? '신페리오 방식 (핸디캡 옵션)' : '정통 스트로크 (정상 타수 최저타순)'),
       gameRuleNotes: params.gameRuleNotes?.trim() || defaultRuleNotes,
@@ -2935,7 +2935,7 @@ ${link}`;
 
     return {
       fee,
-      bankAccount: room.bankAccount || '농협 352-1234-5678 김대희(총무)',
+      bankAccount: room.bankAccount || '',
       totalCount,
       paidCount,
       unpaidCount,
