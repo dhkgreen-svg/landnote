@@ -1500,7 +1500,7 @@ export function ClubQuickScoringModal({
         );
         setSelectedCourseId(matchedInit?.id || '');
         const initFacilityLetters = getFacilityCourseLetters(matchedInit);
-        const initSubView = isOpenTournament ? 'OVERALL' : 'GROUPS';
+        const initSubView = isIndividual ? 'GROUPS' : 'OVERALL';
         setVisitedReviewStep(false);
         setBaseRankingSubView(initSubView);
         setRankingSubView(initSubView);
@@ -4378,7 +4378,10 @@ export function ClubQuickScoringModal({
                     <button
                       type="button"
                       onClick={() => {
-                        if (!isIndividual) setRankingSubView('OVERALL');
+                        if (!isIndividual) {
+                          setBaseRankingSubView('OVERALL');
+                          setRankingSubView('OVERALL');
+                        }
                         setStep('RANKING');
                       }}
                       className="w-full py-3 bg-amber-400 hover:bg-amber-300 text-stone-950 font-black text-xs sm:text-sm rounded-2xl shadow-sm border border-amber-500 cursor-pointer"
@@ -5766,7 +5769,10 @@ export function ClubQuickScoringModal({
               disabled={totalPlayersCount === 0}
               onClick={() => {
                 setIsResultConfirmed(true);
-                if (!isIndividual) setRankingSubView('OVERALL');
+                if (!isIndividual) {
+                  setBaseRankingSubView('OVERALL');
+                  setRankingSubView('OVERALL');
+                }
                 setStep('RANKING');
               }}
               className="w-full py-3.5 bg-gradient-to-r from-amber-400 via-amber-500 to-amber-400 hover:from-amber-300 text-stone-950 font-black text-sm sm:text-base rounded-2xl shadow-md border-2 border-amber-600/40 cursor-pointer transition active:scale-[0.99] flex items-center justify-center gap-2"
