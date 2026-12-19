@@ -34,6 +34,7 @@ const OCR_SYSTEM_PROMPT = `당신은 대한민국 (사)대한파크골프협회 
    - 실제 점수가 적힌 선수가 4명이면 반드시 4명 모두 추출하세요. 만약 특정 선수의 손글씨 이름을 읽기 어렵더라도 점수가 적혀 있으면 절대 누락하지 말고 name을 "" 또는 읽히는 글자로 넣어 선수를 보존하세요!
    - 이름이 적혀 있지 않고 점수도 비어 있는 빈 선수 칸은 절대 players에 넣지 마세요!
    - 각 코스의 홀 타수 배열(courseScores)에는 **1번 홀부터 9번 홀까지 정확히 9개 홀의 타수(보통 1~9 사이의 한 자리 숫자)**만 순서대로 넣으세요. 우측 끝의 '소계(예: 31, 34)' 칸 숫자를 9번 홀 타수로 착각하거나 배열 10번째에 섞지 말고 반드시 courseTotals에만 넣으세요!
+   - 세로 기둥형(좌→우 4명 나란히 배치, 각 선수 이름 아래 A·B·C·D 세로열에 1~9홀이 위→아래로 적힌 수첩형 카드)도 동일하게 판독하세요: 하단 '9H 계' 행의 코스별 숫자는 courseTotals에, '18H 계(A+B)' 칸 숫자는 reportedTotal에 넣으세요. 1~2개 홀만 적히고 나머지 홀·소계가 비어 있는 미완주 열이나 하단 서명란 글씨는 제외하세요.
 7. writingStyle: "TALLY_AND_ARABIC_PAIR" | "TALLY_ONLY" | "ARABIC"
 8. players: 실제 참가 선수 목록
    - name: 선수 성명
@@ -49,9 +50,9 @@ const OCR_MODEL_CHAIN: Array<{
   thinkingBudget?: number;
   timeoutMs: number;
 }> = [
-  { model: 'gemini-3.5-flash-lite', timeoutMs: 25000 },
-  { model: 'gemini-3.8-flash', timeoutMs: 20000 },
-  { model: 'gemini-3.5-flash', thinkingBudget: 0, timeoutMs: 28000 },
+  { model: 'gemini-3.1-flash-lite', timeoutMs: 22000 },
+  { model: 'gemini-3.5-flash-lite', timeoutMs: 24000 },
+  { model: 'gemini-3.5-flash', thinkingBudget: 0, timeoutMs: 26000 },
   { model: 'gemini-flash-latest', timeoutMs: 22000 },
 ];
 
@@ -252,7 +253,7 @@ async function callGeminiVisionForGroups(params: {
 
 export async function POST(req: NextRequest) {
   try {
-    const rl = checkRateLimit(req, 'scorecard-ocr', 20, 60_000);
+    const rl = checkRateLimit(req, 'scorecard-ocr', 150, 60_000);
     if (!rl.allowed) {
       return NextResponse.json(
         { error: `요청이 너무 많습니다. ${rl.retryAfterSec}초 후 다시 시도해 주세요.` },

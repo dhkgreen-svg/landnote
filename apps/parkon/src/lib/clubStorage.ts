@@ -51,6 +51,53 @@ function yearMonthKST(): string {
   return todayKST().slice(0, 7);
 }
 
+function stripDataImageUrl(val?: string): string | undefined {
+  if (!val || typeof val !== 'string') return undefined;
+  return val.startsWith('data:image/') ? undefined : val;
+}
+
+/**
+ * 클라우드 동기화(/api/club/sync) 전송 시 Vercel 4.5MB(HTTP 413) 초과 및 LTE/5G 지연을 막기 위해
+ * 대용량 base64 원본 사진(data:image/...)만 네트워크 페이로드에서 제거합니다.
+ * (로컬 IndexedDB / localStorage 원본 사진 및 모든 점수·순위·회계·회원 데이터는 100% 보존)
+ */
+function stripClubBase64PhotosForCloudSync(club: ParkGolfClub): ParkGolfClub {
+  if (!club || !Array.isArray(club.chronicles) || club.chronicles.length === 0) {
+    return club;
+  }
+  return {
+    ...club,
+    chronicles: club.chronicles.map((ch) => ({
+      ...ch,
+      awardCardUrl: stripDataImageUrl(ch.awardCardUrl),
+      groupPhotoUrl: stripDataImageUrl(ch.groupPhotoUrl),
+      eventPhotos: Array.isArray(ch.eventPhotos)
+        ? ch.eventPhotos
+            .map((ep: any) =>
+              typeof ep === 'string'
+                ? stripDataImageUrl(ep)
+                : ep && typeof ep === 'object'
+                ? { ...ep, imageUrl: stripDataImageUrl(ep.imageUrl), url: stripDataImageUrl(ep.url) }
+                : ep
+            )
+            .filter(Boolean)
+        : undefined,
+      scorecardPhotos: Array.isArray(ch.scorecardPhotos)
+        ? ch.scorecardPhotos.filter((sp) => sp?.imageUrl && !sp.imageUrl.startsWith('data:image/'))
+        : undefined,
+      quickScoreGroups: Array.isArray(ch.quickScoreGroups)
+        ? ch.quickScoreGroups.map((g: any) => ({
+            ...g,
+            imageUrl: stripDataImageUrl(g?.imageUrl),
+            imageUrls: Array.isArray(g?.imageUrls)
+              ? g.imageUrls.filter((u: string) => typeof u === 'string' && !u.startsWith('data:image/'))
+              : undefined,
+          }))
+        : ch.quickScoreGroups,
+    })),
+  };
+}
+
 // 📱↔💻 스마트폰 ↔ PC 클럽/대회 변경 사항 즉시 클라우드 자동 업로드 헬퍼
 function pushClubListToSharedApi(): void {
   if (typeof window === 'undefined') return;
@@ -68,7 +115,7 @@ function pushClubListToSharedApi(): void {
         fetch('/api/club/sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'upsert_club', club }),
+          body: JSON.stringify({ action: 'upsert_club', club: stripClubBase64PhotosForCloudSync(club) }),
         }).catch(() => {});
       });
   } catch {}
@@ -3556,7 +3603,7 @@ ${link}`;
       fetch('/api/club/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'upsert_club', club }),
+        body: JSON.stringify({ action: 'upsert_club', club: stripClubBase64PhotosForCloudSync(club) }),
       }).catch(() => {});
     }
     triggerCloudClubSync();

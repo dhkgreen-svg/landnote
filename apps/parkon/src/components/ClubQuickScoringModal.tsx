@@ -1144,7 +1144,7 @@ export function ClubQuickScoringModal({
   const [onlyMismatchGroups, setOnlyMismatchGroups] = useState<boolean>(false);
   const [rankingSearchQuery, setRankingSearchQuery] = useState<string>('');
   const [rankingRenderLimit, setRankingRenderLimit] = useState<number>(100);
-  const [groupsRenderLimit, setGroupsRenderLimit] = useState<number>(20);
+  const [groupsRenderLimit, setGroupsRenderLimit] = useState<number>(30);
   const [isResultConfirmed, setIsResultConfirmed] = useState<boolean>(false);
   const [enteredFromHistory, setEnteredFromHistory] = useState<boolean>(false);
   const [visitedReviewStep, setVisitedReviewStep] = useState<boolean>(false);
@@ -1283,7 +1283,7 @@ export function ClubQuickScoringModal({
       setOnlyMismatchGroups(false);
       setRankingSearchQuery('');
       setRankingRenderLimit(100);
-      setGroupsRenderLimit(20);
+      setGroupsRenderLimit(30);
       setEnteredFromHistory(false);
       setRetryingGroupId(null);
       setOcrRosterMode(club ? 'CLUB' : 'GENERAL');
@@ -2505,28 +2505,39 @@ export function ClubQuickScoringModal({
   const requestSinglePhotoOcrApi = async (photoSrc: string): Promise<{ ok: boolean; groups: any[] }> => {
     await acquireOcrWorkerSlot();
     try {
-      const callOnce = async () => {
-        const res = await fetch('/api/scorecard/ocr', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            images: [photoSrc],
-            clubMemberNames,
-            strictMode: true,
-            targetCourses: selectedCourses,
-            courseNameHint: courseName,
-          }),
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      };
-
-      let data: any;
-      try {
-        data = await callOnce();
-      } catch {
-        await new Promise((r) => setTimeout(r, 400));
-        data = await callOnce();
+      let data: any = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const res = await fetch('/api/scorecard/ocr', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              images: [photoSrc],
+              clubMemberNames,
+              strictMode: true,
+              targetCourses: selectedCourses,
+              courseNameHint: courseName,
+            }),
+          });
+          if (res.status === 400) {
+            return { ok: false, groups: [] };
+          }
+          if ((res.status === 429 || res.status === 503 || res.status >= 500) && attempt < 2) {
+            const delayMs = (attempt === 0 ? 700 : 1600) + Math.floor(Math.random() * 250);
+            await new Promise((r) => setTimeout(r, delayMs));
+            continue;
+          }
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          data = await res.json();
+          break;
+        } catch {
+          if (attempt < 2) {
+            const delayMs = (attempt === 0 ? 700 : 1600) + Math.floor(Math.random() * 250);
+            await new Promise((r) => setTimeout(r, delayMs));
+            continue;
+          }
+          return { ok: false, groups: [] };
+        }
       }
 
       const rawGroups: any[] = Array.isArray(data?.groups) ? data.groups : [];
@@ -2579,6 +2590,22 @@ export function ClubQuickScoringModal({
 
   const stagedPhotosCountRef = useRef<number>(0);
   stagedPhotosCountRef.current = stagedPhotos.length;
+  const stagedPhotosRef = useRef<StagedPhotoEntry[]>([]);
+  stagedPhotosRef.current = stagedPhotos;
+  const prevRosterScopeRef = useRef<string>(`${ocrRosterMode}:${activeRosterClub?.id || ''}`);
+
+  // 회원명단 우선 모드 또는 대상 클럽 변경 시 이전 선발 판독(Pre-OCR) 캐시를 무효화하고 대기 사진 재판독
+  useEffect(() => {
+    const nextScope = `${ocrRosterMode}:${activeRosterClub?.id || ''}`;
+    if (prevRosterScopeRef.current === nextScope) return;
+    prevRosterScopeRef.current = nextScope;
+    if (stagedPhotosRef.current.length > 0) {
+      clearPreOcrCache();
+      stagedPhotosRef.current.forEach((entry) => {
+        void getOrStartSinglePhotoOcr(entry.src, false);
+      });
+    }
+  }, [ocrRosterMode, activeRosterClub?.id]);
 
   // 🔄 촬영 대기열(stagedPhotos) IndexedDB 자동 복구 & 자동 저장 (6시간 TTL)
   useEffect(() => {
@@ -2749,7 +2776,7 @@ export function ClubQuickScoringModal({
     setActiveGroupIdx(restoredGroupIdx);
     setRankingSearchQuery('');
     setRankingRenderLimit(100);
-    setGroupsRenderLimit(20);
+    setGroupsRenderLimit(30);
     const nextStep = forceStep || (isDraft ? 'REVIEW' : 'RANKING');
     setVisitedReviewStep(nextStep === 'REVIEW');
     setBaseRankingSubView('OVERALL');
@@ -3572,9 +3599,14 @@ export function ClubQuickScoringModal({
     try {
       const canvas = document.createElement('canvas');
       const W = 1080;
+      const MAX_CARD_ROWS = 120;
       const flatSectionRows = rankingSections.flatMap((sec) => sec.rows);
       const countForHeight = isFoursomeMode ? foursomeRankings.length : flatSectionRows.length;
-      const H = Math.max(1280, 560 + Math.min(countForHeight, 28) * 58 + 140);
+      const hasTruncatedRows = countForHeight > MAX_CARD_ROWS;
+      const H = Math.max(
+        1280,
+        560 + Math.min(countForHeight, MAX_CARD_ROWS) * 58 + (hasTruncatedRows ? 180 : 140)
+      );
       canvas.width = W;
       canvas.height = H;
       const ctx = canvas.getContext('2d');
@@ -3684,7 +3716,7 @@ export function ClubQuickScoringModal({
       ctx.fillText('후반(백카운트)', 995, tableY + 40);
 
       if (isFoursomeMode) {
-        foursomeRankings.slice(0, 28).forEach((fr, i) => {
+        foursomeRankings.slice(0, MAX_CARD_ROWS).forEach((fr, i) => {
           const ry = tableY + 62 + i * 56;
           if (i % 2 === 1) {
             ctx.fillStyle = '#f8fafc';
@@ -3713,7 +3745,7 @@ export function ClubQuickScoringModal({
           ctx.fillText(`${fr.backCourseScore}타`, 995, ry + 37);
         });
       } else {
-        flatSectionRows.slice(0, 28).forEach((row, i) => {
+        flatSectionRows.slice(0, MAX_CARD_ROWS).forEach((row, i) => {
           const ry = tableY + 62 + i * 56;
           if (i % 2 === 1) {
             ctx.fillStyle = '#f8fafc';
@@ -3749,6 +3781,16 @@ export function ClubQuickScoringModal({
       }
 
       // Footer watermark
+      if (hasTruncatedRows) {
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#78716c';
+        ctx.font = 'bold 20px sans-serif';
+        ctx.fillText(
+          `※ 상위 ${MAX_CARD_ROWS}명 표시 (총 ${countForHeight}명 전체 순위는 파키 앱에서 확인)`,
+          W / 2,
+          H - 72
+        );
+      }
       ctx.textAlign = 'center';
       ctx.fillStyle = '#44403c';
       ctx.font = 'bold 22px sans-serif';
