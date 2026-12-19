@@ -326,6 +326,7 @@ export default function HomePage() {
   };
 
   const hasRestoredMemberRef = useRef(false);
+  const lastLatestRoomFetchAtRef = useRef<number>(0);
 
   // 1. 최초 마운트 시 1회만 클라우드 연동 복원 수행 (무한 루프 방지)
   useEffect(() => {
@@ -445,66 +446,70 @@ export default function HomePage() {
       }
 
       // [Task 2] 동반자 재접속 시 상태 즉시 복원 (Hot-Rejoin) 및 무손실 세션 동기화:
-      // 서버 최신 룸을 조회하여 현재 사용자가 참여 중인 진행 라운드가 있는지 확인
-      fetch('/api/round/room?roomId=latest')
-        .then((res) => res.json())
-        .then((data) => {
-          if (!data.success || !data.room) return;
-          const room = data.room;
-          if (!room.roundSession) return;
+      // 서버 최신 룸을 조회하여 현재 사용자가 참여 중인 진행 라운드가 있는지 확인 (30초 쿨다운으로 중복 호출 차단)
+      const nowRoomCheckMs = Date.now();
+      if (nowRoomCheckMs - lastLatestRoomFetchAtRef.current >= 30_000) {
+        lastLatestRoomFetchAtRef.current = nowRoomCheckMs;
+        fetch('/api/round/room?roomId=latest')
+          .then((res) => res.json())
+          .then((data) => {
+            if (!data.success || !data.room) return;
+            const room = data.room;
+            if (!room.roundSession) return;
 
-          // 🛡️ [대표님 특명 유령 라운드 부활 원천 차단]: 사용자가 이미 '끝내기'한 라운드는 절대 다시 살리지 않음
-          if (typeof window !== 'undefined') {
-            const isDismissed = Boolean(
-              (room.roundSession.id && localStorage.getItem('parkon_dismissed_round_' + room.roundSession.id)) ||
-              (room.roomId && localStorage.getItem('parkon_dismissed_room_' + room.roomId))
-            );
-            if (isDismissed) {
-              return;
+            // 🛡️ [대표님 특명 유령 라운드 부활 원천 차단]: 사용자가 이미 '끝내기'한 라운드는 절대 다시 살리지 않음
+            if (typeof window !== 'undefined') {
+              const isDismissed = Boolean(
+                (room.roundSession.id && localStorage.getItem('parkon_dismissed_round_' + room.roundSession.id)) ||
+                (room.roomId && localStorage.getItem('parkon_dismissed_room_' + room.roomId))
+              );
+              if (isDismissed) {
+                return;
+              }
             }
-          }
 
-          const searchUser = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('user')?.trim() : '';
-          const rawName = ParkOnStorage.getUserDisplayName();
-          const localName = typeof localStorage !== 'undefined' ? localStorage.getItem('parkon_player_name')?.trim() : '';
-          const localCode = typeof localStorage !== 'undefined' ? localStorage.getItem('parkon_member_code')?.trim() : '';
-          const myName = searchUser || (rawName && rawName !== '플레이어' ? rawName : '') || localName || '';
+            const searchUser = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('user')?.trim() : '';
+            const rawName = ParkOnStorage.getUserDisplayName();
+            const localName = typeof localStorage !== 'undefined' ? localStorage.getItem('parkon_player_name')?.trim() : '';
+            const localCode = typeof localStorage !== 'undefined' ? localStorage.getItem('parkon_member_code')?.trim() : '';
+            const myName = searchUser || (rawName && rawName !== '플레이어' ? rawName : '') || localName || '';
 
-          const isPlayerInRoom = (room.players || []).some((p: any) =>
-            (localCode && p.id === localCode) ||
-            (myName && p.name && (p.name.trim().toLowerCase() === myName.toLowerCase() || p.name.includes(myName) || myName.includes(p.name)))
-          );
+            const isPlayerInRoom = (room.players || []).some((p: any) =>
+              (localCode && p.id === localCode) ||
+              (myName && p.name && (p.name.trim().toLowerCase() === myName.toLowerCase() || p.name.includes(myName) || myName.includes(p.name)))
+            );
 
-          if (isPlayerInRoom && room.roundSession) {
-            if (room.status === 'STARTED' || room.roundSession.status === 'IN_PROGRESS') {
-              const mergedForMe = {
-                ...room.roundSession,
-                roomId: room.roomId,
-                players: (room.roundSession.players || []).map((p: any) => ({
-                  ...p,
-                  isSelf: Boolean((localCode && p.id === localCode) || (myName && p.name === myName)),
-                })),
-              };
-              ParkOnStorage.saveCurrentRound(mergedForMe);
-              setActiveRound(mergedForMe);
-            } else if (room.status === 'COMPLETED' || room.roundSession.status === 'COMPLETED') {
-              // 이미 종료된 라운드라면 내 로컬 완주 기록에 안전 병합
-              const existing = ParkOnStorage.getCompletedRounds();
-              if (!existing.some((r) => r.id === room.roundSession.id)) {
-                const finishedForMe = {
+            if (isPlayerInRoom && room.roundSession) {
+              if (room.status === 'STARTED' || room.roundSession.status === 'IN_PROGRESS') {
+                const mergedForMe = {
                   ...room.roundSession,
+                  roomId: room.roomId,
                   players: (room.roundSession.players || []).map((p: any) => ({
                     ...p,
                     isSelf: Boolean((localCode && p.id === localCode) || (myName && p.name === myName)),
                   })),
                 };
-                ParkOnStorage.saveCompletedRound(finishedForMe);
-                setCompletedRounds(ParkOnStorage.getCompletedRounds());
+                ParkOnStorage.saveCurrentRound(mergedForMe);
+                setActiveRound(mergedForMe);
+              } else if (room.status === 'COMPLETED' || room.roundSession.status === 'COMPLETED') {
+                // 이미 종료된 라운드라면 내 로컬 완주 기록에 안전 병합
+                const existing = ParkOnStorage.getCompletedRounds();
+                if (!existing.some((r) => r.id === room.roundSession.id)) {
+                  const finishedForMe = {
+                    ...room.roundSession,
+                    players: (room.roundSession.players || []).map((p: any) => ({
+                      ...p,
+                      isSelf: Boolean((localCode && p.id === localCode) || (myName && p.name === myName)),
+                    })),
+                  };
+                  ParkOnStorage.saveCompletedRound(finishedForMe);
+                  setCompletedRounds(ParkOnStorage.getCompletedRounds());
+                }
               }
             }
-          }
-        })
-        .catch(() => {});
+          })
+          .catch(() => {});
+      }
 
       // [AI 사무실 처방 1 반영] 동반자가 카톡 공유한 스코어보드 링크(?importRound=...) 클릭 시 1초 만에 내 연대기로 자동 담기
       if (typeof window !== 'undefined') {

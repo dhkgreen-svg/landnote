@@ -199,6 +199,10 @@ export function VisitorTracker() {
     // 관리자 관제 페이지 자체는 골퍼 방문자 수에 포함하지 않음
     if (currentPath.startsWith('/admin')) return;
 
+    let lastPingAt = 0;
+    let lastIdentitySig = '';
+    let realtimeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
     const sendPing = async (mode: 'pageview' | 'heartbeat') => {
       try {
         const now = Date.now();
@@ -216,6 +220,8 @@ export function VisitorTracker() {
 
         const visitorId = getOrCreateVisitorUuid();
         const ctx = getUserContext();
+        lastPingAt = Date.now();
+        lastIdentitySig = `${ctx.userName || ''}|${ctx.memberCode || ''}|${ctx.clubsSummary?.length || 0}`;
 
         await fetch('/api/admin/analytics', {
           method: 'POST',
@@ -266,7 +272,16 @@ export function VisitorTracker() {
     };
 
     const handleRealtimeContextUpdate = () => {
-      void sendPing('heartbeat');
+      if (realtimeDebounceTimer) clearTimeout(realtimeDebounceTimer);
+      realtimeDebounceTimer = setTimeout(() => {
+        const ctx = getUserContext();
+        const nextSig = `${ctx.userName || ''}|${ctx.memberCode || ''}|${ctx.clubsSummary?.length || 0}`;
+        if (Date.now() - lastPingAt < 10_000 && nextSig === lastIdentitySig) {
+          return;
+        }
+        lastHeartbeatAt = Date.now();
+        void sendPing('heartbeat');
+      }, 1500);
     };
 
     const handlePageHide = () => {
@@ -289,6 +304,7 @@ export function VisitorTracker() {
 
     return () => {
       clearTimeout(timer);
+      if (realtimeDebounceTimer) clearTimeout(realtimeDebounceTimer);
       clearInterval(heartbeatInterval);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('parkon_profile_updated', handleRealtimeContextUpdate);

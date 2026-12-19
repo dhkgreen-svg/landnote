@@ -117,14 +117,27 @@ export async function GET(req: NextRequest) {
   if (clubId) {
     const club = await fetchCloudClubById(clubId);
     if (!club) {
-      return NextResponse.json({ success: false, message: '클럽을 찾을 수 없습니다.' }, { status: 404 });
+      return NextResponse.json(
+        { success: false, message: '클럽을 찾을 수 없습니다.' },
+        { status: 404, headers: { 'Cache-Control': 'no-store' } }
+      );
     }
-    return NextResponse.json({ success: true, club: sanitizeClubMembersForViewer(club, requesterCode) });
+    return NextResponse.json(
+      { success: true, club: sanitizeClubMembersForViewer(club, requesterCode) },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
   }
 
   const clubs = await fetchAllCloudClubs();
   const publicClubs = clubs.filter((c) => c && c.isPublic === true).map(sanitizeClubForPublicList);
-  return NextResponse.json({ success: true, clubs: publicClubs });
+  return NextResponse.json(
+    { success: true, clubs: publicClubs },
+    {
+      headers: {
+        'Cache-Control': 'public, s-maxage=30, stale-while-revalidate=120',
+      },
+    }
+  );
 }
 
 // POST /api/club/sync

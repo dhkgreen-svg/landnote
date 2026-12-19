@@ -6,6 +6,52 @@ import {
   submitCourseSpecReport,
 } from '@/lib/courseSpecServer';
 
+const MASTER_SPECS_TTL_MS = 60_000;
+
+interface MasterSpecsApiCache {
+  ts: number;
+  data?: Record<string, any>;
+  inFlight?: Promise<Record<string, any>>;
+}
+
+function getMasterSpecsCache(): MasterSpecsApiCache {
+  const g = globalThis as any;
+  if (!g.__parkonMasterSpecsApiCacheV1) {
+    g.__parkonMasterSpecsApiCacheV1 = { ts: 0 } as MasterSpecsApiCache;
+  }
+  return g.__parkonMasterSpecsApiCacheV1 as MasterSpecsApiCache;
+}
+
+function invalidateMasterSpecsCache(): void {
+  const g = globalThis as any;
+  g.__parkonMasterSpecsApiCacheV1 = { ts: 0 } as MasterSpecsApiCache;
+}
+
+async function loadMasterSpecsCached(): Promise<Record<string, any>> {
+  const cache = getMasterSpecsCache();
+  const now = Date.now();
+  if (cache.data !== undefined && now - cache.ts < MASTER_SPECS_TTL_MS) {
+    return cache.data;
+  }
+  if (cache.inFlight) {
+    return cache.inFlight;
+  }
+  const p = loadAllMasterSpecs()
+    .then((specs) => {
+      const next = specs || {};
+      cache.ts = Date.now();
+      cache.data = next;
+      cache.inFlight = undefined;
+      return next;
+    })
+    .catch((err) => {
+      if (cache.inFlight === p) cache.inFlight = undefined;
+      throw err;
+    });
+  cache.inFlight = p;
+  return p;
+}
+
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
@@ -13,20 +59,30 @@ export async function GET(req: NextRequest) {
 
     if (includeAdmin) {
       const audit = await computeNationalSpecAudit();
-      return NextResponse.json({
-        success: true,
-        summary: audit.summary,
-        masterSpecs: audit.masterSpecs,
-        submissions: audit.submissions,
-      });
+      return NextResponse.json(
+        {
+          success: true,
+          summary: audit.summary,
+          masterSpecs: audit.masterSpecs,
+          submissions: audit.submissions,
+        },
+        { headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
-    const masterSpecs = await loadAllMasterSpecs();
-    return NextResponse.json({
-      success: true,
-      masterSpecs,
-      count: Object.keys(masterSpecs).length,
-    });
+    const masterSpecs = await loadMasterSpecsCached();
+    return NextResponse.json(
+      {
+        success: true,
+        masterSpecs,
+        count: Object.keys(masterSpecs).length,
+      },
+      {
+        headers: {
+          'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
+        },
+      }
+    );
   } catch (e: any) {
     return NextResponse.json(
       { success: false, message: e?.message || '마스터 구장 제원 조회 오류' },
@@ -63,6 +119,8 @@ export async function POST(req: NextRequest) {
     if (!result.ok) {
       return NextResponse.json({ success: false, message: result.error }, { status: 400 });
     }
+
+    invalidateMasterSpecsCache();
 
     return NextResponse.json({
       success: true,
@@ -104,6 +162,8 @@ export async function PATCH(req: NextRequest) {
     if (!result.ok) {
       return NextResponse.json({ success: false, message: result.error }, { status: 400 });
     }
+
+    invalidateMasterSpecsCache();
 
     return NextResponse.json({
       success: true,

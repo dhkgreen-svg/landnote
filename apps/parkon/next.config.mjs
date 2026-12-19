@@ -44,7 +44,7 @@ const nextConfig = {
   async headers() {
     return [
       {
-        source: '/((?!_next/static|_next/image|favicon.ico).*)',
+        source: '/((?!_next/static|_next/image|favicon.ico|api/course/master-specs|api/club/sync).*)',
         headers: [
           {
             key: 'Cache-Control',

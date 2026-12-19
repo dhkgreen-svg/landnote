@@ -222,6 +222,60 @@ export function toSafeAlphaKey(raw: string, maxLen = 48): string {
   return (cleaned || '0').slice(0, maxLen);
 }
 
+interface CloudReadCacheEntry {
+  ts: number;
+  data?: any;
+  inFlight?: Promise<any>;
+}
+
+function getCloudReadCacheMap(): Map<string, CloudReadCacheEntry> {
+  const g = globalThis as any;
+  if (!g.__parkonCloudReadCacheV1) {
+    g.__parkonCloudReadCacheV1 = new Map<string, CloudReadCacheEntry>();
+  }
+  return g.__parkonCloudReadCacheV1;
+}
+
+export function invalidateCloudReadCache(keyPrefix?: string): void {
+  const map = getCloudReadCacheMap();
+  if (!keyPrefix) {
+    map.clear();
+    return;
+  }
+  Array.from(map.keys()).forEach((k) => {
+    if (k.startsWith(keyPrefix)) map.delete(k);
+  });
+}
+
+async function withCloudReadCache<T>(
+  cacheKey: string,
+  ttlMs: number,
+  fetcher: () => Promise<T>
+): Promise<T> {
+  if (IS_HERMETIC_TEST || ttlMs <= 0) return fetcher();
+  const map = getCloudReadCacheMap();
+  const now = Date.now();
+  const existing = map.get(cacheKey);
+  if (existing && existing.data !== undefined && now - existing.ts < ttlMs) {
+    return existing.data as T;
+  }
+  if (existing?.inFlight) {
+    return existing.inFlight as Promise<T>;
+  }
+  const p = fetcher()
+    .then((res) => {
+      map.set(cacheKey, { ts: Date.now(), data: res });
+      return res;
+    })
+    .catch((err) => {
+      const cur = map.get(cacheKey);
+      if (cur?.inFlight === p) map.delete(cacheKey);
+      throw err;
+    });
+  map.set(cacheKey, { ts: existing?.ts || 0, data: existing?.data, inFlight: p });
+  return p;
+}
+
 const BOT_UA_REGEX =
   /HeadlessChrome|Playwright|Puppeteer|PhantomJS|Googlebot|bingbot|Yeti|Daumoa|NaverBot|facebookexternalhit|Facebot|kakaotalk-scrap|Twitterbot|Slackbot|TelegramBot|Discordbot|vercel-screenshot|vercel-favicon|Lighthouse|curl\/|python-requests|Go-http-client|node-fetch/i;
 
@@ -443,6 +497,7 @@ export async function upsertCloudHeartbeat(
   if (!CAN_WRITE_CLOUD) return;
   const sb = getSharedSupabase();
   if (!sb) return;
+  invalidateCloudReadCache('heartbeats:');
   const rowId = `${PREFIX_HEARTBEAT}${toSafeAlphaKey(session.visitorId, 44)}`;
   try {
     await sb.from(LOGS_TABLE).upsert(
@@ -469,6 +524,7 @@ export async function removeCloudHeartbeat(visitorId: string): Promise<void> {
   if (!visitorId || !CAN_WRITE_CLOUD) return;
   const sb = getSharedSupabase();
   if (!sb) return;
+  invalidateCloudReadCache('heartbeats:');
   const rowId = `${PREFIX_HEARTBEAT}${toSafeAlphaKey(visitorId, 44)}`;
   try {
     await sb.from(LOGS_TABLE).delete().eq('id', rowId);
@@ -484,18 +540,20 @@ export async function fetchCloudHeartbeats(
   if (!sb) return [];
   try {
     const cutoff = nowMs - ttlMs;
-    const { data, error } = await sb
-      .from(LOGS_TABLE)
-      .select('id,ip,path,timestamp,userRegion,homeCourse,userName,referrer')
-      .gte('id', PREFIX_HEARTBEAT)
-      .lt('id', PREFIX_HEARTBEAT_END)
-      .order('id', { ascending: true })
-      .limit(500);
-
-    if (error || !Array.isArray(data)) return [];
+    const rawRows = await withCloudReadCache<any[]>('heartbeats:raw', 15_000, async () => {
+      const { data, error } = await sb
+        .from(LOGS_TABLE)
+        .select('id,ip,path,timestamp,userRegion,homeCourse,userName,referrer')
+        .gte('id', PREFIX_HEARTBEAT)
+        .lt('id', PREFIX_HEARTBEAT_END)
+        .order('id', { ascending: true })
+        .limit(500);
+      if (error || !Array.isArray(data)) return [];
+      return data;
+    });
 
     const sessions: CloudActiveSession[] = [];
-    for (const row of data) {
+    for (const row of rawRows) {
       const ts = Number(row.timestamp || 0);
       if (ts < cutoff || nowMs - ts > ttlMs) continue;
       let parsed: Partial<CloudActiveSession> = {};
@@ -639,56 +697,56 @@ export async function fetchCloudVisitorLogs(limit = 3000): Promise<CloudVisitorL
   if (!CAN_READ_CLOUD) return [];
   const sb = getSharedSupabase();
   if (!sb) return [];
-  try {
-    const COLS =
-      'id,ip,userAgent,path,referrer,timestamp,dateStr,timeStr,userRegion,homeCourse,userName,isAppInstall';
-    const pageSize = 1000;
-    const apvQueries = [];
-    for (let offset = 0; offset < limit; offset += pageSize) {
-      apvQueries.push(
-        sb
+  return withCloudReadCache(`visitors:all:${limit}`, 30_000, async () => {
+    try {
+      const COLS =
+        'id,ip,userAgent,path,referrer,timestamp,dateStr,timeStr,userRegion,homeCourse,userName,isAppInstall';
+      const pageSize = 1000;
+
+      const legacyPromise = fetchLegacyGenuineLogsOnce(sb);
+      const apvResults: Array<{ data?: any[] | null; error?: any }> = [];
+      for (let offset = 0; offset < limit; offset += pageSize) {
+        const res = await sb
           .from(LOGS_TABLE)
           .select(COLS)
           .gte('id', PREFIX_PAGEVIEW)
           .lt('id', PREFIX_PAGEVIEW_END)
           .order('id', { ascending: false })
-          .range(offset, Math.min(offset + pageSize, limit) - 1)
-      );
-    }
+          .range(offset, Math.min(offset + pageSize, limit) - 1);
+        apvResults.push(res);
+        if (res.error || !Array.isArray(res.data) || res.data.length < pageSize) break;
+      }
+      const legacyLogs = await legacyPromise;
 
-    const [legacyLogs, ...apvResults] = await Promise.all([
-      fetchLegacyGenuineLogsOnce(sb),
-      ...apvQueries,
-    ]);
-
-    const mergedMap = new Map<string, CloudVisitorLog>();
-    for (const l of legacyLogs) {
-      mergedMap.set(l.id, l);
-    }
-    let hadError = false;
-    let hasSuccess = false;
-    for (const res of apvResults) {
-      if (res.error) {
-        hadError = true;
-        recordCloudError(res.error);
-      } else if (Array.isArray(res.data)) {
-        hasSuccess = true;
-        for (const row of res.data) {
-          const unpacked = unpackLogRow(row);
-          if (unpacked) {
-            mergedMap.set(unpacked.id, unpacked);
+      const mergedMap = new Map<string, CloudVisitorLog>();
+      for (const l of legacyLogs) {
+        mergedMap.set(l.id, l);
+      }
+      let hadError = false;
+      let hasSuccess = false;
+      for (const res of apvResults) {
+        if (res.error) {
+          hadError = true;
+          recordCloudError(res.error);
+        } else if (Array.isArray(res.data)) {
+          hasSuccess = true;
+          for (const row of res.data) {
+            const unpacked = unpackLogRow(row);
+            if (unpacked) {
+              mergedMap.set(unpacked.id, unpacked);
+            }
           }
         }
       }
-    }
-    if (hasSuccess && !hadError) {
-      clearCloudError();
-    }
+      if (hasSuccess && !hadError) {
+        clearCloudError();
+      }
 
-    return Array.from(mergedMap.values()).sort((a, b) => a.timestamp - b.timestamp);
-  } catch {
-    return [];
-  }
+      return Array.from(mergedMap.values()).sort((a, b) => a.timestamp - b.timestamp);
+    } catch {
+      return [];
+    }
+  });
 }
 
 // =========================================================
@@ -733,6 +791,7 @@ export async function upsertCloudRoomRecord(room: any): Promise<void> {
   if (room.roundId) mem.set(room.roundId, room);
   if (room.roundSession?.id) mem.set(room.roundSession.id, room);
   writeLocalRoomsCache(mem);
+  invalidateCloudReadCache('rooms:');
 
   if (!CAN_WRITE_CLOUD) return;
   const sb = getSharedSupabase();
@@ -786,50 +845,52 @@ export async function fetchCloudRoomById(candidateIds: string[]): Promise<any | 
 }
 
 export async function fetchAllCloudRooms(limit = 400): Promise<any[]> {
-  const roomMap = new Map<string, any>();
+  return withCloudReadCache(`rooms:all:${limit}`, 15_000, async () => {
+    const roomMap = new Map<string, any>();
 
-  // 1) Local process memory & /tmp cache
-  const mem = getSharedRoomsMemoryMap();
-  mem.forEach((r, key) => {
-    if (r && r.roomId && key === r.roomId && !String(r.roomId).startsWith('sim_room_')) {
-      roomMap.set(r.roomId, r);
-    }
-  });
+    // 1) Local process memory & /tmp cache
+    const mem = getSharedRoomsMemoryMap();
+    mem.forEach((r, key) => {
+      if (r && r.roomId && key === r.roomId && !String(r.roomId).startsWith('sim_room_')) {
+        roomMap.set(r.roomId, r);
+      }
+    });
 
-  // 2) Shared Supabase cloud rooms across all serverless instances (PK B-Tree range scan!)
-  if (CAN_READ_CLOUD) {
-    const sb = getSharedSupabase();
-    if (sb) {
-      try {
-        const { data, error } = await sb
-          .from(LOGS_TABLE)
-          .select('id,referrer,timestamp')
-          .gte('id', PREFIX_ROOM)
-          .lt('id', PREFIX_ROOM_END)
-          .order('id', { ascending: true })
-          .limit(limit);
+    // 2) Shared Supabase cloud rooms across all serverless instances (PK B-Tree range scan!)
+    if (CAN_READ_CLOUD) {
+      const sb = getSharedSupabase();
+      if (sb) {
+        try {
+          const { data, error } = await sb
+            .from(LOGS_TABLE)
+            .select('id,referrer,timestamp')
+            .gte('id', PREFIX_ROOM)
+            .lt('id', PREFIX_ROOM_END)
+            .order('id', { ascending: true })
+            .limit(limit);
 
-        if (!error && Array.isArray(data)) {
-          for (const row of data) {
-            if (row.referrer && String(row.referrer).startsWith('{')) {
-              try {
-                const parsed = JSON.parse(row.referrer);
-                if (parsed && parsed.roomId && !String(parsed.roomId).startsWith('sim_room_')) {
-                  const prev = roomMap.get(parsed.roomId);
-                  if (!prev || Number(parsed.updatedAt || 0) >= Number(prev.updatedAt || 0)) {
-                    roomMap.set(parsed.roomId, parsed);
-                    mem.set(parsed.roomId, parsed);
+          if (!error && Array.isArray(data)) {
+            for (const row of data) {
+              if (row.referrer && String(row.referrer).startsWith('{')) {
+                try {
+                  const parsed = JSON.parse(row.referrer);
+                  if (parsed && parsed.roomId && !String(parsed.roomId).startsWith('sim_room_')) {
+                    const prev = roomMap.get(parsed.roomId);
+                    if (!prev || Number(parsed.updatedAt || 0) >= Number(prev.updatedAt || 0)) {
+                      roomMap.set(parsed.roomId, parsed);
+                      mem.set(parsed.roomId, parsed);
+                    }
                   }
-                }
-              } catch {}
+                } catch {}
+              }
             }
           }
-        }
-      } catch {}
+        } catch {}
+      }
     }
-  }
 
-  return Array.from(roomMap.values());
+    return Array.from(roomMap.values());
+  });
 }
 
 // =========================================================
@@ -907,6 +968,8 @@ export async function upsertCloudMemberSyncRecord(cleanCode: string, record: any
     diskObj[normCode] = mergeMemberRecords(diskObj[normCode], record);
     fs.writeFileSync(MEMBER_SYNC_CACHE_FILE, JSON.stringify(diskObj), 'utf-8');
   } catch {}
+  invalidateCloudReadCache('members:');
+  invalidateCloudReadCache('clubs:');
 
   if (!CAN_WRITE_CLOUD) return;
   const sb = getSharedSupabase();
@@ -1015,100 +1078,100 @@ async function fetchLegacyVerifiedMembersOnce(sb: SupabaseClient): Promise<any[]
 }
 
 export async function fetchAllCloudMemberSyncRecords(limit = 3000): Promise<any[]> {
-  const map = new Map<string, any>();
+  return withCloudReadCache(`members:all:${limit}`, 45_000, async () => {
+    const map = new Map<string, any>();
 
-  // 1) 번들된 공식 기준 회원(김대희 + 나우골프, 오송 등) 기본 적재 (허메틱 테스트 시에는 격리)
-  if (!IS_HERMETIC_TEST && baselineMembersData && typeof baselineMembersData === 'object') {
-    for (const [k, v] of Object.entries(baselineMembersData)) {
-      if (v && typeof v === 'object' && !isSimulatedOrDummyMemberRecord(v)) {
-        const key = canonicalizeMemberSyncKey((v as any).memberCode || k);
-        if (key) {
-          map.set(key, mergeMemberRecords(map.get(key), v));
-        }
-      }
-    }
-  }
-
-  // 2) 현재 인스턴스 메모리(`__parkonMemberSyncV4`) 및 로컬 /tmp v2 캐시 오버레이
-  const g = globalThis as any;
-  if (g.__parkonMemberSyncV4 && typeof g.__parkonMemberSyncV4.forEach === 'function') {
-    g.__parkonMemberSyncV4.forEach((v: any, k: string) => {
-      if (v && typeof v === 'object' && !isSimulatedOrDummyMemberRecord(v)) {
-        const key = canonicalizeMemberSyncKey(v.memberCode || k);
-        if (key) map.set(key, mergeMemberRecords(map.get(key), v));
-      }
-    });
-  }
-  try {
-    if (fs.existsSync(MEMBER_SYNC_CACHE_FILE)) {
-      const diskObj = JSON.parse(fs.readFileSync(MEMBER_SYNC_CACHE_FILE, 'utf-8'));
-      for (const [k, v] of Object.entries(diskObj)) {
+    // 1) 번들된 공식 기준 회원(김대희 + 나우골프, 오송 등) 기본 적재 (허메틱 테스트 시에는 격리)
+    if (!IS_HERMETIC_TEST && baselineMembersData && typeof baselineMembersData === 'object') {
+      for (const [k, v] of Object.entries(baselineMembersData)) {
         if (v && typeof v === 'object' && !isSimulatedOrDummyMemberRecord(v)) {
           const key = canonicalizeMemberSyncKey((v as any).memberCode || k);
-          if (key) map.set(key, mergeMemberRecords(map.get(key), v));
+          if (key) {
+            map.set(key, mergeMemberRecords(map.get(key), v));
+          }
         }
       }
     }
-  } catch {}
 
-  // 3) Shared Supabase cloud member records (PK B-Tree range scan on ams0..amsz + legacy verified)
-  if (CAN_READ_CLOUD) {
-    const sb = getSharedSupabase();
-    if (sb) {
-      try {
-        const pageSize = 1000;
-        const amsQueries = [];
-        for (let offset = 0; offset < limit; offset += pageSize) {
-          amsQueries.push(
-            sb
+    // 2) 현재 인스턴스 메모리(`__parkonMemberSyncV4`) 및 로컬 /tmp v2 캐시 오버레이
+    const g = globalThis as any;
+    if (g.__parkonMemberSyncV4 && typeof g.__parkonMemberSyncV4.forEach === 'function') {
+      g.__parkonMemberSyncV4.forEach((v: any, k: string) => {
+        if (v && typeof v === 'object' && !isSimulatedOrDummyMemberRecord(v)) {
+          const key = canonicalizeMemberSyncKey(v.memberCode || k);
+          if (key) map.set(key, mergeMemberRecords(map.get(key), v));
+        }
+      });
+    }
+    try {
+      if (fs.existsSync(MEMBER_SYNC_CACHE_FILE)) {
+        const diskObj = JSON.parse(fs.readFileSync(MEMBER_SYNC_CACHE_FILE, 'utf-8'));
+        for (const [k, v] of Object.entries(diskObj)) {
+          if (v && typeof v === 'object' && !isSimulatedOrDummyMemberRecord(v)) {
+            const key = canonicalizeMemberSyncKey((v as any).memberCode || k);
+            if (key) map.set(key, mergeMemberRecords(map.get(key), v));
+          }
+        }
+      }
+    } catch {}
+
+    // 3) Shared Supabase cloud member records (PK B-Tree range scan on ams0..amsz + legacy verified)
+    if (CAN_READ_CLOUD) {
+      const sb = getSharedSupabase();
+      if (sb) {
+        try {
+          const pageSize = 1000;
+          const legacyPromise = fetchLegacyVerifiedMembersOnce(sb);
+          const amsResults: Array<{ data?: any[] | null; error?: any }> = [];
+          for (let offset = 0; offset < limit; offset += pageSize) {
+            const res = await sb
               .from(LOGS_TABLE)
               .select('id,referrer,timestamp')
               .gte('id', PREFIX_MEMBER)
               .lt('id', PREFIX_MEMBER_END)
               .order('id', { ascending: true })
-              .range(offset, Math.min(offset + pageSize, limit) - 1)
-          );
-        }
-        const [legacyRecs, ...amsResults] = await Promise.all([
-          fetchLegacyVerifiedMembersOnce(sb),
-          ...amsQueries,
-        ]);
+              .range(offset, Math.min(offset + pageSize, limit) - 1);
+            amsResults.push(res);
+            if (res.error || !Array.isArray(res.data) || res.data.length < pageSize) break;
+          }
+          const legacyRecs = await legacyPromise;
 
-        for (const rec of legacyRecs) {
-          const key = canonicalizeMemberSyncKey(rec?.memberCode || '');
-          if (key) map.set(key, mergeMemberRecords(map.get(key), rec));
-        }
+          for (const rec of legacyRecs) {
+            const key = canonicalizeMemberSyncKey(rec?.memberCode || '');
+            if (key) map.set(key, mergeMemberRecords(map.get(key), rec));
+          }
 
-        let amsHadErr = false;
-        let amsHasSuccess = false;
-        for (const amsRes of amsResults) {
-          if (amsRes.error) {
-            amsHadErr = true;
-            recordCloudError(amsRes.error);
-          } else if (Array.isArray(amsRes.data)) {
-            amsHasSuccess = true;
-            for (const row of amsRes.data) {
-              if (row.referrer && String(row.referrer).startsWith('{')) {
-                try {
-                  const rec = JSON.parse(row.referrer);
-                  if (isSimulatedOrDummyMemberRecord(rec)) continue;
-                  const key = canonicalizeMemberSyncKey(rec?.memberCode || row.id);
-                  if (key) {
-                    map.set(key, mergeMemberRecords(map.get(key), rec));
-                  }
-                } catch {}
+          let amsHadErr = false;
+          let amsHasSuccess = false;
+          for (const amsRes of amsResults) {
+            if (amsRes.error) {
+              amsHadErr = true;
+              recordCloudError(amsRes.error);
+            } else if (Array.isArray(amsRes.data)) {
+              amsHasSuccess = true;
+              for (const row of amsRes.data) {
+                if (row.referrer && String(row.referrer).startsWith('{')) {
+                  try {
+                    const rec = JSON.parse(row.referrer);
+                    if (isSimulatedOrDummyMemberRecord(rec)) continue;
+                    const key = canonicalizeMemberSyncKey(rec?.memberCode || row.id);
+                    if (key) {
+                      map.set(key, mergeMemberRecords(map.get(key), rec));
+                    }
+                  } catch {}
+                }
               }
             }
           }
-        }
-        if (amsHasSuccess && !amsHadErr) {
-          clearCloudError();
-        }
-      } catch {}
+          if (amsHasSuccess && !amsHadErr) {
+            clearCloudError();
+          }
+        } catch {}
+      }
     }
-  }
 
-  return Array.from(map.values());
+    return Array.from(map.values());
+  });
 }
 
 // =========================================================
@@ -1284,6 +1347,7 @@ export async function upsertCloudClubRecord(rawClub: any): Promise<any | null> {
   const merged = mergeCloudClubObjects(prev, rawClub);
   mem.set(rawClub.id, merged);
   writeLocalClubsCache(mem);
+  invalidateCloudReadCache('clubs:');
 
   if (CAN_WRITE_CLOUD) {
     const sb = getSharedSupabase();
@@ -1319,65 +1383,110 @@ export async function upsertCloudClubRecord(rawClub: any): Promise<any | null> {
 }
 
 export async function fetchAllCloudClubs(limit = 200): Promise<any[]> {
-  const clubMap = new Map<string, any>();
+  return withCloudReadCache(`clubs:all:${limit}`, 45_000, async () => {
+    const clubMap = new Map<string, any>();
 
-  // 1) Local process memory & /tmp cache
-  const mem = getSharedClubsMemoryMap();
-  mem.forEach((c) => {
-    if (c && c.id && c.id !== 'club-default-1' && c.name) {
-      clubMap.set(c.id, c);
-    }
-  });
+    // 1) Local process memory & /tmp cache
+    const mem = getSharedClubsMemoryMap();
+    mem.forEach((c) => {
+      if (c && c.id && c.id !== 'club-default-1' && c.name) {
+        clubMap.set(c.id, c);
+      }
+    });
 
-  // 2) Fallback clubs embedded inside synced member records (e.g. baseline '나우골프' & president records)
-  const memberRecs = await fetchAllCloudMemberSyncRecords();
-  for (const rec of memberRecs) {
-    const deletedSet = new Set<string>(Array.isArray(rec?.deletedClubIds) ? rec.deletedClubIds : []);
-    if (Array.isArray(rec?.clubs)) {
-      for (const c of rec.clubs) {
-        if (!c || !c.id || c.id === 'club-default-1' || !c.name || deletedSet.has(c.id)) continue;
-        clubMap.set(c.id, mergeCloudClubObjects(clubMap.get(c.id), c));
+    // 2) Fallback clubs embedded inside synced member records (e.g. baseline '나우골프' & president records)
+    const memberRecs = await fetchAllCloudMemberSyncRecords();
+    for (const rec of memberRecs) {
+      const deletedSet = new Set<string>(Array.isArray(rec?.deletedClubIds) ? rec.deletedClubIds : []);
+      if (Array.isArray(rec?.clubs)) {
+        for (const c of rec.clubs) {
+          if (!c || !c.id || c.id === 'club-default-1' || !c.name || deletedSet.has(c.id)) continue;
+          clubMap.set(c.id, mergeCloudClubObjects(clubMap.get(c.id), c));
+        }
       }
     }
-  }
 
-  // 3) Dedicated acl0..aclz cloud club rows (highest priority / freshest invite & claim state)
-  if (CAN_READ_CLOUD) {
-    const sb = getSharedSupabase();
-    if (sb) {
-      try {
-        const { data, error } = await sb
-          .from(LOGS_TABLE)
-          .select('id,referrer,timestamp')
-          .gte('id', PREFIX_CLUB)
-          .lt('id', PREFIX_CLUB_END)
-          .order('id', { ascending: true })
-          .limit(limit);
-        if (!error && Array.isArray(data)) {
-          for (const row of data) {
-            if (row.referrer && String(row.referrer).startsWith('{')) {
-              try {
-                const parsed = JSON.parse(row.referrer);
-                if (parsed && parsed.id && parsed.id !== 'club-default-1' && parsed.name) {
-                  const merged = mergeCloudClubObjects(clubMap.get(parsed.id), parsed);
-                  clubMap.set(parsed.id, merged);
-                  mem.set(parsed.id, merged);
-                }
-              } catch {}
+    // 3) Dedicated acl0..aclz cloud club rows (highest priority / freshest invite & claim state)
+    if (CAN_READ_CLOUD) {
+      const sb = getSharedSupabase();
+      if (sb) {
+        try {
+          const { data, error } = await sb
+            .from(LOGS_TABLE)
+            .select('id,referrer,timestamp')
+            .gte('id', PREFIX_CLUB)
+            .lt('id', PREFIX_CLUB_END)
+            .order('id', { ascending: true })
+            .limit(limit);
+          if (!error && Array.isArray(data)) {
+            for (const row of data) {
+              if (row.referrer && String(row.referrer).startsWith('{')) {
+                try {
+                  const parsed = JSON.parse(row.referrer);
+                  if (parsed && parsed.id && parsed.id !== 'club-default-1' && parsed.name) {
+                    const merged = mergeCloudClubObjects(clubMap.get(parsed.id), parsed);
+                    clubMap.set(parsed.id, merged);
+                    mem.set(parsed.id, merged);
+                  }
+                } catch {}
+              }
             }
           }
-        }
-      } catch {}
+        } catch {}
+      }
     }
-  }
 
-  return Array.from(clubMap.values());
+    return Array.from(clubMap.values());
+  });
 }
 
 export async function fetchCloudClubById(clubId: string): Promise<any | null> {
   if (!clubId || clubId === 'club-default-1') return null;
-  const all = await fetchAllCloudClubs();
-  return all.find((c) => c.id === clubId) || null;
+  return withCloudReadCache(`clubs:byId:${clubId}`, 15_000, async () => {
+    const mem = getSharedClubsMemoryMap();
+    let candidate: any | null = mem.get(clubId) || null;
+
+    if (!IS_HERMETIC_TEST && baselineMembersData && typeof baselineMembersData === 'object') {
+      for (const rec of Object.values(baselineMembersData)) {
+        const clubs = Array.isArray((rec as any)?.clubs) ? (rec as any).clubs : [];
+        for (const c of clubs) {
+          if (c && c.id === clubId && c.name) {
+            candidate = mergeCloudClubObjects(candidate, c);
+          }
+        }
+      }
+    }
+
+    if (CAN_READ_CLOUD) {
+      const sb = getSharedSupabase();
+      if (sb) {
+        try {
+          const rowId = `${PREFIX_CLUB}${toSafeAlphaKey(clubId, 44)}`;
+          const { data, error } = await sb
+            .from(LOGS_TABLE)
+            .select('id,referrer,timestamp')
+            .eq('id', rowId)
+            .maybeSingle();
+          if (!error && data?.referrer && String(data.referrer).startsWith('{')) {
+            try {
+              const parsed = JSON.parse(data.referrer);
+              if (parsed && parsed.id === clubId && parsed.name) {
+                const merged = mergeCloudClubObjects(candidate, parsed);
+                mem.set(clubId, merged);
+                return merged;
+              }
+            } catch {}
+          }
+        } catch {}
+      }
+    }
+
+    if (candidate) return candidate;
+
+    // Fallback for unmigrated legacy clubs embedded inside other member sync records
+    const all = await fetchAllCloudClubs();
+    return all.find((c) => c.id === clubId) || null;
+  });
 }
 
 // =========================================================================
