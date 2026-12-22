@@ -144,7 +144,9 @@ export function ScorecardScanCameraModal({
 
   const startCamera = useCallback(async () => {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setCameraError('현재 브라우저에서는 실시간 스캔 카메라를 지원하지 않습니다. 기본 카메라 또는 앨범을 이용해 주세요.');
+      setCameraError(
+        '현재 브라우저에서는 실시간 스캔 카메라를 지원하지 않습니다. 아래 [갤러리(앨범)에서 선택]을 이용해 주세요.'
+      );
       return;
     }
     stopStream();
@@ -164,10 +166,21 @@ export function ScorecardScanCameraModal({
         videoRef.current.srcObject = stream;
         await videoRef.current.play().catch(() => {});
       }
-    } catch {
-      setCameraError(
-        '카메라 권한이 차단되었거나 인앱 브라우저 제한으로 스캔 카메라를 열 수 없습니다. 아래 [기본 카메라 / 앨범] 버튼을 이용해 주세요.'
-      );
+    } catch (err) {
+      const errName = (err as { name?: string } | null)?.name || '';
+      if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        setCameraError(
+          '연결된 카메라(웹캠)가 없습니다. PC에서는 아래 [갤러리(앨범)에서 선택]으로 사진을 불러오시고, 스캔 촬영은 스마트폰에서 이용해 주세요.'
+        );
+      } else if (errName === 'NotReadableError' || errName === 'TrackStartError') {
+        setCameraError(
+          '다른 프로그램에서 카메라를 사용 중입니다. 잠시 후 [다시 시도]하거나 아래 [갤러리(앨범)에서 선택]을 이용해 주세요.'
+        );
+      } else {
+        setCameraError(
+          '카메라 권한이 차단되었거나 인앱 브라우저(카톡 등) 제한으로 스캔 카메라를 열 수 없습니다. 크롬·사파리·설치 앱에서 여시거나 아래 [갤러리(앨범)에서 선택]을 이용해 주세요.'
+        );
+      }
     } finally {
       setIsStarting(false);
     }
