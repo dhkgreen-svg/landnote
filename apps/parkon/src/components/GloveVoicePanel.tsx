@@ -31,6 +31,59 @@ interface GloveVoicePanelProps {
   suppressIdleOverlay?: boolean;
 }
 
+export function formatTtsSpokenHole(text: string, isJapanese = false): string {
+  if (isJapanese) return text;
+  const courseNames: Record<string, string> = {
+    A: '에이',
+    B: '비',
+    C: '씨',
+    D: '디',
+    E: '이',
+    F: '에프',
+    G: '지',
+    H: '에이치',
+    I: '아이',
+    OUT: '아웃',
+    IN: '인',
+  };
+  const sinoNums: Record<string, string> = {
+    '1': '일',
+    '2': '이',
+    '3': '삼',
+    '4': '사',
+    '5': '오',
+    '6': '육',
+    '7': '칠',
+    '8': '팔',
+    '9': '구',
+    '10': '십',
+    '11': '십일',
+    '12': '십이',
+    '13': '십삼',
+    '14': '십사',
+    '15': '십오',
+    '16': '십육',
+    '17': '십칠',
+    '18': '십팔',
+  };
+  return text
+    .replace(/\b(OUT|IN)\s*-?\s*(1[0-8]|[1-9])\s*번/g, (_, side, n) => {
+      const sideSpoken = courseNames[side] || side;
+      const nSpoken = sinoNums[n] || n;
+      return `${sideSpoken} ${nSpoken}번`;
+    })
+    .replace(/\b(OUT|IN)\s+/g, (_, side) => `${courseNames[side] || side} `)
+    .replace(/\b([A-I])\s*-?\s*([1-9])\s*번/g, (_, c, n) => {
+      const cSpoken = courseNames[c] || c;
+      const nSpoken = sinoNums[n] || n;
+      return `${cSpoken} ${nSpoken}번`;
+    })
+    .replace(/(^|[\s(])(1[0-8]|[1-9])\s*번(?=\s*홀)/g, (_, lead, n) => {
+      const nSpoken = sinoNums[n] || n;
+      return `${lead}${nSpoken}번`;
+    });
+}
+
 export function GloveVoicePanel({
   enabled,
   onToggle,
@@ -268,35 +321,7 @@ export function GloveVoicePanel({
     }
   };
 
-  const toTtsSpokenHole = (text: string) => {
-    if (isJapanese) return text;
-    const courseNames: Record<string, string> = {
-      A: '에이',
-      B: '비',
-      C: '씨',
-      D: '디',
-      OUT: '아웃',
-      IN: '인',
-    };
-    const sinoNums: Record<string, string> = {
-      '1': '일',
-      '2': '이',
-      '3': '삼',
-      '4': '사',
-      '5': '오',
-      '6': '육',
-      '7': '칠',
-      '8': '팔',
-      '9': '구',
-    };
-    return text
-      .replace(/\b(OUT|IN)\s*/g, (_, side) => `${courseNames[side] || side} `)
-      .replace(/([A-D])\s*-?\s*([1-9])번/g, (_, c, n) => {
-        const cSpoken = courseNames[c] || c;
-        const nSpoken = sinoNums[n] || n;
-        return `${cSpoken} ${nSpoken}번`;
-      });
-  };
+  const toTtsSpokenHole = (text: string) => formatTtsSpokenHole(text, isJapanese);
 
   const speakAndResume = (message: string) => {
     const cleanMsg = message.replace(/([A-Z])-/g, '$1 ');

@@ -2937,7 +2937,7 @@ export default function RoundPlayPage() {
         holeStep={holeStep}
         actualHoleNumber={actualHoleNumber}
         holeLabel={
-          isRegularGolfSession(session)
+          isRegularGolfSession(session, course)
             ? `${actualHoleNumber <= 9 ? 'OUT' : 'IN'} ${actualHoleNumber}${isJapanese ? '番ホール' : '번 홀'}`
             : `${courseLetter} ${holeInCourse}${isJapanese ? '番ホール' : '번 홀'}`
         }
