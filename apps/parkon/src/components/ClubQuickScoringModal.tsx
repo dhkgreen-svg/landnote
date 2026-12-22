@@ -1084,7 +1084,7 @@ export function ClubQuickScoringModal({
 
   // Photo staging before OCR
   const [stagedPhotos, setStagedPhotos] = useState<StagedPhotoEntry[]>([]);
-  const [lastPhotoSource, setLastPhotoSource] = useState<'CAMERA' | 'GALLERY'>('CAMERA');
+  const [lastPhotoSource, setLastPhotoSource] = useState<'SCAN' | 'GALLERY'>('SCAN');
   const [isParsingOcr, setIsParsingOcr] = useState<boolean>(false);
   const [ocrProgress, setOcrProgress] = useState<{ done: number; total: number } | null>(null);
   const [ocrNotice, setOcrNotice] = useState<string>('');
@@ -1187,6 +1187,18 @@ export function ClubQuickScoringModal({
     playerId: string;
     activeHole?: number;
   } | null>(null);
+  const [editingPaperSubCtx, setEditingPaperSubCtx] = useState<{
+    groupId: string;
+    playerId: string;
+    courseCode: string;
+    courseIdx: number;
+    draftValue: string;
+  } | null>(null);
+  useEffect(() => {
+    if (!editingPlayerCtx) {
+      setEditingPaperSubCtx(null);
+    }
+  }, [editingPlayerCtx]);
   const [zoomedPhotoUrl, setZoomedPhotoUrl] = useState<string | null>(null);
   const [zoomedPhotoGroupMeta, setZoomedPhotoGroupMeta] = useState<{
     groupNumber: string;
@@ -1212,7 +1224,6 @@ export function ClubQuickScoringModal({
   const [hostPublishMsg, setHostPublishMsg] = useState<string>('');
   const [hostPublishBusy, setHostPublishBusy] = useState<boolean>(false);
 
-  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const bodyScrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -1276,6 +1287,7 @@ export function ClubQuickScoringModal({
       setOcrNotice('');
       setSavedArchiveMsg('');
       setEditingPlayerCtx(null);
+      setEditingPaperSubCtx(null);
       setZoomedPhotoUrl(null);
       setZoomedPhotoGroupMeta(null);
       setGeneratedCardUrl(null);
@@ -1615,6 +1627,7 @@ export function ClubQuickScoringModal({
   useBackHandler(Boolean(isOpen && showRankingOptionsPopup), () => setShowRankingOptionsPopup(false));
   useBackHandler(Boolean(isOpen && confirmDeleteChronicle), () => setConfirmDeleteChronicle(false));
   useBackHandler(Boolean(isOpen && editingPlayerCtx), () => setEditingPlayerCtx(null));
+  useBackHandler(Boolean(isOpen && editingPaperSubCtx), () => setEditingPaperSubCtx(null));
   useBackHandler(Boolean(isOpen && generatedCardUrl), () => setGeneratedCardUrl(null));
   useBackHandler(Boolean(isOpen && showBatchCheckpointPopup), () => setShowBatchCheckpointPopup(false));
   useBackHandler(Boolean(isOpen && zoomedPhotoUrl), () => {
@@ -2946,7 +2959,6 @@ export function ClubQuickScoringModal({
       setOcrNotice('이미지 불러오기 중 오류가 발생했습니다. 다시 시도해 주세요.');
     } finally {
       setCompressProgress(null);
-      if (cameraInputRef.current) cameraInputRef.current.value = '';
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
@@ -3474,6 +3486,43 @@ export function ClubQuickScoringModal({
           : { ...g, players: g.players.map((p) => (p.id === playerId ? updater(p) : p)) }
       )
     );
+  };
+
+  const applyCoursePaperSubtotal = (
+    group: QuickScoreGroup,
+    playerId: string,
+    courseCode: string,
+    courseIdx: number,
+    nextPaperVal: number
+  ) => {
+    const clamped = Math.max(9, Math.min(120, Math.round(nextPaperVal)));
+    const rawK = group.projectedSourceCourses?.[courseIdx] || courseCode;
+    updatePlayer(group.groupId, playerId, (p) => {
+      const nextSubs: Record<string, number> = {
+        ...(p.paperCourseTotals || {}),
+        [courseCode]: clamped,
+      };
+      const nextAllSubs: Record<string, number> = {
+        ...(p.allPaperCourseTotals || {}),
+        [courseCode]: clamped,
+        [rawK]: clamped,
+      };
+      const sumAllSubs = group.courses.reduce(
+        (acc, cc) => acc + (Number(nextSubs[cc] || nextAllSubs[cc]) || 0),
+        0
+      );
+      const allCoursesHaveSub =
+        group.courses.length > 0 &&
+        group.courses.every((cc) => Number(nextSubs[cc] || nextAllSubs[cc]) > 0);
+      return {
+        ...p,
+        paperCourseTotals: nextSubs,
+        allPaperCourseTotals: nextAllSubs,
+        ...(allCoursesHaveSub
+          ? { reportedTotal: sumAllSubs, rawPaperReportedTotal: sumAllSubs }
+          : {}),
+      };
+    });
   };
 
   const deletePlayer = (groupId: string, playerId: string) => {
@@ -4284,7 +4333,7 @@ export function ClubQuickScoringModal({
                         <div className="text-[11px] font-bold text-emerald-100 truncate">
                           {stagedPhotos.length > 0
                             ? `대기 중인 사진 ${stagedPhotos.length}장 이어서 판독`
-                            : '카메라 촬영 · 갤러리 선택'}
+                            : '스캔 촬영 · 갤러리 선택'}
                         </div>
                       </div>
                     </div>
@@ -6062,27 +6111,44 @@ export function ClubQuickScoringModal({
                                     {cCode}코스 ({startH}~{endH}번홀)
                                   </span>
                                 </span>
-                                <span
-                                  className={`text-[11px] font-black px-2 py-0.5 rounded-lg ${
+                                <button
+                                  type="button"
+                                  data-testid={`btn-edit-paper-subtotal-${cCode}`}
+                                  aria-label={`${cCode}코스 종이 소계 수정`}
+                                  onClick={() =>
+                                    setEditingPaperSubCtx({
+                                      groupId: editingPlayerData.group.groupId,
+                                      playerId: editingPlayerData.player.id,
+                                      courseCode: cCode,
+                                      courseIdx: cIdx,
+                                      draftValue: String(pSub > 0 ? pSub : cSum > 0 ? cSum : 33),
+                                    })
+                                  }
+                                  className={`text-[11px] font-black px-2 py-1 rounded-lg inline-flex items-center gap-1 cursor-pointer active:scale-95 transition shadow-2xs ${
                                     cBad
-                                      ? 'bg-rose-100 text-rose-700 border border-rose-300'
-                                      : 'bg-emerald-100 text-emerald-900'
+                                      ? 'bg-rose-100 hover:bg-rose-200 text-rose-700 border border-rose-400'
+                                      : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-300'
                                   }`}
                                 >
-                                  {cBad ? '⚠️ ' : ''}
-                                  소계 {cSum > 0 ? `${cSum}타` : '-'}
-                                  {cBad
-                                    ? cStatus.reason === 'HOLE_COUNT'
-                                      ? ` · ${cStatus.filledHoles}/9홀만 인식됨 (빈 홀 확인)`
-                                      : cStatus.reason === 'TOTAL_ONLY'
-                                      ? ' · 총합 칸 확인'
+                                  <span>
+                                    {cBad ? '⚠️ ' : ''}
+                                    소계 {cSum > 0 ? `${cSum}타` : '-'}
+                                    {cBad
+                                      ? cStatus.reason === 'HOLE_COUNT'
+                                        ? ` · ${cStatus.filledHoles}/9홀만 인식됨 (빈 홀 확인)`
+                                        : cStatus.reason === 'TOTAL_ONLY'
+                                        ? ' · 총합 칸 확인'
+                                        : pSub > 0
+                                        ? ` ≠ 종이 ${pSub}타`
+                                        : ' · 오인식 의심'
                                       : pSub > 0
-                                      ? ` ≠ 종이 ${pSub}타`
-                                      : ' · 오인식 의심'
-                                    : pSub > 0
-                                    ? ' ✓'
-                                    : ''}
-                                </span>
+                                      ? ' ✓'
+                                      : ''}
+                                  </span>
+                                  <span className="text-[10px] opacity-85" aria-hidden="true">
+                                    ✏️
+                                  </span>
+                                </button>
                               </div>
 
                               <div className="grid grid-cols-5 gap-1.5">
@@ -6294,8 +6360,11 @@ export function ClubQuickScoringModal({
                                       let s = 0;
                                       for (let i = 1; i <= 9; i++) s += Number(p.scores?.[cIdx * 9 + i]) || 0;
                                       const rawK = editingPlayerData.group.projectedSourceCourses?.[cIdx] || cCode;
-                                      if (s > 0 && syncedSubs[cCode]) syncedSubs[cCode] = s;
-                                      if (s > 0 && syncedAllSubs[rawK]) syncedAllSubs[rawK] = s;
+                                      if (s > 0) {
+                                        syncedSubs[cCode] = s;
+                                        syncedAllSubs[cCode] = s;
+                                        syncedAllSubs[rawK] = s;
+                                      }
                                     });
                                     return {
                                       ...p,
@@ -6452,6 +6521,223 @@ export function ClubQuickScoringModal({
           </div>
         </div>
       )}
+
+      {/* ===================================================================== */}
+      {/* SUB-MODAL 1-B: 9-Hole Paper Subtotal 1-Second Editor (Top-Anchored)   */}
+      {/* ===================================================================== */}
+      {editingPaperSubCtx && editingPlayerData && (() => {
+        const { courseCode, courseIdx, draftValue } = editingPaperSubCtx;
+        const cStatus = getCourseMismatchStatus(
+          editingPlayerData.player,
+          courseCode,
+          courseIdx,
+          editingPlayerData.group.courses,
+          matchedCourseObj,
+          editingPlayerData.group.holePars
+        );
+        const cSum = cStatus.holeSum;
+        const pSub = cStatus.paperSub;
+        const parsedDraft = parseInt(draftValue, 10);
+        const safeDraftNum = Number.isFinite(parsedDraft)
+          ? Math.max(9, Math.min(120, parsedDraft))
+          : pSub > 0
+          ? pSub
+          : cSum > 0
+          ? cSum
+          : 33;
+        const diffVal = cSum > 0 && pSub > 0 ? cSum - pSub : 0;
+
+        return (
+          <div
+            data-testid="paper-subtotal-editor-modal"
+            className="fixed inset-0 z-[110] bg-black/75 flex items-start justify-center p-0 sm:px-4 sm:pt-0 sm:pb-4 animate-fadeIn"
+            onClick={() => setEditingPaperSubCtx(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white w-full max-w-md rounded-t-none rounded-b-3xl shadow-2xl border-b-2 sm:border-x-2 border-emerald-500 overflow-hidden max-h-[94dvh] flex flex-col"
+            >
+              <div className="px-3.5 pb-3 pt-[max(0.875rem,env(safe-area-inset-top))] bg-emerald-900 text-white flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    data-testid="btn-paper-sub-modal-back"
+                    onClick={() => setEditingPaperSubCtx(null)}
+                    className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-black cursor-pointer shrink-0 transition"
+                  >
+                    ← 이전
+                  </button>
+                  <div className="min-w-0">
+                    <div className="font-black text-sm truncate">
+                      ✏️ {courseCode}코스 종이 소계 수정
+                    </div>
+                    <div className="text-[11px] font-bold text-emerald-200 truncate">
+                      {editingPlayerData.group.groupNumber} · {editingPlayerData.player.name}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {editingPlayerData.group.imageUrl && (
+                    <button
+                      type="button"
+                      data-testid="btn-paper-sub-modal-original"
+                      onClick={() => openGroupOriginalPhotoZoom(editingPlayerData.group, 0)}
+                      className="px-2.5 py-1 bg-amber-400 hover:bg-amber-300 text-stone-950 rounded-lg text-[11px] font-black cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      📸 원본
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="닫기"
+                    onClick={() => setEditingPaperSubCtx(null)}
+                    className="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-4 space-y-3.5 overflow-y-auto">
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-3 text-center">
+                    <div className="text-[11px] font-bold text-emerald-800">
+                      {courseCode}코스 9홀 합계
+                    </div>
+                    <div className="text-2xl font-black text-emerald-950 mt-0.5">
+                      {cSum > 0 ? `${cSum}타` : '-'}
+                    </div>
+                  </div>
+                  <div
+                    className={`rounded-2xl border p-3 text-center ${
+                      cStatus.isBad
+                        ? 'bg-rose-50 border-rose-300'
+                        : 'bg-stone-50 border-stone-200'
+                    }`}
+                  >
+                    <div
+                      className={`text-[11px] font-bold ${
+                        cStatus.isBad ? 'text-rose-700' : 'text-stone-600'
+                      }`}
+                    >
+                      AI가 읽은 종이 숫자
+                    </div>
+                    <div
+                      className={`text-2xl font-black mt-0.5 ${
+                        cStatus.isBad ? 'text-rose-700' : 'text-stone-900'
+                      }`}
+                    >
+                      {pSub > 0 ? `${pSub}타` : '미입력'}
+                    </div>
+                  </div>
+                </div>
+
+                {cStatus.isBad && diffVal !== 0 && (
+                  <div className="rounded-xl bg-amber-50 border border-amber-300 px-3 py-2 text-xs font-bold text-amber-950 leading-relaxed">
+                    💡 9개 홀 타수가 모두 맞고 <strong>종이 소계 숫자만 AI가 잘못 읽었다면</strong> 아래 녹색 버튼을 한 번만 누르면 바로 흰색(정상)으로 확정됩니다.
+                  </div>
+                )}
+
+                {cSum > 0 && (
+                  <button
+                    type="button"
+                    data-testid="btn-confirm-paper-sub-equals-holesum"
+                    onClick={() => {
+                      applyCoursePaperSubtotal(
+                        editingPlayerData.group,
+                        editingPlayerData.player.id,
+                        courseCode,
+                        courseIdx,
+                        cSum
+                      );
+                      onShowToast?.(`✅ ${courseCode}코스 종이 소계를 ${cSum}타로 맞췄습니다.`);
+                      setEditingPaperSubCtx(null);
+                    }}
+                    className="w-full py-3.5 px-3 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 hover:to-teal-600 text-white font-black text-xs sm:text-sm rounded-2xl shadow-md cursor-pointer active:scale-[0.99] transition"
+                  >
+                    ✅ 홀 합계({cSum}타)가 맞음 — 종이 숫자도 {cSum}타로 맞추기
+                  </button>
+                )}
+
+                <div className="rounded-2xl bg-stone-50 border border-stone-200 p-3 space-y-2.5">
+                  <div className="text-xs font-black text-stone-800">
+                    종이에 실제로 적힌 {courseCode}코스 숫자 직접 수정
+                  </div>
+                  <div className="flex items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="btn-modal-paper-sub-minus"
+                      onClick={() =>
+                        setEditingPaperSubCtx((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                draftValue: String(Math.max(9, safeDraftNum - 1)),
+                              }
+                            : prev
+                        )
+                      }
+                      className="w-11 h-11 rounded-xl bg-white hover:bg-stone-100 border-2 border-stone-300 text-stone-900 font-black text-xl flex items-center justify-center cursor-pointer active:scale-95"
+                    >
+                      −
+                    </button>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={9}
+                      max={120}
+                      data-testid="input-modal-paper-sub"
+                      value={draftValue}
+                      onChange={(e) => {
+                        const raw = e.target.value.replace(/[^\d]/g, '').slice(0, 3);
+                        setEditingPaperSubCtx((prev) =>
+                          prev ? { ...prev, draftValue: raw } : prev
+                        );
+                      }}
+                      className="w-24 h-11 text-center text-xl font-black text-stone-950 bg-white border-2 border-emerald-400 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                    <button
+                      type="button"
+                      data-testid="btn-modal-paper-sub-plus"
+                      onClick={() =>
+                        setEditingPaperSubCtx((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                draftValue: String(Math.min(120, safeDraftNum + 1)),
+                              }
+                            : prev
+                        )
+                      }
+                      className="w-11 h-11 rounded-xl bg-white hover:bg-stone-100 border-2 border-stone-300 text-stone-900 font-black text-xl flex items-center justify-center cursor-pointer active:scale-95"
+                    >
+                      +
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="btn-save-modal-paper-sub"
+                    onClick={() => {
+                      applyCoursePaperSubtotal(
+                        editingPlayerData.group,
+                        editingPlayerData.player.id,
+                        courseCode,
+                        courseIdx,
+                        safeDraftNum
+                      );
+                      onShowToast?.(`💾 ${courseCode}코스 종이 숫자를 ${safeDraftNum}타로 저장했습니다.`);
+                      setEditingPaperSubCtx(null);
+                    }}
+                    className="w-full py-2.5 px-3 bg-stone-900 hover:bg-stone-800 text-amber-300 font-black text-xs sm:text-sm rounded-xl cursor-pointer active:scale-[0.99] transition"
+                  >
+                    💾 종이 숫자 {safeDraftNum}타로 저장
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ===================================================================== */}
       {/* SUB-MODAL 2: Fullscreen Original Scorecard Photo Zoom                 */}
@@ -6799,16 +7085,6 @@ export function ClubQuickScoringModal({
                     </div>
                   )}
 
-                  {/* 📷 카메라 직접 촬영 전용 (모바일 후면 카메라 즉시 실행) */}
-                  <input
-                    ref={cameraInputRef}
-                    data-testid="input-quick-scoring-camera"
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    onChange={handleFileChange}
-                    className="hidden"
-                  />
                   {/* 🖼️ 갤러리(앨범) 다중 선택 전용 */}
                   <input
                     ref={fileInputRef}
@@ -6856,8 +7132,8 @@ export function ClubQuickScoringModal({
                         <div className="space-y-1">
                           <p className="text-sm font-black text-emerald-950">
                             {isIndividual
-                              ? '스코어카드 사진을 카메라로 찍거나 갤러리에서 선택하세요'
-                              : '1장 먼저 찍거나 선택한 뒤, [+] 버튼으로 계속 이어서 추가하세요'}
+                              ? '스코어카드 사진을 스캔하거나 갤러리에서 선택하세요'
+                              : '네모 스캔으로 연속 촬영하거나 갤러리에서 한꺼번에 선택하세요'}
                           </p>
                           <p className="text-[11px] text-emerald-800 font-bold">
                             찍는 즉시 AI가 미리 읽고 중복 촬영까지 자동 체크합니다 (10장마다 안전 임시저장 안내)
@@ -6867,39 +7143,28 @@ export function ClubQuickScoringModal({
                         <button
                           type="button"
                           data-testid="btn-quick-scoring-scan-guide"
-                          onClick={() => setShowScanCamera(true)}
+                          onClick={() => {
+                            setLastPhotoSource('SCAN');
+                            setShowScanCamera(true);
+                          }}
                           className="w-full py-3.5 px-3 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-stone-950 font-black text-xs sm:text-sm rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition"
                         >
                           <Camera className="w-4 h-4 shrink-0" />
                           <span>📐 네모 가이드 스캔 촬영 (가로 4:3 · 세로 3:4 자동 크롭)</span>
                         </button>
 
-                        <div className="grid grid-cols-2 gap-2.5">
-                          <button
-                            type="button"
-                            data-testid="btn-quick-scoring-camera"
-                            onClick={() => {
-                              setLastPhotoSource('CAMERA');
-                              cameraInputRef.current?.click();
-                            }}
-                            className="py-3.5 px-2.5 bg-gradient-to-r from-emerald-700 to-emerald-800 hover:from-emerald-600 hover:to-emerald-700 text-white font-black text-xs sm:text-sm rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition whitespace-nowrap"
-                          >
-                            <Camera className="w-4 h-4 text-amber-300 shrink-0" />
-                            <span>카메라로 촬영</span>
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="btn-quick-scoring-gallery"
-                            onClick={() => {
-                              setLastPhotoSource('GALLERY');
-                              fileInputRef.current?.click();
-                            }}
-                            className="py-3.5 px-2.5 bg-gradient-to-r from-teal-700 to-cyan-800 hover:from-teal-600 hover:to-cyan-700 text-white font-black text-xs sm:text-sm rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition whitespace-nowrap"
-                          >
-                            <ImageIcon className="w-4 h-4 text-amber-300 shrink-0" />
-                            <span>갤러리에서 선택</span>
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          data-testid="btn-quick-scoring-gallery"
+                          onClick={() => {
+                            setLastPhotoSource('GALLERY');
+                            fileInputRef.current?.click();
+                          }}
+                          className="w-full py-3.5 px-3 bg-gradient-to-r from-teal-700 to-cyan-800 hover:from-teal-600 hover:to-cyan-700 text-white font-black text-xs sm:text-sm rounded-xl shadow-md flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition whitespace-nowrap"
+                        >
+                          <ImageIcon className="w-4 h-4 text-amber-300 shrink-0" />
+                          <span>갤러리에서 선택</span>
+                        </button>
                       </div>
                     </div>
                   ) : (
@@ -7143,10 +7408,10 @@ export function ClubQuickScoringModal({
                             data-testid="btn-add-more-staged-photo"
                             disabled={isParsingOcr}
                             onClick={() => {
-                              if (lastPhotoSource === 'CAMERA') {
-                                cameraInputRef.current?.click();
-                              } else {
+                              if (lastPhotoSource === 'GALLERY') {
                                 fileInputRef.current?.click();
+                              } else {
+                                setShowScanCamera(true);
                               }
                             }}
                             className="flex-1 w-full flex flex-col items-center justify-center gap-0.5 px-1 pt-1.5 cursor-pointer active:scale-95 transition"
@@ -7159,36 +7424,24 @@ export function ClubQuickScoringModal({
                             </span>
                           </button>
 
-                          {/* 하단 스캔/카메라/앨범 즉시 전환 미니 바 */}
-                          <div className="grid grid-cols-3 border-t border-emerald-300/80 bg-white/90 text-[9px] font-black">
+                          {/* 하단 스캔/앨범 즉시 전환 미니 바 */}
+                          <div className="grid grid-cols-2 border-t border-emerald-300/80 bg-white/90 text-[10px] font-black">
                             <button
                               type="button"
                               data-testid="btn-plus-scan-guide"
                               disabled={isParsingOcr}
                               onClick={(e) => {
                                 e.stopPropagation();
+                                setLastPhotoSource('SCAN');
                                 setShowScanCamera(true);
                               }}
-                              className="py-1.5 px-0.5 text-amber-800 bg-amber-50/90 hover:bg-amber-100 border-r border-emerald-200 cursor-pointer truncate"
-                            >
-                              📐 스캔
-                            </button>
-                            <button
-                              type="button"
-                              data-testid="btn-plus-camera"
-                              disabled={isParsingOcr}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setLastPhotoSource('CAMERA');
-                                cameraInputRef.current?.click();
-                              }}
-                              className={`py-1 flex items-center justify-center gap-0.5 cursor-pointer transition ${
-                                lastPhotoSource === 'CAMERA'
-                                  ? 'bg-emerald-700 text-white'
-                                  : 'text-emerald-900 hover:bg-emerald-50'
+                              className={`py-1.5 px-1 flex items-center justify-center gap-0.5 cursor-pointer transition truncate ${
+                                lastPhotoSource === 'SCAN'
+                                  ? 'bg-amber-400 text-stone-950'
+                                  : 'text-amber-900 bg-amber-50/90 hover:bg-amber-100'
                               }`}
                             >
-                              <span>📷 촬영</span>
+                              📐 스캔
                             </button>
                             <button
                               type="button"
@@ -7199,7 +7452,7 @@ export function ClubQuickScoringModal({
                                 setLastPhotoSource('GALLERY');
                                 fileInputRef.current?.click();
                               }}
-                              className={`py-1 border-l border-emerald-200 flex items-center justify-center gap-0.5 cursor-pointer transition ${
+                              className={`py-1.5 px-1 border-l border-emerald-200 flex items-center justify-center gap-0.5 cursor-pointer transition ${
                                 lastPhotoSource === 'GALLERY'
                                   ? 'bg-teal-700 text-white'
                                   : 'text-teal-900 hover:bg-teal-50'
@@ -8608,7 +8861,10 @@ export function ClubQuickScoringModal({
         isOpen={showScanCamera}
         onClose={() => setShowScanCamera(false)}
         onCapture={handleScanCapture}
-        onFallbackCamera={() => cameraInputRef.current?.click()}
+        onFallbackCamera={() => {
+          setLastPhotoSource('GALLERY');
+          fileInputRef.current?.click();
+        }}
         existingCount={savedCount + stagedPhotos.length}
       />
     </div>

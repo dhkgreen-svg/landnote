@@ -92,12 +92,44 @@ export function ScorecardScanCameraModal({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const guideRef = useRef<HTMLDivElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const baseCountRef = useRef<number>(existingCount);
+  const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const badgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [orientation, setOrientation] = useState<CardOrientation>('LANDSCAPE_4_3');
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [isStarting, setIsStarting] = useState(false);
   const [flashActive, setFlashActive] = useState(false);
+  const [capturePulse, setCapturePulse] = useState(false);
+  const [capturedToast, setCapturedToast] = useState<{ count: number; thumb: string } | null>(null);
+  const [lastShotThumb, setLastShotThumb] = useState<string | null>(null);
   const [sessionShots, setSessionShots] = useState(0);
+
+  const playShutterSound = useCallback(() => {
+    try {
+      const AudioCtx =
+        typeof window !== 'undefined'
+          ? window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+          : undefined;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1150, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(520, ctx.currentTime + 0.06);
+      gain.gain.setValueAtTime(0.18, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.08);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.085);
+      setTimeout(() => {
+        void ctx.close().catch(() => {});
+      }, 150);
+    } catch {}
+  }, []);
 
   const stopStream = useCallback(() => {
     if (streamRef.current) {
@@ -145,13 +177,24 @@ export function ScorecardScanCameraModal({
     if (!isOpen) {
       stopStream();
       setSessionShots(0);
+      setCapturedToast(null);
+      setLastShotThumb(null);
+      setCapturePulse(false);
       setCameraError(null);
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+      if (badgeTimerRef.current) clearTimeout(badgeTimerRef.current);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       return;
     }
+    baseCountRef.current = existingCount;
     void startCamera();
     return () => {
       stopStream();
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+      if (badgeTimerRef.current) clearTimeout(badgeTimerRef.current);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, startCamera, stopStream]);
 
   const handleCaptureClick = () => {
@@ -203,13 +246,34 @@ export function ScorecardScanCameraModal({
     enhanceDarkScorecardCanvas(ctx, dw, dh);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
 
+    const totalCount = Math.max(existingCount, baseCountRef.current + sessionShots);
+    const nextTotalCount = totalCount + 1;
+
     setFlashActive(true);
-    setTimeout(() => setFlashActive(false), 160);
+    setCapturePulse(true);
+    setLastShotThumb(dataUrl);
+    setCapturedToast({ count: nextTotalCount, thumb: dataUrl });
+    playShutterSound();
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(45);
+      }
+    } catch {}
+
+    if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+    flashTimerRef.current = setTimeout(() => setFlashActive(false), 240);
+    if (badgeTimerRef.current) clearTimeout(badgeTimerRef.current);
+    badgeTimerRef.current = setTimeout(() => setCapturePulse(false), 450);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setCapturedToast(null), 2200);
+
     setSessionShots((c) => c + 1);
     onCapture(dataUrl);
   };
 
   if (!isOpen) return null;
+
+  const totalCount = Math.max(existingCount, baseCountRef.current + sessionShots);
 
   return (
     <div
@@ -217,7 +281,7 @@ export function ScorecardScanCameraModal({
       className="fixed inset-0 z-[130] bg-black text-white flex flex-col select-none"
     >
       {/* 상단 헤더 */}
-      <div className="px-3 py-2.5 bg-stone-950/90 border-b border-white/10 flex items-center justify-between gap-2 z-20">
+      <div className="px-3 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] bg-stone-950/90 border-b border-white/10 flex items-center justify-between gap-2 z-20">
         <button
           type="button"
           onClick={onClose}
@@ -254,8 +318,11 @@ export function ScorecardScanCameraModal({
           </button>
         </div>
 
-        <span className="px-2.5 py-1 rounded-full bg-emerald-600/30 border border-emerald-400/50 text-emerald-200 text-[11px] font-black">
-          {existingCount + sessionShots}장
+        <span
+          data-testid="scan-header-count"
+          className="px-3 py-1 rounded-full bg-emerald-600/35 border border-emerald-400/60 text-emerald-100 text-sm font-black tabular-nums"
+        >
+          {totalCount}장
         </span>
       </div>
 
@@ -276,7 +343,7 @@ export function ScorecardScanCameraModal({
                   className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <ImageIcon className="w-4 h-4" />
-                  <span>기본 카메라 / 앨범으로 촬영</span>
+                  <span>갤러리(앨범)에서 선택</span>
                 </button>
               )}
               <button
@@ -299,6 +366,28 @@ export function ScorecardScanCameraModal({
               className="absolute inset-0 w-full h-full object-cover"
             />
 
+            {/* 📸 촬영 완료 즉시 확인 배너 (찍혔음을 명확히 표시) */}
+            {capturedToast && (
+              <div
+                data-testid="scan-captured-banner"
+                className="absolute top-3 left-3 right-3 z-30 flex items-center gap-3 px-3.5 py-2.5 rounded-2xl bg-emerald-600/95 border-2 border-emerald-200 text-white shadow-2xl pointer-events-none animate-fadeIn"
+              >
+                <img
+                  src={capturedToast.thumb}
+                  alt="방금 찍은 스코어카드"
+                  className="w-12 h-9 rounded-lg object-cover border-2 border-white shrink-0 shadow-sm"
+                />
+                <div className="min-w-0 flex-1 text-left">
+                  <div className="text-sm sm:text-base font-black leading-tight">
+                    ✅ {capturedToast.count}번째 사진 촬영 완료!
+                  </div>
+                  <div className="text-[11px] font-bold text-emerald-100 mt-0.5">
+                    저장되었습니다 · 다음 조 카드를 맞추고 계속 찍으세요
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* 네모 스캔 가이드 박스 (바깥쪽 어둡게 마스킹) */}
             <div
               ref={guideRef}
@@ -306,7 +395,11 @@ export function ScorecardScanCameraModal({
                 aspectRatio: orientation === 'LANDSCAPE_4_3' ? '4 / 3' : '3 / 4',
                 boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.56)',
               }}
-              className={`relative z-10 rounded-2xl border-2 border-dashed border-emerald-400/90 transition-all duration-200 flex items-center justify-center ${
+              className={`relative z-10 rounded-2xl border-2 transition-all duration-200 flex items-center justify-center ${
+                capturePulse
+                  ? 'border-solid border-emerald-300 bg-emerald-400/20 scale-[0.98]'
+                  : 'border-dashed border-emerald-400/90'
+              } ${
                 orientation === 'LANDSCAPE_4_3'
                   ? 'w-[92vw] max-w-[500px] max-h-[60vh]'
                   : 'w-[76vw] max-w-[360px] max-h-[68vh]'
@@ -321,27 +414,46 @@ export function ScorecardScanCameraModal({
               <div className="px-3 py-1.5 rounded-full bg-black/65 border border-white/20 text-[11px] font-black text-amber-200 text-center pointer-events-none">
                 {isStarting
                   ? '카메라 준비 중...'
+                  : capturePulse
+                  ? `✅ ${totalCount}장 촬영됨!`
                   : '종이 스코어카드를 네모 안에 꽉 맞춰주세요'}
               </div>
             </div>
 
+            {/* 직전 촬영 썸네일 상시 표시 (연속 촬영 중 안심 확인) */}
+            {lastShotThumb && !capturedToast && (
+              <div
+                data-testid="scan-last-shot-pill"
+                className="absolute bottom-3 left-3 z-20 flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-black/75 border border-emerald-400/60 shadow-lg pointer-events-none"
+              >
+                <img
+                  src={lastShotThumb}
+                  alt="최근 촬영 썸네일"
+                  className="w-10 h-7 rounded object-cover border border-white/70 shrink-0"
+                />
+                <span className="text-xs font-black text-emerald-200">
+                  ✅ {totalCount}장 찍힘
+                </span>
+              </div>
+            )}
+
             {flashActive && (
-              <div className="absolute inset-0 bg-white/75 z-30 pointer-events-none transition-opacity" />
+              <div className="absolute inset-0 bg-white/80 z-30 pointer-events-none transition-opacity" />
             )}
           </>
         )}
       </div>
 
-      {/* 하단 셔터 & 완료 바 */}
-      <div className="px-4 py-4 bg-stone-950/95 border-t border-white/10 flex items-center justify-between gap-3 z-20">
+      {/* 하단 셔터 & 대형 완료 카운터 바 */}
+      <div className="px-3.5 pt-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] bg-stone-950/95 border-t border-white/10 flex items-center justify-between gap-2.5 z-20">
         <button
           type="button"
           onClick={() =>
             setOrientation((prev) => (prev === 'LANDSCAPE_4_3' ? 'PORTRAIT_3_4' : 'LANDSCAPE_4_3'))
           }
-          className="px-3 py-2.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-200 text-xs font-black flex items-center gap-1 cursor-pointer"
+          className="px-3 py-3 rounded-2xl bg-stone-800 hover:bg-stone-700 text-stone-200 text-xs font-black flex flex-col items-center justify-center gap-0.5 cursor-pointer shrink-0 min-w-[60px]"
         >
-          <RotateCw className="w-3.5 h-3.5 text-emerald-400" />
+          <RotateCw className="w-4 h-4 text-emerald-400" />
           <span>회전</span>
         </button>
 
@@ -350,20 +462,31 @@ export function ScorecardScanCameraModal({
           data-testid="btn-scan-shutter"
           disabled={Boolean(cameraError) || isStarting}
           onClick={handleCaptureClick}
-          className="px-6 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 disabled:opacity-40 text-stone-950 font-black text-sm shadow-lg flex items-center gap-2 cursor-pointer active:scale-95 transition"
+          className="flex-1 py-4 px-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 disabled:opacity-40 text-stone-950 font-black text-base shadow-lg flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition"
         >
-          <Camera className="w-5 h-5" />
-          <span>네모 스캔 촬영</span>
+          <Camera className="w-5 h-5 shrink-0" />
+          <span>스캔 촬영</span>
         </button>
 
         <button
           type="button"
           data-testid="btn-scan-done"
           onClick={onClose}
-          className="px-3.5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-black flex items-center gap-1 cursor-pointer"
+          className={`min-w-[96px] px-3.5 py-2 rounded-2xl bg-amber-400 hover:bg-amber-300 text-stone-950 border-2 border-amber-200 shadow-lg flex flex-col items-center justify-center cursor-pointer active:scale-95 transition-transform shrink-0 ${
+            capturePulse ? 'scale-110 ring-4 ring-emerald-400' : ''
+          }`}
         >
-          <Check className="w-4 h-4" />
-          <span>완료 ({sessionShots})</span>
+          <div
+            data-testid="scan-done-count"
+            className="text-2xl sm:text-3xl font-black leading-none tabular-nums tracking-tight"
+          >
+            {totalCount}
+            <span className="text-sm font-black ml-0.5">장</span>
+          </div>
+          <div className="text-[11px] font-black leading-tight mt-0.5 flex items-center gap-0.5">
+            <Check className="w-3.5 h-3.5 stroke-[3]" />
+            <span>촬영 완료</span>
+          </div>
         </button>
       </div>
     </div>
