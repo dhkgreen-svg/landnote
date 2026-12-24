@@ -350,9 +350,13 @@ export default function HomePage() {
       setShowKakaoModal(true);
     }
 
-    const runHomeCloudSync = () => {
+    let lastHomeSyncAt = 0;
+    const runHomeCloudSync = (force = false) => {
+      const nowMs = Date.now();
+      if (!force && nowMs - lastHomeSyncAt < 60_000) return;
       const activeCode = getSavedMemberCode();
       if (activeCode) {
+        lastHomeSyncAt = nowMs;
         fetchAndRestoreMemberData(activeCode).then((res) => {
           if (res.success) {
             setCompletedRounds(ParkOnStorage.getCompletedRounds());
@@ -363,11 +367,11 @@ export default function HomePage() {
       }
     };
 
-    runHomeCloudSync();
+    runHomeCloudSync(true);
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
-        runHomeCloudSync();
+        runHomeCloudSync(false);
       }
     };
     window.addEventListener('focus', handleVisibilityOrFocus);

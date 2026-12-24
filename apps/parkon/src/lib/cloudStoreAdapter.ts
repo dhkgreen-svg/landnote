@@ -969,7 +969,6 @@ export async function upsertCloudMemberSyncRecord(cleanCode: string, record: any
     fs.writeFileSync(MEMBER_SYNC_CACHE_FILE, JSON.stringify(diskObj), 'utf-8');
   } catch {}
   invalidateCloudReadCache('members:');
-  invalidateCloudReadCache('clubs:');
 
   if (!CAN_WRITE_CLOUD) return;
   const sb = getSharedSupabase();
@@ -1394,9 +1393,9 @@ export async function fetchAllCloudClubs(limit = 200): Promise<any[]> {
       }
     });
 
-    // 2) Fallback clubs embedded inside synced member records (e.g. baseline '나우골프' & president records)
-    const memberRecs = await fetchAllCloudMemberSyncRecords();
-    for (const rec of memberRecs) {
+    // 2) Zero-Egress local fallback clubs (bundled baseline '나우골프' & in-memory member records; no full Supabase member scan)
+    const mergeEmbeddedClubsFromRecord = (rec: any) => {
+      if (!rec || typeof rec !== 'object') return;
       const deletedSet = new Set<string>(Array.isArray(rec?.deletedClubIds) ? rec.deletedClubIds : []);
       if (Array.isArray(rec?.clubs)) {
         for (const c of rec.clubs) {
@@ -1404,6 +1403,21 @@ export async function fetchAllCloudClubs(limit = 200): Promise<any[]> {
           clubMap.set(c.id, mergeCloudClubObjects(clubMap.get(c.id), c));
         }
       }
+    };
+    if (!IS_HERMETIC_TEST && baselineMembersData && typeof baselineMembersData === 'object') {
+      for (const v of Object.values(baselineMembersData)) {
+        if (v && typeof v === 'object' && !isSimulatedOrDummyMemberRecord(v)) {
+          mergeEmbeddedClubsFromRecord(v);
+        }
+      }
+    }
+    const g = globalThis as any;
+    if (g.__parkonMemberSyncV4 && typeof g.__parkonMemberSyncV4.forEach === 'function') {
+      g.__parkonMemberSyncV4.forEach((v: any) => {
+        if (v && typeof v === 'object' && !isSimulatedOrDummyMemberRecord(v)) {
+          mergeEmbeddedClubsFromRecord(v);
+        }
+      });
     }
 
     // 3) Dedicated acl0..aclz cloud club rows (highest priority / freshest invite & claim state)
